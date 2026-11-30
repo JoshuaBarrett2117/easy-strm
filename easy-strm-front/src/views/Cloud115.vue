@@ -54,10 +54,22 @@
 
     <!-- 账号列表 -->
     <PageCard title="账号列表" subtitle="支持排序、Cookie 查看、连接测试与扫码更新">
+      <template #action>
+        <n-select
+          v-model:value="statusFilter"
+          :options="statusFilterOptions"
+          clearable
+          placeholder="全部状态"
+          size="small"
+          style="width: 140px"
+          data-testid="cloud115-status-filter"
+          @update:value="syncStatusFilterQuery"
+        />
+      </template>
       <div class="overflow-x-auto">
         <n-data-table
           :columns="columns"
-          :data="cloud115List"
+          :data="visibleCloud115List"
           :row-key="(row) => row.id"
           :scroll-x="1760"
           size="small"
@@ -235,6 +247,7 @@
 <script setup>
 import { createPoller } from '../composables/usePolling'
 import { ref, computed, watch, onMounted, onBeforeUnmount, h } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import {
   NButton,
   NDataTable,
@@ -413,6 +426,23 @@ const channelTip = computed(() => {
   if (loginMode.value === 'open') return '请使用 115 APP 扫描二维码授权开放平台登录'
   return channelTips[selectedChannel.value] || '请扫描二维码登录'
 })
+// 列表状态筛选：与 URL ?status= 同步（首页“冷却中的 115 账号”跳转使用 status=cooling）
+const route = useRoute()
+const router = useRouter()
+const statusFilterOptions = [
+  { label: '活跃', value: 'active' },
+  { label: '冷却中', value: 'cooling' },
+  { label: '禁用', value: 'disabled' }
+]
+const statusFilter = ref(typeof route.query.status === 'string' && route.query.status ? route.query.status : null)
+const visibleCloud115List = computed(() => statusFilter.value ? cloud115List.value.filter(item => item.status === statusFilter.value) : cloud115List.value)
+const syncStatusFilterQuery = (value) => {
+  const query = { ...route.query }
+  if (value) query.status = value
+  else delete query.status
+  router.replace({ path: route.path, query })
+}
+watch(() => route.query.status, (value) => { statusFilter.value = typeof value === 'string' && value ? value : null })
 const activeAccounts = computed(() => cloud115List.value.filter(item => item.status === 'active'))
 const coolingAccounts = computed(() => cloud115List.value.filter(item => item.status === 'cooling'))
 const disabledAccounts = computed(() => cloud115List.value.filter(item => item.status === 'disabled'))

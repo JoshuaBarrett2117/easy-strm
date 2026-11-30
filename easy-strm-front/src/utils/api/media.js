@@ -235,3 +235,6 @@ export const scrapeDirectoryFiles = (data) => api.post('/media/scrape/directory'
 
 // 按数据库分页读取已识别媒体。
 export const getShareMedia = (id, params) => api.get(`/media/share-records/${id}/media`, { params })
+
+// 分享库各标签待处理数：{ unsynced_shares, pending_files, failed_files, unapplied_selections }
+export const getShareHubSummary = () => api.get('/media/share-summary')

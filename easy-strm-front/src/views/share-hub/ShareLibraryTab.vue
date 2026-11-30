@@ -359,10 +359,4 @@ onBeforeUnmount(() => {
     gap: 10px;
   }
 }
-.media-detail-modal :deep(.n-card__content) {
-  padding: 0;
-}
-.media-detail-modal :deep(.n-card-header) {
-  display: none;
-}
 </style>

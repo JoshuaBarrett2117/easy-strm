@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { parse } from '@vue/compiler-sfc'
 
-const source = readFileSync(new URL('../../src/views/ShareRecords.vue', import.meta.url), 'utf8')
+const source = readFileSync(new URL('../../src/views/share-hub/ShareRecordsTab.vue', import.meta.url), 'utf8')
 const script = parse(source).descriptor.scriptSetup.content.replace(/^import .*$/gm, '')
 const plain = value => JSON.parse(JSON.stringify(value))
 
@@ -16,7 +16,8 @@ function fixture(submit = async () => ({ data: { data: { task_id: 'batch-delete'
     ref: value => ({ value }),
     computed: read => ({ get value() { return read() } }),
     h: () => null, onMounted: () => {}, onBeforeUnmount: () => {}, watch: () => {},
-    useRoute: () => ({ query: {} }), useRouter: () => ({ push() {} }),
+    useRoute: () => ({ query: {} }), useRouter: () => ({ push() {}, replace() {} }),
+    defineProps: () => ({ mode: 'import' }), defineEmits: () => () => {},
     useMessage: () => Object.fromEntries(['info', 'success', 'warning', 'error'].map(kind => [kind, text => messages.push([kind, text])])),
     dialog: { warning: options => dialogs.push(options) },
     batchDeleteShareRecords: async ids => { calls.push(plain(ids)); return submit(ids) },

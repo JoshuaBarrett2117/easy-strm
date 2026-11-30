@@ -1,31 +1,26 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { authGuard } from './guard'
+import { legacyRoutes } from './legacy'
 
-const ShareLibrary = () => import('../views/ShareLibrary.vue')
-const ShareSelection = () => import('../views/ShareSelection.vue')
+const ShareHub = () => import('../views/share-hub/ShareHub.vue')
+const FilesPage = () => import('../views/files/FilesPage.vue')
+const RecognitionPage = () => import('../views/recognition/RecognitionPage.vue')
 const ScheduledTasks = () => import('../views/ScheduledTasks.vue')
 const Login = () => import('../views/Login.vue')
 const Dashboard = () => import('../views/Dashboard.vue')
 const Cloud115 = () => import('../views/Cloud115.vue')
 const StrmConfig = () => import('../views/StrmConfig.vue')
 const Settings = () => import('../views/Settings.vue')
-const MediaManager = () => import('../views/MediaManager.vue')
-const CategoryStrategy = () => import('../views/CategoryStrategy.vue')
 const DashboardHome = () => import('../views/dashboard/DashboardHome.vue')
 const TaskCenter = () => import('../views/dashboard/TaskCenter.vue')
 const SystemLogs = () => import('../views/dashboard/SystemLogs.vue')
 const NetworkCenter = () => import('../views/dashboard/NetworkCenter.vue')
 const CacheCenter = () => import('../views/dashboard/CacheCenter.vue')
 const ResourceAggregation = () => import('../views/ResourceAggregation.vue')
-const FilenameRecognition = () => import('../views/FilenameRecognition.vue')
-const FileManager = () => import('../views/FileManager.vue')
 const EmbyManagement = () => import('../views/EmbyManagement.vue')
 const EmbyMonitor = () => import('../views/EmbyMonitor.vue')
-const ShareReview = () => import('../views/ShareReview.vue')
-const ShareRecords = () => import('../views/ShareRecords.vue')
-const AIRecognition = () => import('../views/AIRecognition.vue')
 
-// 路由路径保持不变（书签兼容）；侧栏分组与图标见 ./menu.js。
+// 侧栏分组与图标见 ./menu.js；第 4 阶段合并掉的旧路径在 ./legacy.js 中重定向到新页面对应标签。
 export const routes = [
   { path: '/', redirect: '/login' },
   { path: '/login', component: Login, meta: { title: '登录' } },
@@ -75,14 +70,6 @@ export const routes = [
         }
       },
       {
-        path: 'media-manager',
-        component: MediaManager,
-        meta: {
-          title: '文件工作台',
-          description: '保留手动浏览、识别、整理、刮削等细粒度文件操作。'
-        }
-      },
-      {
         path: 'strm-config',
         component: StrmConfig,
         meta: {
@@ -96,30 +83,6 @@ export const routes = [
         meta: {
           title: '115 云管理',
           description: '115 账号接入、状态管理与云端能力维护。'
-        }
-      },
-      {
-        path: 'category-strategy',
-        component: CategoryStrategy,
-        meta: {
-          title: '整理规则',
-          description: '分类策略、整理规则与媒体归档的策略配置。'
-        }
-      },
-      {
-        path: 'file-manager',
-        component: FileManager,
-        meta: {
-          title: '文件管理',
-          description: '在本地媒体源与任意115账号之间复制、剪切、粘贴和删除文件。'
-        }
-      },
-      {
-        path: 'filename-recognition',
-        component: FilenameRecognition,
-        meta: {
-          title: '识别测试',
-          description: '模拟媒体文件名解析与 TMDB 匹配，并维护整理链路使用的识别规则。'
         }
       },
       {
@@ -145,7 +108,7 @@ export const routes = [
         component: Settings,
         meta: {
           title: '系统设置',
-          description: 'TMDB、Emby、日志、代理与命名模板配置。'
+          description: '日志、分享任务、代理、刮削、API 与通知配置。'
         }
       },
       {
@@ -156,12 +119,11 @@ export const routes = [
           description: '115分享链接一键解析与批量转存、115云下载（ed2k/磁力等离线下载）。'
         }
       }
-      ,{ path: 'ai-recognition', component: AIRecognition, meta: { title: 'AI 辅助识别', description: '配置模型连接、调用场景和提示词' } }
-      ,{ path: 'share-library', component: ShareLibrary, meta: { title: '分享资源库', description: '浏览已识别作品与分享来源' } }
-      ,{ path: 'share-selections', component: ShareSelection, meta: { title: 'STRM 来源选择', description: '按电影和季集管理持久播放来源' } }
       ,{ path: 'scheduled-tasks', component: ScheduledTasks, meta: { title: '定时任务管理', description: '统一管理系统定时任务' } }
-      ,{ path: 'share-review', component: ShareReview, meta: { title: '手动核对', description: '集中核对分享媒体' } }
-      ,{ path: 'share-records', component: ShareRecords, meta: { title: '分享管理', description: '管理分享记录并批量识别媒体' } }
+      ,{ path: 'share-hub', component: ShareHub, meta: { title: '分享库', description: '导入分享、识别与核对媒体、浏览资源库、管理 STRM 播放来源' } }
+      ,{ path: 'files', component: FilesPage, meta: { title: '文件', description: '浏览媒体源并识别、整理、刮削；可切换双栏在位置之间复制或移动' } }
+      ,{ path: 'recognition', component: RecognitionPage, meta: { title: '识别与命名', description: '整理规则、识别测试、AI 辅助识别、TMDB / MetaTube 数据源与命名模板' } }
+      ,...legacyRoutes()
     ]
   }
 ]

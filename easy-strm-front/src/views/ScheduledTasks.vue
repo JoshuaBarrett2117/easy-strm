@@ -20,6 +20,13 @@
         placeholder="状态"
         clearable
         style="width: 130px"
+      /><n-select
+        v-model:value="lastRunStatus"
+        :options="lastRunStatusOptions"
+        placeholder="最近结果"
+        clearable
+        style="width: 150px"
+        data-testid="cron-last-run-filter"
       /><n-button @click="search">查询</n-button><n-button @click="load">刷新</n-button></n-space
     >
     <n-alert v-if="error" type="error">{{ error }}</n-alert>
@@ -80,6 +87,7 @@
 <script setup>
 import { notifyTaskSubmitted } from '../utils/ui/taskToast'
 import { computed, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import CronCleanupTargets from '../components/CronCleanupTargets.vue'
 import {
   NAlert,
@@ -122,11 +130,21 @@ const statusOptions = [
   { label: '启用', value: 'enabled' },
   { label: '停用', value: 'disabled' }
 ]
+// 最近结果筛选：与 URL ?last_run_status= 同步（首页“失败的定时任务”跳转使用 failed,interrupted）
+const route = useRoute(), router = useRouter()
+const lastRunStatusOptions = [
+  { label: '失败或中断', value: 'failed,interrupted' },
+  { label: '失败', value: 'failed' },
+  { label: '已中断', value: 'interrupted' },
+  { label: '成功', value: 'success' }
+]
+const initialLastRun = route?.query?.last_run_status
+const lastRunStatus = ref(typeof initialLastRun === 'string' && initialLastRun ? initialLastRun : null)
 const handlerOptions = computed(() => handlers.value.map((h) => ({ label: h.name, value: h.key })))
 let revision = 0,
   runRevision = 0,
   disposed = false,
-  query = {}
+  query = lastRunStatus.value ? { last_run_status: lastRunStatus.value } : {}
 const errorText = (e) => e.response?.data?.error || e.response?.data?.message || e.message
 const load = async () => {
   const v = ++revision
@@ -145,7 +163,13 @@ const load = async () => {
   }
 }
 const search = () => {
-  query = { keyword: keyword.value, handler: handler.value, status: status.value }
+  query = { keyword: keyword.value, handler: handler.value, status: status.value, last_run_status: lastRunStatus.value || undefined }
+  if (route && router) {
+    const urlQuery = { ...route.query }
+    if (lastRunStatus.value) urlQuery.last_run_status = lastRunStatus.value
+    else delete urlQuery.last_run_status
+    router.replace({ path: route.path, query: urlQuery })
+  }
   if (page.value !== 1) page.value = 1
   else load()
 }

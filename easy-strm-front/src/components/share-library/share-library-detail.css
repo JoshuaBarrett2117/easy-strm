@@ -1,0 +1,494 @@
+/* 分享资源库作品详情（电视剧/电影）共用样式；类名带 tv-/season-/episode-/movie- 前缀，全局引入。 */
+/* 详情弹窗在 Teleport 中渲染，scoped :deep 选不到，所以放在全局：去掉卡片自带的标题栏与内边距（详情头部自带关闭按钮）。 */
+.media-detail-modal.n-card > .n-card__content {
+  padding: 0 !important;
+}
+.media-detail-modal.n-card > .n-card-header {
+  display: none;
+}
+.source-row {
+  padding: 16px 0;
+  border-bottom: 1px solid #8883;
+  overflow-wrap: anywhere;
+}
+.source-row .n-tag {
+  margin-left: 12px;
+}
+.tv-overview,
+.episode-overview {
+  color: var(--text-color-2);
+  line-height: 1.65;
+}
+.tv-warning {
+  margin-bottom: 12px;
+}
+.season-heading,
+.episode-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+.season-heading small,
+.episode-heading small {
+  flex: none;
+  color: var(--text-color-3);
+}
+.episode-row {
+  padding: 14px 0;
+  border-bottom: 1px solid #8883;
+}
+.episode-file {
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid #8883;
+  border-radius: 8px;
+  background: #8881;
+  overflow-wrap: anywhere;
+}
+.episode-file p {
+  margin: 6px 0;
+}
+.episode-file .n-tag {
+  margin-left: 10px;
+}
+.tv-detail-shell {
+  overflow: hidden;
+  border-radius: 18px;
+  background: var(--surface-muted, #f8faff);
+}
+.tv-hero {
+  position: relative;
+  min-height: 190px;
+  padding: 26px 30px 68px;
+  overflow: hidden;
+  color: #fff;
+  background:
+    linear-gradient(90deg, #11192bf2, #28334dcc), var(--tv-backdrop, linear-gradient(120deg, #49546f, #7b75ac));
+  background-size: cover;
+  background-position: center 25%;
+}
+.tv-hero::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+  pointer-events: none;
+  background: radial-gradient(circle at 84% 35%, #67e8f940, transparent 25rem);
+}
+.tv-hero-content {
+  position: relative;
+  z-index: 1;
+  max-width: 72%;
+}
+.emby-play-button {
+  position: absolute;
+  right: 26px;
+  top: 20px;
+  z-index: 2;
+  color: #fff !important;
+  border-color: #ffffff55 !important;
+  background: #ffffff22 !important;
+}
+.tv-kicker {
+  color: #bdc6ff;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 1.4px;
+}
+.tv-hero h2 {
+  margin: 6px 0 3px;
+  color: #fff;
+  font-size: 27px;
+}
+.tv-meta,
+.tv-description {
+  margin: 0;
+  color: #d8dfeb;
+  font-size: 13px;
+}
+.tv-description {
+  max-width: 760px;
+  margin-top: 12px;
+  line-height: 1.65;
+}
+.tv-close {
+  position: absolute;
+  z-index: 2;
+  top: 18px;
+  right: 22px;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 50%;
+  color: #fff;
+  background: #ffffff20;
+  font-size: 22px;
+  cursor: pointer;
+}
+.tv-stat-list {
+  position: absolute;
+  right: 26px;
+  bottom: 22px;
+  z-index: 1;
+  display: flex;
+  gap: 8px;
+}
+.tv-stat-list span {
+  padding: 7px 10px;
+  border: 1px solid #ffffff26;
+  border-radius: 11px;
+  color: #e6eaf2;
+  background: #ffffff20;
+  font-size: 12px;
+}
+.tv-stat-list b {
+  margin-right: 3px;
+  color: #fff;
+  font-size: 18px;
+}
+.tv-detail-shell > .n-spin-container > .n-alert {
+  margin: 14px 18px 0;
+}
+.tv-detail-body {
+  display: grid;
+  grid-template-columns: 235px minmax(0, 1fr);
+  min-height: 560px;
+  height: calc(90vh - 190px);
+}
+.season-sidebar {
+  padding: 18px 14px;
+  overflow: auto;
+  border-right: 1px solid #e3e8f1;
+  background: #fff;
+}
+.season-sidebar-title {
+  padding: 0 10px 8px;
+  color: #98a2b3;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1.2px;
+}
+.season-nav-item {
+  display: block;
+  width: 100%;
+  margin: 4px 0;
+  padding: 12px;
+  text-align: left;
+  border: 1px solid transparent;
+  border-radius: 13px;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.season-nav-item:hover {
+  background: var(--surface-muted, #f5f7fb);
+}
+.season-nav-item.active {
+  border-color: #d8ddff;
+  color: var(--brand, #4848c8);
+  background: linear-gradient(135deg, #ececff, #edfbff);
+}
+.season-nav-item strong,
+.season-nav-item small {
+  display: block;
+}
+.season-nav-item small {
+  margin-top: 2px;
+  color: #8993a5;
+}
+.season-nav-item i {
+  display: block;
+  height: 5px;
+  margin-top: 8px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: #edf0f5;
+}
+.season-nav-item em {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--brand, #5b5ce2), var(--cyan, #06b6d4));
+}
+.season-content {
+  padding: 18px 22px;
+  overflow: auto;
+  min-height: 0;
+  scrollbar-gutter: stable;
+}
+.season-content-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.season-content-header h3 {
+  margin: 0;
+  font-size: 18px;
+}
+.season-content-header p {
+  margin: 3px 0 0;
+  color: #7b8496;
+  font-size: 12px;
+}
+.season-filters {
+  display: flex;
+  gap: 7px;
+}
+.season-filters span {
+  padding: 6px 10px;
+  border: 1px solid #e0e5ee;
+  border-radius: 9px;
+  color: #667085;
+  background: #fff;
+  font-size: 12px;
+}
+.season-filters .selected {
+  border-color: #d5d5ff;
+  color: var(--brand, #4d4ed0);
+  background: #ececff;
+}
+.episode-row {
+  margin-top: 10px;
+  padding: 15px;
+  border: 1px solid #e1e6ef;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 5px 16px #3341550b;
+}
+.episode-heading {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px;
+}
+.episode-visual {
+  position: relative;
+  width: 132px;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 11px;
+  color: #8993a5;
+  background: #eef1f6;
+  font-size: 11px;
+  display: grid;
+  place-items: center;
+}
+.episode-visual img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.episode-visual b {
+  position: absolute;
+  bottom: 6px;
+  left: 7px;
+  padding: 3px 7px;
+  border-radius: 7px;
+  color: #fff;
+  background: #11192bcc;
+  font-size: 11px;
+}
+.episode-main {
+  min-width: 0;
+}
+.episode-heading strong {
+  display: block;
+  color: #303b55;
+  font-size: 15px;
+}
+.episode-heading small {
+  display: flex;
+  align-items: flex-end;
+  flex-direction: column;
+  gap: 5px;
+  color: #8993a5;
+  white-space: nowrap;
+}
+.episode-file-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  margin-left: 144px;
+}
+.episode-file {
+  margin-top: 10px;
+  padding: 11px 12px;
+  border: 1px solid #e5e9f1;
+  border-radius: 11px;
+  background: #fafbfe;
+}
+.episode-file > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.episode-file a {
+  display: block;
+  overflow: hidden;
+  color: var(--brand, #5b5ce2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.episode-file-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: #8993a5;
+  font-size: 11px;
+}
+.movie-detail-shell {
+  overflow: hidden;
+  border-radius: 18px;
+  background: var(--surface-muted, #f8faff);
+}
+.movie-hero {
+  min-height: 210px;
+}
+.movie-source-content {
+  max-height: calc(90vh - 210px);
+  padding: 20px 24px;
+  overflow: auto;
+}
+.movie-source-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 15px;
+}
+.movie-source-header h3 {
+  margin: 0;
+  font-size: 18px;
+}
+.movie-source-header p {
+  margin: 3px 0 0;
+  color: #7b8496;
+  font-size: 12px;
+}
+.movie-source-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 11px;
+  margin-bottom: 18px;
+}
+.movie-source-card {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid #e1e6ef;
+  border-radius: 13px;
+  background: #fff;
+  box-shadow: 0 5px 16px #3341550b;
+}
+.episode-file-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.episode-file-top strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.movie-file-name {
+  overflow-wrap: anywhere;
+  color: #667085;
+  font-size: 12px;
+}
+.movie-source-card > a {
+  display: block;
+  margin-bottom: 9px;
+  overflow: hidden;
+  color: var(--brand, #5b5ce2);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 600px) {
+  .season-heading,
+  .episode-heading {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .episode-file {
+    padding: 10px;
+  }
+  .tv-hero {
+    padding: 22px 20px 92px;
+  }
+  .tv-hero-content {
+    max-width: 100%;
+  }
+  .tv-hero h2 {
+    font-size: 22px;
+  }
+  .tv-stat-list {
+    right: 18px;
+    left: 18px;
+    flex-wrap: wrap;
+  }
+  .tv-stat-list span {
+    flex: 1;
+    text-align: center;
+  }
+  .season-heading,
+  .episode-heading {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .tv-detail-body {
+    display: block;
+    height: calc(90vh - 255px);
+    overflow: auto;
+  }
+  .season-sidebar {
+    display: flex;
+    gap: 8px;
+    padding: 10px;
+    overflow-x: auto;
+    border-right: 0;
+    border-bottom: 1px solid #e3e8f1;
+  }
+  .season-sidebar-title {
+    display: none;
+  }
+  .season-nav-item {
+    flex: 0 0 150px;
+    margin: 0;
+  }
+  .season-content {
+    padding: 12px 10px;
+    overflow: visible;
+  }
+  .season-content-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .episode-heading {
+    grid-template-columns: 104px minmax(0, 1fr);
+  }
+  .episode-visual {
+    width: 104px;
+  }
+  .episode-heading small {
+    grid-column: 2;
+    align-items: flex-start;
+  }
+  .episode-file-grid {
+    grid-template-columns: 1fr;
+    margin-left: 0;
+  }
+  .movie-source-grid {
+    grid-template-columns: 1fr;
+  }
+  .movie-source-content {
+    padding: 14px 10px;
+  }
+}

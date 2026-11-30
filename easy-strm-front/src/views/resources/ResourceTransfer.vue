@@ -376,7 +376,7 @@ const handleRetrySingle = async (item) => {
 
 /** 去文件工作台 */
 const handleGoToFiles = () => {
-  router.push('/dashboard/media-manager')
+  router.push('/dashboard/files')
 }
 
 /** 重新开始 */

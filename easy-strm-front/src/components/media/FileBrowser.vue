@@ -82,24 +82,27 @@
 
       <!-- 搜索与筛选 -->
       <div class="flex flex-wrap items-center gap-3">
-        <n-input
-          v-model:value="searchKeyword"
-          placeholder="搜索文件名"
-          clearable
-          class="w-full md:w-[300px]"
-          @keyup.enter="handleSearch"
-        >
-          <template #prefix>
-            <n-icon :component="SearchOutline" />
-          </template>
-        </n-input>
-        <n-select
-          v-model:value="filterType"
-          :options="filterTypeOptions"
-          placeholder="文件类型"
-          clearable
-          class="w-full md:w-[150px]"
-        />
+        <!-- Naive UI 输入框自带 width:100%，宽度放在外层容器上 -->
+        <div class="w-full md:w-[300px]">
+          <n-input
+            v-model:value="searchKeyword"
+            placeholder="搜索文件名"
+            clearable
+            @keyup.enter="handleSearch"
+          >
+            <template #prefix>
+              <n-icon :component="SearchOutline" />
+            </template>
+          </n-input>
+        </div>
+        <div class="w-full md:w-[150px]">
+          <n-select
+            v-model:value="filterType"
+            :options="filterTypeOptions"
+            placeholder="文件类型"
+            clearable
+          />
+        </div>
         <n-button type="primary" @click="handleSearch">
           <template #icon><n-icon :component="SearchOutline" /></template>
           搜索
@@ -110,48 +113,54 @@
         </n-button>
       </div>
 
-      <!-- 批量操作：桌面端按钮组 -->
-      <div class="hidden flex-wrap items-center gap-2 md:flex">
-        <n-button type="success" :disabled="selectedFiles.length === 0" @click="emit('batch-identify')">
-          <template #icon><n-icon :component="SparklesOutline" /></template>
-          批量识别
-        </n-button>
-        <n-button type="success" ghost :disabled="selectedFiles.length === 0" @click="emit('batch-directory-identify')">
-          <template #icon><n-icon :component="FolderOpenOutline" /></template>
-          整目录识别
-        </n-button>
-        <n-tooltip :disabled="!isCloud115" placement="top">
-          <template #trigger>
-            <n-button type="warning" :disabled="selectedFiles.length === 0 || isCloud115" @click="emit('batch-rename')">
-              <template #icon><n-icon :component="CreateOutline" /></template>
-              批量重命名
-            </n-button>
-          </template>
-          115 云盘暂不支持单独批量重命名，请使用整理功能
-        </n-tooltip>
-        <n-button v-if="!isCloud115" type="info" :disabled="selectedFiles.length === 0" @click="emit('batch-scrape')">
-          <template #icon><n-icon :component="DocumentTextOutline" /></template>
-          批量刮削
-        </n-button>
-        <n-button type="info" ghost :disabled="selectedFiles.length === 0 || isCloud115" @click="emit('batch-directory-scrape')">
-          <template #icon><n-icon :component="FolderOpenOutline" /></template>
-          整目录刮削
-        </n-button>
-        <n-button type="success" class="min-w-[132px] font-bold" :disabled="selectedFiles.length === 0" @click="emit('open-organize')">
-          <template #icon><n-icon :component="FileTrayFullOutline" /></template>
-          批量整理{{ selectedFiles.length ? ` (${selectedFiles.length})` : '' }}
-        </n-button>
-      </div>
-
-      <!-- 批量操作：移动端下拉菜单 -->
-      <div class="md:hidden">
-        <n-dropdown trigger="click" :options="batchActionOptions" @select="handleBatchAction">
-          <n-button type="primary" size="small" icon-placement="right">
-            <template #icon><n-icon :component="ChevronDownOutline" /></template>
-            批量操作
+      <!-- 选中文件后的操作：识别 / 整理 / 重命名 / 刮削 -->
+      <div v-if="selectedFiles.length" class="selection-actions flex flex-wrap items-center gap-2 rounded-2xl border border-cyan-500/20 bg-cyan-500/5 px-3 py-2" data-testid="file-selection-actions">
+        <!-- 桌面端按钮组 -->
+        <div class="hidden flex-wrap items-center gap-2 md:flex">
+          <span class="mr-1 text-sm font-bold text-slate-700 dark:text-slate-200">已选 {{ selectedFiles.length }} 项</span>
+          <n-button type="success" :disabled="selectedFiles.length === 0" @click="emit('batch-identify')">
+            <template #icon><n-icon :component="SparklesOutline" /></template>
+            批量识别
           </n-button>
-        </n-dropdown>
+          <n-button type="success" ghost :disabled="selectedFiles.length === 0" @click="emit('batch-directory-identify')">
+            <template #icon><n-icon :component="FolderOpenOutline" /></template>
+            整目录识别
+          </n-button>
+          <n-tooltip :disabled="!isCloud115" placement="top">
+            <template #trigger>
+              <n-button type="warning" :disabled="selectedFiles.length === 0 || isCloud115" @click="emit('batch-rename')">
+                <template #icon><n-icon :component="CreateOutline" /></template>
+                批量重命名
+              </n-button>
+            </template>
+            115 云盘暂不支持单独批量重命名，请使用整理功能
+          </n-tooltip>
+          <n-button v-if="!isCloud115" type="info" :disabled="selectedFiles.length === 0" @click="emit('batch-scrape')">
+            <template #icon><n-icon :component="DocumentTextOutline" /></template>
+            批量刮削
+          </n-button>
+          <n-button type="info" ghost :disabled="selectedFiles.length === 0 || isCloud115" @click="emit('batch-directory-scrape')">
+            <template #icon><n-icon :component="FolderOpenOutline" /></template>
+            整目录刮削
+          </n-button>
+          <n-button type="success" class="min-w-[132px] font-bold" :disabled="selectedFiles.length === 0" @click="emit('open-organize')">
+            <template #icon><n-icon :component="FileTrayFullOutline" /></template>
+            批量整理{{ selectedFiles.length ? ` (${selectedFiles.length})` : '' }}
+          </n-button>
+        </div>
+
+        <!-- 移动端下拉菜单 -->
+        <div class="md:hidden">
+          <n-dropdown trigger="click" :options="batchActionOptions" @select="handleBatchAction">
+            <n-button type="primary" size="small" icon-placement="right">
+              <template #icon><n-icon :component="ChevronDownOutline" /></template>
+              已选 {{ selectedFiles.length }} 项 · 操作
+            </n-button>
+          </n-dropdown>
+        </div>
+        <n-button size="small" quaternary @click="handleCheckedRowKeys([])">清除选择</n-button>
       </div>
+      <p v-else class="text-xs text-slate-400 dark:text-slate-500" data-testid="file-selection-hint">勾选文件或目录后，可执行识别、整理、重命名、刮削等操作。</p>
 
       <!-- 文件列表 -->
       <div class="overflow-x-auto">

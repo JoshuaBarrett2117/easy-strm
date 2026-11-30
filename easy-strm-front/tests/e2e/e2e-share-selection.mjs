@@ -27,7 +27,7 @@ let initialList = true
 const server = await createServer({ root, envDir, cacheDir: resolve(envDir, 'vite-cache'), configFile: false, plugins: [vue(), {
   name: 'selection-isolated-fixture',
   resolveId(id) { if (id === '/__selection-entry.js') return id },
-  load(id) { if (id === '/__selection-entry.js') return `import {createApp,h} from 'vue';import {NConfigProvider,NMessageProvider,NDialogProvider} from 'naive-ui';import Selection from '/src/views/ShareSelection.vue';createApp({render:()=>h(NConfigProvider,null,{default:()=>h(NMessageProvider,null,{default:()=>h(NDialogProvider,null,{default:()=>h(Selection)})})})}).mount('#app')` },
+  load(id) { if (id === '/__selection-entry.js') return `import {createApp,h} from 'vue';import {NConfigProvider,NMessageProvider,NDialogProvider} from 'naive-ui';import Selection from '/src/views/share-hub/ShareSelectionTab.vue';createApp({render:()=>h(NConfigProvider,null,{default:()=>h(NMessageProvider,null,{default:()=>h(NDialogProvider,null,{default:()=>h(Selection)})})})}).mount('#app')` },
   configureServer(vite) { vite.middlewares.use((request, response, next) => { if (request.url !== '/__selection') return next(); response.setHeader('Content-Type', 'text/html'); response.end('<html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><div id="app"></div><script type="module" src="/__selection-entry.js"></script></body></html>') }) }
 }], optimizeDeps: { include: ['vue', 'naive-ui'] }, server: { host: '127.0.0.1', port: 0 } })
 let browser

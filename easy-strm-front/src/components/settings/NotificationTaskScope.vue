@@ -29,10 +29,11 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { NAlert, NButton, NCheckbox, NCheckboxGroup, NSpin, useMessage } from 'naive-ui'
 import { getNotificationTaskScope, updateNotificationTaskScope } from '../../utils/api/notification'
 
+const emit = defineEmits(['dirty-change'])
 const message = useMessage()
 const tasks = ref([])
 const selected = ref([])
@@ -40,6 +41,12 @@ const loading = ref(false)
 const saving = ref(false)
 const ready = ref(false)
 const loadError = ref('')
+
+// 已保存的勾选（排序后比较），用于设置页未保存提示
+const savedSelected = ref([])
+const sortedKey = values => JSON.stringify([...new Set(values || [])].sort())
+const dirty = computed(() => ready.value && sortedKey(selected.value) !== sortedKey(savedSelected.value))
+watch(dirty, value => emit('dirty-change', value))
 
 const selectedTaskCount = computed(() => {
   const keys = new Set(selected.value)
@@ -66,6 +73,7 @@ const loadScope = async () => {
     const response = await getNotificationTaskScope({ skipGlobalErrorMessage: true })
     tasks.value = response.data.data.tasks
     selected.value = response.data.data.selected
+    savedSelected.value = [...(selected.value || [])]
     ready.value = true
   } catch (error) {
     loadError.value = error.response?.data?.error || '获取任务通知范围失败'
@@ -81,6 +89,7 @@ const saveScope = async () => {
   try {
     const response = await updateNotificationTaskScope({ selected: selected.value }, { skipGlobalErrorMessage: true })
     selected.value = response.data.data.selected
+    savedSelected.value = [...(selected.value || [])]
     message.success('任务通知范围已保存')
   } catch (error) {
     message.error(error.response?.data?.error || '保存任务通知范围失败')

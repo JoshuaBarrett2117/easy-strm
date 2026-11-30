@@ -46,6 +46,9 @@
       </div>
     </section>
 
+    <!-- 待处理 -->
+    <PendingPanel />
+
     <!-- 工作流 -->
     <section class="relative grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 lg:gap-4">
       <article
@@ -198,7 +201,7 @@
         <!-- 媒体源入口 -->
         <PageCard title="媒体源" subtitle="Source">
           <template #action>
-            <router-link to="/dashboard/media-manager" class="text-xs font-bold text-cyan-600 hover:text-cyan-500 dark:text-cyan-400">
+            <router-link to="/dashboard/files" class="text-xs font-bold text-cyan-600 hover:text-cyan-500 dark:text-cyan-400">
               打开工作台
             </router-link>
           </template>
@@ -326,6 +329,7 @@ import {
 import { NIcon } from 'naive-ui'
 import PageCard from '../../components/common/PageCard.vue'
 import StatCard from '../../components/common/StatCard.vue'
+import PendingPanel from '../../components/dashboard/PendingPanel.vue'
 import { getDashboardOverview, getDashboardResourceMonitor, getDashboardTrend } from '../../utils/api/dashboard'
 import { getNetworkProbeSites, testNetworkConnectivity } from '../../utils/api/setting'
 
@@ -358,7 +362,7 @@ const workflowSteps = [
 ]
 
 const quickActions = [
-  { to: '/dashboard/media-manager', title: '文件工作台', description: '浏览与整理媒体', icon: FolderOpenOutline },
+  { to: '/dashboard/files', title: '文件', description: '浏览、识别与整理媒体', icon: FolderOpenOutline },
   { to: '/dashboard/strm-config', title: 'STRM 配置', description: '管理生成规则', icon: DocumentTextOutline },
   { to: '/dashboard/cloud115', title: '115 云管理', description: '维护云盘账号', icon: CloudOutline },
   { to: '/dashboard/tasks', title: '任务中心', description: '追踪执行状态', icon: ListOutline }

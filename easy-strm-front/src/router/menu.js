@@ -1,15 +1,11 @@
 // 侧栏菜单：五个分组，每项独立图标（不得重复，见 tests/vitest/menu.spec.js）。
-// 只改分组与展示，路由路径保持不变以免书签失效。
+// 第 4 阶段合并后的旧路径不再出现在菜单里，由 ./legacy.js 重定向。
 import {
   AlarmOutline,
-  CheckmarkDoneOutline,
   CloudDownloadOutline,
   CloudOutline,
   DocumentTextOutline,
-  FlaskOutline,
   FolderOpenOutline,
-  GitBranchOutline,
-  GitCompareOutline,
   HomeOutline,
   LayersOutline,
   LibraryOutline,
@@ -17,9 +13,7 @@ import {
   PulseOutline,
   ReaderOutline,
   SettingsOutline,
-  ShareSocialOutline,
   SparklesOutline,
-  SwapHorizontalOutline,
   TvOutline,
   WifiOutline
 } from '@vicons/ionicons5'
@@ -36,11 +30,8 @@ export const menuSections = [
   {
     title: '媒体整理',
     items: [
-      { path: '/dashboard/media-manager', label: '文件工作台', icon: FolderOpenOutline },
-      { path: '/dashboard/file-manager', label: '文件管理', icon: SwapHorizontalOutline },
-      { path: '/dashboard/category-strategy', label: '整理规则', icon: GitBranchOutline },
-      { path: '/dashboard/filename-recognition', label: '识别测试', icon: FlaskOutline },
-      { path: '/dashboard/ai-recognition', label: 'AI 辅助识别', icon: SparklesOutline }
+      { path: '/dashboard/files', label: '文件', icon: FolderOpenOutline },
+      { path: '/dashboard/recognition', label: '识别与命名', icon: SparklesOutline }
     ]
   },
   {
@@ -48,10 +39,7 @@ export const menuSections = [
     items: [
       { path: '/dashboard/cloud115', label: '115 云管理', icon: CloudOutline },
       { path: '/dashboard/resources/transfer', label: '资源聚合', icon: CloudDownloadOutline },
-      { path: '/dashboard/share-records', label: '分享管理', icon: ShareSocialOutline },
-      { path: '/dashboard/share-review', label: '手动核对', icon: CheckmarkDoneOutline },
-      { path: '/dashboard/share-library', label: '分享资源库', icon: LibraryOutline },
-      { path: '/dashboard/share-selections', label: 'STRM 来源选择', icon: GitCompareOutline }
+      { path: '/dashboard/share-hub', label: '分享库', icon: LibraryOutline }
     ]
   },
   {

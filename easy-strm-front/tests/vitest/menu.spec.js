@@ -15,10 +15,20 @@ describe('侧栏菜单', () => {
     expect(new Set(items.map(item => item.icon)).size).toBe(items.length)
   })
 
-  it('系统日志在“系统”组；所有业务路由都有菜单项且路径不变', () => {
+  it('系统日志在“系统”组；所有业务路由（不含旧路径重定向）都有菜单项', () => {
     expect(sectionTitleFor('/dashboard/system-logs')).toBe('系统')
-    const children = routes.find(route => route.path === '/dashboard').children.map(child => `/dashboard/${child.path}`)
+    const children = routes.find(route => route.path === '/dashboard').children.filter(child => !child.redirect).map(child => `/dashboard/${child.path}`)
     expect(items.map(item => item.path).sort()).toEqual(children.sort())
+  })
+
+  it('合并后的入口：分享库、文件、识别与命名各一项，旧入口不在菜单中', () => {
+    const paths = items.map(item => item.path)
+    expect(paths).toEqual(expect.arrayContaining(['/dashboard/share-hub', '/dashboard/files', '/dashboard/recognition']))
+    for (const old of ['share-records', 'share-review', 'share-library', 'share-selections', 'media-manager', 'file-manager', 'category-strategy', 'filename-recognition', 'ai-recognition']) {
+      expect(paths).not.toContain(`/dashboard/${old}`)
+    }
+    expect(sectionTitleFor('/dashboard/share-hub')).toBe('115 与分享')
+    expect(sectionTitleFor('/dashboard/files')).toBe('媒体整理')
   })
 
   it('非管理员隐藏 Emby 管理与监控', () => {

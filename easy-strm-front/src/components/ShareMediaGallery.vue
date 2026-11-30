@@ -30,7 +30,7 @@
       <n-button :disabled="loading" @click="changePageSize">应用</n-button>
     </n-space>
     <n-modal v-model:show="manualShow" preset="card" title="手动识别" style="width: min(720px, 94vw)" :mask-closable="!saving" :closable="!saving">
-      <n-button :disabled="saving || props.blocked || props.busyFileIDs.includes(target?.id)" @click="router.push({path:'/dashboard/share-review',query:{share_id:props.shareId,media_id:target.id}})">打开手动核对中心</n-button>
+      <n-button :disabled="saving || props.blocked || props.busyFileIDs.includes(target?.id)" @click="router.push({path:'/dashboard/share-hub',query:{tab:'review',share_id:props.shareId,media_id:target.id}})">打开手动核对中心</n-button>
       <p class="manual-path">{{ target?.file_name }}</p>
       <n-space vertical>
         <n-input v-model:value="keyword" placeholder="输入正确的电影或剧集名称" @keyup.enter="search" />
