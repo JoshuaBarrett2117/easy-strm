@@ -256,6 +256,7 @@ import EmptyState from '../components/common/EmptyState.vue'
 import { message } from '../utils/ui/feedback'
 import { showConfirmDialog } from '../utils/ui/messageBox'
 import { getTaskDetail, getUnifiedTaskList } from '../utils/api/task'
+import { TASK_TYPE_FALLBACK } from '../utils/tasks'
 import {
   applyEmbyLibraryCover, createEmbyLibrary, createEmbyServer, createEmbyUser, deleteEmbyLibrary,
   bindEmbyMediaSource,
@@ -356,7 +357,13 @@ const loadLibraryCovers = async (list, serverId) => {
 }
 const loadLibraries = async () => { if (!selectedServerId.value) return; const serverId = selectedServerId.value; librariesLoading.value = true; try { const list = listPayload(await getManagedEmbyLibraries(serverId)); libraries.value = list; await loadLibraryCovers(list, serverId) } finally { librariesLoading.value = false } }
 const loadPluginStatus = async () => { if (!selectedServerId.value) return; pluginLoading.value = true; try { pluginStatus.value = payload(await getStrmAssistantStatus(selectedServerId.value)) } catch { pluginStatus.value = { installed: false, message: '神医助手状态检测失败' } } finally { pluginLoading.value = false } }
-const loadRecentTasks = async () => { const tasks = listPayload(await getUnifiedTaskList()); recentTasks.value = tasks.filter(task => Number(task.metadata?.server_id) === Number(selectedServerId.value) && String(task.task_type).startsWith('emby_')).slice(0, 10) }
+// 服务端按实例与 Emby 任务类型筛选，只取最近 10 条
+const EMBY_TASK_TYPES = TASK_TYPE_FALLBACK.map(item => item.value).filter(type => type.startsWith('emby_'))
+const loadRecentTasks = async () => {
+  if (!selectedServerId.value) { recentTasks.value = []; return }
+  const tasks = listPayload(await getUnifiedTaskList({ server_id: selectedServerId.value, type: EMBY_TASK_TYPES.join(','), page_size: 10 }))
+  recentTasks.value = tasks.filter(task => Number(task.metadata?.server_id) === Number(selectedServerId.value) && String(task.task_type).startsWith('emby_')).slice(0, 10)
+}
 const loadMediaSources = async () => { mediaSources.value = listPayload(await getMediaSources()) }
 
 const reloadServerData = async () => { connectionText.value = ''; await Promise.all([loadUsers(), loadLibraries(), loadPluginStatus(), loadRecentTasks()]) }

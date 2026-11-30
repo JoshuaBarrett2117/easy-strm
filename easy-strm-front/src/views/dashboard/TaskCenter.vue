@@ -3,7 +3,7 @@
     <!-- 页头 -->
     <PageCard title="统一任务队列" subtitle="Task Center">
       <template #action>
-        <n-button :loading="taskLoading" @click="loadTasks">
+        <n-button :loading="taskLoading" @click="loadTasks()">
           <template #icon>
             <n-icon :component="RefreshOutline" />
           </template>
@@ -19,7 +19,7 @@
       </p>
     </PageCard>
 
-    <!-- 统计卡 -->
+    <!-- 统计卡：随筛选变化，点击按状态分组筛选 -->
     <section class="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
       <StatCard
         v-for="card in statCards"
@@ -36,29 +36,124 @@
       />
     </section>
 
-    <PageCard title="任务筛选" subtitle="按类型、状态、Emby 实例、发起方式和时间筛选；统计卡随筛选变化，点击统计卡按状态筛选">
-      <div class="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
+    <PageCard title="任务筛选" subtitle="筛选条件会写入地址栏，可直接收藏或分享；统计卡随筛选变化">
+      <div class="grid gap-3 md:grid-cols-2 xl:grid-cols-6">
+        <n-input
+          v-model:value="keywordInput"
+          clearable
+          placeholder="搜索任务名 / 任务 ID / 失败文件名"
+          data-testid="task-keyword"
+          class="xl:col-span-2"
+          @keyup.enter="applyKeyword"
+          @clear="applyKeyword"
+          @blur="applyKeyword"
+        >
+          <template #prefix><n-icon :component="SearchOutline" /></template>
+        </n-input>
         <n-select v-model:value="filters.taskType" :options="taskTypeOptions" clearable filterable placeholder="任务类型" data-testid="task-type-filter" />
-        <n-select v-model:value="filters.status" :options="statusOptions" clearable placeholder="执行状态" @update:value="onStatusSelect" />
+        <n-select v-model:value="filters.status" :options="statusOptions" clearable placeholder="执行状态" data-testid="task-status-filter" @update:value="onStatusSelect" />
         <n-select v-model:value="filters.serverId" :options="embyServerOptions" clearable placeholder="Emby 实例" />
         <n-select v-model:value="filters.origin" :options="originOptions" clearable placeholder="发起方式" />
-        <n-date-picker v-model:value="filters.timeRange" type="datetimerange" clearable />
+        <n-date-picker v-model:value="filters.timeRange" type="datetimerange" clearable class="md:col-span-2 xl:col-span-2" />
       </div>
     </PageCard>
 
-    <!-- 任务列表 -->
+    <!-- 任务列表：紧凑行式，执行中置顶 -->
     <PageCard>
-      <div v-if="filteredTaskList.length > 0" class="flex flex-col gap-3">
-        <TaskCard
-          v-for="task in filteredTaskList"
+      <div class="mb-3 flex flex-wrap items-center gap-2" data-testid="task-toolbar">
+        <n-checkbox
+          :checked="allPageSelected"
+          :indeterminate="somePageSelected"
+          :disabled="taskList.length === 0"
+          data-testid="task-select-page"
+          @update:checked="togglePageSelection"
+        >
+          本页全选
+        </n-checkbox>
+        <span v-if="selectedIds.length" class="text-xs text-slate-500">已选 {{ selectedIds.length }} 项</span>
+        <n-button size="small" secondary type="error" :disabled="!selectedActive.length" data-testid="batch-cancel" @click="batchCancel">
+          取消所选{{ selectedActive.length ? `（${selectedActive.length}）` : '' }}
+        </n-button>
+        <n-button size="small" secondary type="warning" :disabled="!selectedRetryable.length" data-testid="batch-retry" @click="batchRetry">
+          重试所选{{ selectedRetryable.length ? `（${selectedRetryable.length}）` : '' }}
+        </n-button>
+        <n-button size="small" secondary :disabled="!selectedFinished.length" data-testid="batch-delete" @click="cleanupSelected">
+          删除所选记录{{ selectedFinished.length ? `（${selectedFinished.length}）` : '' }}
+        </n-button>
+        <n-dropdown trigger="click" :options="cleanupOptions" @select="cleanupByOption">
+          <n-button size="small" secondary data-testid="cleanup-menu">
+            <template #icon><n-icon :component="TrashOutline" /></template>
+            清理已结束
+          </n-button>
+        </n-dropdown>
+        <span class="ml-auto text-xs text-slate-400">共 {{ total }} 条</span>
+      </div>
+
+      <div v-if="taskList.length > 0" class="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-100 dark:divide-white/5 dark:border-white/5">
+        <div
+          v-for="task in taskList"
           :key="task.task_id"
-          :task="task"
-          @cancel="handleCancelTask"
-          @resume="handleResumeTask"
-          @detail="handleTaskDetail"
+          data-testid="task-row"
+          class="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2.5 text-sm hover:bg-slate-50 dark:hover:bg-white/5 md:flex-nowrap"
+          :class="isTaskActive(task) ? 'bg-amber-50/40 dark:bg-amber-500/5' : ''"
+        >
+          <n-checkbox :checked="selectedSet.has(task.task_id)" @update:checked="checked => toggleSelection(task.task_id, checked)" />
+          <n-tag size="small" :type="taskStatusTagType(effectiveTaskStatus(task))" class="shrink-0" data-testid="task-row-status">
+            {{ taskStatusLabel(effectiveTaskStatus(task)) }}
+          </n-tag>
+          <div class="min-w-0 flex-1 basis-48">
+            <div class="flex min-w-0 items-center gap-2">
+              <button type="button" class="truncate text-left font-medium text-slate-800 hover:text-indigo-500 dark:text-slate-100" data-testid="task-row-name" @click="handleTaskDetail(task.task_id)">
+                {{ task.task_name || task.task_id }}
+              </button>
+              <n-tag v-if="task.priority && task.priority < 5" type="error" size="tiny" round>P{{ task.priority }}</n-tag>
+            </div>
+            <div class="truncate text-xs text-slate-400">
+              {{ taskTypeLabel(task.task_type) }} · {{ task.task_id }}
+              <span v-if="task.error_message && !isTaskActive(task)" class="text-red-400"> · {{ task.error_message }}</span>
+            </div>
+          </div>
+          <div class="w-full shrink-0 md:w-44">
+            <n-progress
+              v-if="isTaskActive(task)"
+              type="line"
+              :percentage="rowProgress(task)"
+              :height="6"
+              :show-indicator="false"
+              processing
+            />
+            <div class="text-xs text-slate-500">
+              <template v-if="Number(task.total_files) > 0">
+                {{ task.processed_files || 0 }}/{{ task.total_files }} · 成功 {{ task.success_files || 0 }}
+                <span v-if="Number(task.failed_files) > 0" class="text-red-500"> · 失败 {{ task.failed_files }}</span>
+              </template>
+              <template v-else-if="isTaskActive(task)">{{ rowProgress(task) }}%</template>
+              <span v-if="Number(task.failed_item_count) > 0 && !(Number(task.failed_files) > 0)" class="text-red-500">失败项 {{ task.failed_item_count }}</span>
+            </div>
+          </div>
+          <div class="w-36 shrink-0 text-xs text-slate-400">
+            <div>{{ task.create_time || '-' }}</div>
+            <div data-testid="task-row-duration">{{ ['pending', 'queued'].includes(task.status) ? '等待中' : `耗时 ${taskDuration(task, now)}` }}</div>
+          </div>
+          <div class="flex shrink-0 items-center gap-1.5">
+            <n-button size="tiny" secondary @click="handleTaskDetail(task.task_id)">详情</n-button>
+            <n-button v-if="isTaskActive(task)" size="tiny" secondary type="error" @click="handleCancelTask(task.task_id)">取消</n-button>
+            <n-button v-else-if="task.retryable" size="tiny" secondary type="warning" data-testid="task-row-retry" @click="handleResumeTask(task.task_id)">重试</n-button>
+          </div>
+        </div>
+      </div>
+      <EmptyState v-else :title="hasFilters ? '没有符合筛选条件的任务' : '暂无任务记录'" />
+
+      <div v-if="total > pageSize" class="mt-3 flex justify-end">
+        <n-pagination
+          v-model:page="page"
+          v-model:page-size="pageSize"
+          :item-count="total"
+          :page-sizes="[20, 50, 100]"
+          show-size-picker
+          data-testid="task-pagination"
         />
       </div>
-      <EmptyState v-else :title="taskList.length ? '没有符合筛选条件的任务' : '暂无任务记录'" />
     </PageCard>
 
     <!-- 任务详情抽屉 -->
@@ -97,7 +192,8 @@
                   <n-tag size="small" :type="taskStatusTagType(taskDetailStatus)" data-testid="task-detail-status">{{ taskStatusLabel(taskDetailStatus) }}</n-tag>
                 </n-descriptions-item>
                 <n-descriptions-item label="创建时间">{{ taskDetailData.create_time || '-' }}</n-descriptions-item>
-                <n-descriptions-item label="更新时间">{{ taskDetailData.update_time || '-' }}</n-descriptions-item>
+                <n-descriptions-item label="开始时间">{{ taskDetailData.start_time || '-' }}</n-descriptions-item>
+                <n-descriptions-item label="结束时间">{{ taskDetailData.end_time || '-' }}</n-descriptions-item>
                 <n-descriptions-item label="耗时"><span data-testid="task-detail-duration">{{ taskDetailDuration }}</span></n-descriptions-item>
                 <n-descriptions-item label="进度">
                   <n-progress type="line" :percentage="taskDetailProgress" :status="['partial_success', 'unknown'].includes(taskDetailStatus) ? 'warning' : taskDetailStatus === 'failed' ? 'error' : ['completed', 'success'].includes(taskDetailStatus) ? 'success' : taskDetailStatus === 'cancelled' ? 'warning' : 'default'">{{ taskDetailProgress }}%</n-progress>
@@ -108,6 +204,10 @@
                 </n-descriptions-item>
                 <n-descriptions-item label="错误信息">{{ taskDetailData.error_message || '-' }}</n-descriptions-item>
               </n-descriptions>
+
+              <div v-if="taskDetailData.retryable" class="flex justify-end">
+                <n-button size="small" type="warning" secondary @click="handleResumeTask(taskDetailData.task_id)">重试此任务</n-button>
+              </div>
 
               <div v-if="taskDetailSteps.length > 0">
                 <div class="mb-3 text-sm font-bold text-slate-800 dark:text-white">执行步骤</div>
@@ -135,44 +235,56 @@
                 <EmptyState v-else title="暂无任务元数据" />
               </div>
 
-              <!-- 失败文件 -->
-              <div v-if="taskDetailFailedItems.length > 0">
-                <div class="mb-3 text-sm font-bold text-slate-800 dark:text-white">失败文件</div>
-                <div v-if="taskDetailFailureGroups.length > 0" class="mb-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  <div
+              <!-- 失败文件：按分组 → 原因折叠，可复制 / 导出 -->
+              <div v-if="taskDetailFailedItems.length > 0" data-testid="task-failures">
+                <div class="mb-3 flex flex-wrap items-center gap-2">
+                  <span class="text-sm font-bold text-slate-800 dark:text-white">失败文件（{{ taskDetailFailedItems.length }}）</span>
+                  <n-button size="tiny" secondary class="ml-auto" data-testid="failures-copy" @click="copyFailures(taskDetailFailedItems)">
+                    <template #icon><n-icon :component="CopyOutline" /></template>
+                    复制全部
+                  </n-button>
+                  <n-button size="tiny" secondary data-testid="failures-export" @click="exportFailures">
+                    <template #icon><n-icon :component="DownloadOutline" /></template>
+                    导出 CSV
+                  </n-button>
+                </div>
+                <n-collapse :default-expanded-names="taskDetailFailureGroups.length === 1 ? [taskDetailFailureGroups[0].key] : []">
+                  <n-collapse-item
                     v-for="group in taskDetailFailureGroups"
                     :key="group.key"
-                    class="rounded-xl border border-slate-100 bg-slate-50 px-3 py-2.5 dark:border-white/5 dark:bg-white/5"
+                    :name="group.key"
+                    data-testid="failure-group"
                   >
-                    <div class="mb-1 flex flex-wrap items-center justify-between gap-2">
-                      <div class="text-sm font-semibold text-slate-700 dark:text-slate-200">{{ group.label }}</div>
-                      <n-tag :type="group.tagType" size="small">{{ group.items.length }}</n-tag>
+                    <template #header>
+                      <div class="flex items-center gap-2">
+                        <n-tag :type="group.tagType" size="small">{{ group.label }}</n-tag>
+                        <span class="text-xs text-slate-500">{{ group.count }} 个文件 · {{ group.reasons.length }} 种原因</span>
+                      </div>
+                    </template>
+                    <template #header-extra>
+                      <n-button size="tiny" text @click.stop="copyFailures(group.reasons.flatMap(reason => reason.items))">复制</n-button>
+                    </template>
+                    <div class="space-y-3">
+                      <div v-for="reason in group.reasons" :key="reason.reason" class="rounded-xl border border-slate-100 px-3 py-2 dark:border-white/5">
+                        <div class="mb-1.5 flex items-start gap-2">
+                          <span class="break-words text-xs leading-relaxed text-red-500 dark:text-red-400">{{ reason.reason }}</span>
+                          <n-tag size="tiny" class="ml-auto shrink-0">{{ reason.items.length }}</n-tag>
+                        </div>
+                        <ul class="space-y-1">
+                          <li v-for="item in reason.items.slice(0, FAILURE_DISPLAY_LIMIT)" :key="`${item.file_id}-${item.file_name}`" class="flex flex-wrap items-center gap-2 text-xs">
+                            <span class="break-all font-medium text-slate-700 dark:text-slate-200">{{ item.file_name }}</span>
+                            <span v-if="item.file_id" class="break-all text-slate-400">{{ item.file_id }}</span>
+                            <n-tag v-if="item.ai_used" type="info" size="tiny">AI辅助 · {{ item.ai_scene || '未知场景' }}</n-tag>
+                            <n-tag v-if="item.metadata_source" size="tiny">{{ item.metadata_source }}</n-tag>
+                          </li>
+                        </ul>
+                        <div v-if="reason.items.length > FAILURE_DISPLAY_LIMIT" class="mt-1 text-xs text-slate-400">
+                          另有 {{ reason.items.length - FAILURE_DISPLAY_LIMIT }} 个文件未显示，可复制或导出查看全部
+                        </div>
+                      </div>
                     </div>
-                    <div class="break-words text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                      {{ group.reason || '未提供失败原因' }}
-                    </div>
-                  </div>
-                </div>
-                <div class="flex flex-col gap-2.5">
-                  <div
-                    v-for="item in taskDetailFailedItems"
-                    :key="`${item.file_id || item.file_name}-${item.reason}`"
-                    class="rounded-xl border border-slate-100 bg-slate-50 px-3 py-2.5 dark:border-white/5 dark:bg-white/5"
-                  >
-                    <div class="mb-1 flex flex-wrap items-center gap-2">
-                      <span class="break-all text-sm font-bold text-slate-800 dark:text-white">{{ item.file_name }}</span>
-                      <span v-if="item.file_id" class="break-all text-xs text-slate-400 dark:text-slate-500">{{ item.file_id }}</span>
-                      <n-tag v-if="item.category" :type="taskDetailFailureTagType(item.category)" size="small">
-                        {{ taskDetailFailureTagLabel(item.category) }}
-                      </n-tag>
-					  <n-tag v-if="item.ai_used" type="info" size="small">AI辅助 · {{ item.ai_scene || '未知场景' }}</n-tag>
-					  <n-tag v-if="item.metadata_source" size="small">{{ item.metadata_source }}</n-tag>
-                    </div>
-                    <div class="break-words text-xs leading-relaxed text-red-500 dark:text-red-400">
-					  {{ item.failure_reason || item.reason || '未提供失败原因' }}
-                    </div>
-                  </div>
-                </div>
+                  </n-collapse-item>
+                </n-collapse>
               </div>
             </template>
           </div>
@@ -183,17 +295,23 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   NAlert,
   NButton,
+  NCheckbox,
+  NCollapse,
+  NCollapseItem,
   NDescriptions,
   NDescriptionsItem,
   NDrawer,
   NDrawerContent,
   NDatePicker,
+  NDropdown,
   NIcon,
+  NInput,
+  NPagination,
   NProgress,
   NSpin,
   NSelect,
@@ -207,19 +325,32 @@ import {
   PlayCircleOutline,
   CloseCircleOutline,
   CheckmarkCircleOutline,
-  ReaderOutline
+  ReaderOutline,
+  SearchOutline,
+  TrashOutline,
+  CopyOutline,
+  DownloadOutline
 } from '@vicons/ionicons5'
-import TaskCard from '../../components/TaskCard.vue'
 import PageCard from '../../components/common/PageCard.vue'
 import StatCard from '../../components/common/StatCard.vue'
 import EmptyState from '../../components/common/EmptyState.vue'
-import { cancelTask, getTaskDetail, getUnifiedTaskList, resumeTask } from '../../utils/api/task'
+import {
+  batchCancelTasks,
+  batchRetryTasks,
+  cancelTask,
+  cleanupTasks,
+  getTaskDetail,
+  getUnifiedTaskList,
+  resumeTask
+} from '../../utils/api/task'
+import { getEmbyServers } from '../../utils/api/emby'
 import { usePolling } from '../../composables/usePolling'
 import {
   TASK_STATUS_GROUPS,
   effectiveTaskStatus,
   isTaskActive,
   loadTaskTypes,
+  summarizeStatusCounts,
   taskDuration,
   taskLogsRoute,
   taskStatusLabel,
@@ -227,6 +358,9 @@ import {
   taskTypeLabel,
   taskTypeSelectOptions
 } from '../../utils/tasks'
+import { downloadTextFile, failedItemsToCSV, failedItemsToText, groupFailedItems, normalizeFailedItems } from '../../utils/taskFailures'
+import { taskMetadataRows } from '../../utils/taskMetadata'
+import { showConfirmDialog } from '../../utils/ui/messageBox'
 
 const route = useRoute()
 const router = useRouter()
@@ -234,9 +368,15 @@ const message = useMessage()
 
 const LIST_REFRESH_MS = 3000
 const DETAIL_REFRESH_MS = 2000
+const FAILURE_DISPLAY_LIMIT = 100
 
 const taskLoading = ref(false)
 const taskList = ref([])
+const total = ref(0)
+const activeCount = ref(0)
+const statusCounts = ref({})
+const page = ref(1)
+const pageSize = ref(20)
 const autoRefresh = ref(true)
 const taskDetailVisible = ref(false)
 const taskDetailLoading = ref(false)
@@ -245,8 +385,11 @@ const taskDetailStatus = computed(() => effectiveTaskStatus(taskDetailData.value
 const taskDetailProgress = computed(() => ['completed', 'success'].includes(taskDetailData.value?.status) ? 100 : Math.min(100, Math.max(0, Number(taskDetailData.value?.progress) || 0)))
 const taskDetailError = ref('')
 const activeTaskId = ref('')
-const filters = ref({ serverId: null, taskType: null, status: null, statusGroup: null, origin: null, timeRange: null })
+const filters = ref({ serverId: null, taskType: null, status: null, statusGroup: null, origin: null, timeRange: null, keyword: '' })
+const keywordInput = ref('')
 const now = ref(Date.now())
+const embyServers = ref([])
+const selectedIds = ref([])
 
 // 抽屉宽度：桌面 42%，移动端占满；随窗口尺寸变化
 const viewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1280)
@@ -260,45 +403,81 @@ const taskDetailTypeText = computed(() => {
   return label === type ? type : `${label}（${type}）`
 })
 const taskDetailDuration = computed(() => taskDuration(taskDetailData.value, now.value))
+const rowProgress = (task) => ['completed', 'success'].includes(task?.status) ? 100 : Math.min(100, Math.max(0, Number(task?.progress) || 0))
 
-const matchesStatus = (task) => {
-  const status = effectiveTaskStatus(task)
-  const filter = filters.value
-  if (filter.status && status !== filter.status) return false
-  if (filter.statusGroup && !TASK_STATUS_GROUPS[filter.statusGroup].includes(status)) return false
-  return true
-}
-
-// 除状态外的筛选条件；统计卡在此基础上计数
-const baseFilteredList = computed(() => taskList.value.filter(task => {
-  const filter = filters.value
-  if (filter.serverId && Number(task.metadata?.server_id) !== Number(filter.serverId)) return false
-  if (filter.taskType && task.task_type !== filter.taskType) return false
-  if (filter.origin && task.metadata?.origin !== filter.origin) return false
-  if (Array.isArray(filter.timeRange) && filter.timeRange.length === 2) {
-    const timestamp = Date.parse(String(task.create_time || '').replace(' ', 'T'))
-    if (Number.isFinite(timestamp) && (timestamp < filter.timeRange[0] || timestamp > filter.timeRange[1])) return false
-  }
-  return true
-}))
-const filteredTaskList = computed(() => baseFilteredList.value.filter(matchesStatus))
-
-const taskCounts = computed(() => {
-  const counts = { all: baseFilteredList.value.length, active: 0, failed: 0, done: 0 }
-  for (const task of baseFilteredList.value) {
-    const status = effectiveTaskStatus(task)
-    for (const [group, statuses] of Object.entries(TASK_STATUS_GROUPS)) {
-      if (statuses.includes(status)) counts[group] += 1
-    }
-  }
-  return counts
+// ---------- 筛选 ⇄ URL query ----------
+const hasFilters = computed(() => {
+  const f = filters.value
+  return Boolean(f.serverId || f.taskType || f.status || f.statusGroup || f.origin || f.keyword || (Array.isArray(f.timeRange) && f.timeRange.length === 2))
 })
 
+const filtersFromQuery = (query) => {
+  const range = query.from && query.to ? [Number(query.from), Number(query.to)] : null
+  return {
+    serverId: query.emby_server_id ? Number(query.emby_server_id) : null,
+    taskType: query.task_type ? String(query.task_type) : null,
+    status: query.status ? String(query.status) : null,
+    statusGroup: query.group && TASK_STATUS_GROUPS[query.group] ? String(query.group) : null,
+    origin: query.origin ? String(query.origin) : null,
+    timeRange: range && range.every(Number.isFinite) ? range : null,
+    keyword: query.q ? String(query.q) : ''
+  }
+}
+
+const queryFromState = () => {
+  const f = filters.value
+  const query = {}
+  if (f.taskType) query.task_type = f.taskType
+  if (f.status) query.status = f.status
+  if (f.statusGroup) query.group = f.statusGroup
+  if (f.serverId) query.emby_server_id = String(f.serverId)
+  if (f.origin) query.origin = f.origin
+  if (f.keyword) query.q = f.keyword
+  if (Array.isArray(f.timeRange) && f.timeRange.length === 2) {
+    query.from = String(f.timeRange[0])
+    query.to = String(f.timeRange[1])
+  }
+  if (page.value > 1) query.page = String(page.value)
+  if (pageSize.value !== 20) query.size = String(pageSize.value)
+  if (route.query.task_id) query.task_id = String(route.query.task_id)
+  return query
+}
+
+const syncUrl = () => {
+  const next = queryFromState()
+  const current = route.query || {}
+  const same = Object.keys(next).length === Object.keys(current).length && Object.entries(next).every(([key, value]) => String(current[key]) === value)
+  if (!same) router.replace({ path: route.path || '/dashboard/tasks', query: next })
+}
+
+const requestParams = () => {
+  const f = filters.value
+  const params = { page: page.value, page_size: pageSize.value }
+  if (f.taskType) params.type = f.taskType
+  if (f.status) params.status = f.status
+  else if (f.statusGroup) params.status = TASK_STATUS_GROUPS[f.statusGroup].join(',')
+  if (f.serverId) params.server_id = f.serverId
+  if (f.origin) params.origin = f.origin
+  if (f.keyword) params.keyword = f.keyword
+  if (Array.isArray(f.timeRange) && f.timeRange.length === 2) {
+    params.from = f.timeRange[0]
+    params.to = f.timeRange[1]
+  }
+  return params
+}
+
+const applyKeyword = () => {
+  const value = String(keywordInput.value || '').trim()
+  if (value !== filters.value.keyword) filters.value.keyword = value
+}
+
+// ---------- 统计卡 ----------
+const groupCounts = computed(() => summarizeStatusCounts(statusCounts.value))
 const statCards = computed(() => [
-  { key: 'all', label: '总任务', value: taskCounts.value.all, icon: ListOutline, tone: 'cyan', hint: '显示全部状态' },
-  { key: 'active', label: '排队 / 执行中', value: taskCounts.value.active, icon: PlayCircleOutline, tone: 'amber', hint: '等待执行与执行中' },
-  { key: 'failed', label: '失败', value: taskCounts.value.failed, icon: CloseCircleOutline, tone: 'red', hint: '失败与结果未知' },
-  { key: 'done', label: '已完成', value: taskCounts.value.done, icon: CheckmarkCircleOutline, tone: 'green', hint: '成功、部分成功与跳过' }
+  { key: 'all', label: '总任务', value: groupCounts.value.all, icon: ListOutline, tone: 'cyan', hint: '显示全部状态' },
+  { key: 'active', label: '排队 / 执行中', value: groupCounts.value.active, icon: PlayCircleOutline, tone: 'amber', hint: '等待执行与执行中' },
+  { key: 'failed', label: '失败', value: groupCounts.value.failed, icon: CloseCircleOutline, tone: 'red', hint: '失败与结果未知' },
+  { key: 'done', label: '已完成', value: groupCounts.value.done, icon: CheckmarkCircleOutline, tone: 'green', hint: '成功、部分成功与跳过' }
 ])
 const activeStatCard = computed(() => {
   if (filters.value.statusGroup) return filters.value.statusGroup
@@ -310,20 +489,13 @@ const selectStatCard = (key) => {
 }
 const onStatusSelect = () => { filters.value.statusGroup = null }
 
-const embyServerOptions = computed(() => {
-  const seen = new Map()
-  taskList.value.forEach(task => {
-    const id = task.metadata?.server_id
-    if (id !== undefined && id !== null) seen.set(Number(id), task.metadata?.server_name || `实例 ${id}`)
-  })
-  return [...seen.entries()].map(([value, label]) => ({ value, label }))
-})
+const embyServerOptions = computed(() => embyServers.value.map(server => ({ value: Number(server.id), label: server.name || `实例 ${server.id}` })))
 const taskTypeOptions = computed(() => taskTypeSelectOptions(taskList.value.map(task => task.task_type)))
-const statusOptions = ['pending', 'running', 'success', 'completed', 'partial_success', 'failed', 'cancelled', 'skipped', 'unknown']
+const statusOptions = ['pending', 'running', 'transferring', 'success', 'completed', 'partial_success', 'failed', 'cancelled', 'skipped', 'unknown']
   .map(value => ({ label: taskStatusLabel(value), value }))
 const originOptions = [{ label: '页面手动', value: 'manual' }, { label: '整理联动', value: 'organize_linkage' }, { label: '系统自动', value: 'automatic' }]
 
-const hasActiveTasks = computed(() => taskList.value.some(isTaskActive))
+const hasActiveTasks = computed(() => activeCount.value > 0 || taskList.value.some(isTaskActive))
 const autoRefreshHint = computed(() => {
   if (!autoRefresh.value) return '自动刷新已关闭，可手动刷新。'
   return hasActiveTasks.value
@@ -331,225 +503,152 @@ const autoRefreshHint = computed(() => {
     : '当前没有排队或执行中的任务，自动刷新已暂停；新提交的任务请点击刷新。'
 })
 
-const taskDetailMetadataRows = computed(() => {
-  const metadata = taskDetailData.value?.metadata
-  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
-    return []
+// ---------- 勾选与批量 ----------
+const selectedSet = computed(() => new Set(selectedIds.value))
+const selectedTasks = computed(() => taskList.value.filter(task => selectedSet.value.has(task.task_id)))
+const selectedActive = computed(() => selectedTasks.value.filter(isTaskActive))
+const selectedRetryable = computed(() => selectedTasks.value.filter(task => !isTaskActive(task) && task.retryable))
+const selectedFinished = computed(() => selectedTasks.value.filter(task => !isTaskActive(task)))
+const allPageSelected = computed(() => taskList.value.length > 0 && taskList.value.every(task => selectedSet.value.has(task.task_id)))
+const somePageSelected = computed(() => !allPageSelected.value && taskList.value.some(task => selectedSet.value.has(task.task_id)))
+const toggleSelection = (id, checked) => {
+  const set = new Set(selectedIds.value)
+  if (checked) set.add(id)
+  else set.delete(id)
+  selectedIds.value = [...set]
+}
+const togglePageSelection = (checked) => {
+  selectedIds.value = checked ? taskList.value.map(task => task.task_id) : []
+}
+
+const batchResultMessage = (action, payload) => {
+  const data = payload?.data?.data || payload?.data || {}
+  const failedItems = (data.items || []).filter(item => !item.success)
+  if (!failedItems.length) {
+    message.success(`${action} ${data.succeeded || 0} 个任务`)
+  } else {
+    message.warning(`${action} ${data.succeeded || 0} 个，${failedItems.length} 个未处理：${failedItems[0].message || ''}`)
   }
+}
 
-  const labelMap = {
-    exported_files: '已生成 STRM 文件数',
-    output_path: '服务器导出目录',
-    errors: '失败详情',
-    source_id: '来源ID',
-    source_name: '来源媒体源',
-    source_type: '来源类型',
-    source_path: '来源路径',
-    organize_target_path: '整理目标',
-    media_type: '媒体类型',
-    conflict_policy: '冲突策略',
-    operation_mode: '整理方式',
-    watch_interval: '监控间隔',
-    trigger_mode: '触发方式',
-    detected_files: '检测文件数',
-    success_files: '成功数',
-    failed_files: '失败数',
-    skipped_files: '跳过数',
-    result_summary: '结果概览',
-    failure_category: '失败分类',
-    failure_reason: '失败原因',
-    failed_item_count: '失败文件数',
-    server_id: 'Emby 实例 ID',
-    server_name: 'Emby 实例',
-    operation: '操作类型',
- record_ids: '目标分享', file_id: '目标文件', blocking_task_ids: '等待任务', cancellable: '允许取消等待', result: '执行结果', recoverable_operation: '重启自动恢复',
-    target: '操作目标',
-    origin: '发起方式',
-    current_step: '当前步骤',
-    remote_task_id: 'Emby 任务 ID',
-    success_count: '成功数量',
-    failed_count: '失败数量',
-    submitted_count: '已提交数量',
-    library_id: 'Emby 媒体库 ID',
-    library_name: 'Emby 媒体库',
-    strm_count: 'STRM 视频数量',
-    covered_before: '执行前已有主图',
-    covered_after: '执行后已有主图',
-    generated_cover_count: '本次新增主图',
-    missing_cover_count: '仍缺少主图',
-    conclusion: '执行结论'
+const batchCancel = async () => {
+  const ids = selectedActive.value.map(task => task.task_id)
+  try {
+    await showConfirmDialog(`取消 ${ids.length} 个排队/执行中的任务？`, '批量取消')
+  } catch { return }
+  try {
+    batchResultMessage('已取消', await batchCancelTasks(ids))
+  } catch {
+    message.error('批量取消失败')
   }
+  selectedIds.value = []
+  await loadTasks()
+}
 
-  return Object.entries(metadata)
-    .filter(([key, value]) => key !== 'failed_items' && key !== 'steps' && key !== 'preview_path' && value !== null && value !== undefined && value !== '')
-    .map(([key, value]) => {
-      let formatted = value
-      if (key === 'trigger_mode') {
-        formatted = value === 'polling' ? '115 轮询监控' : value === 'fsnotify' ? '本地实时监控' : value
-      } else if (key === 'media_type') {
-        formatted = ({ all: '全部', movie: '电影', tv: '剧集' })[value] || value
-      } else if (key === 'conflict_policy') {
-        formatted = ({ skip: '跳过', overwrite: '覆盖', suffix: '追加序号' })[value] || value
-      } else if (key === 'operation_mode') {
-        formatted = ({ move: '移动', copy: '复制', hardlink: '硬链接', symlink: '软链接' })[value] || value
-      } else if (key === 'operation') {
-        formatted = ({ share_delete: '删除分享', share_clear: '清空分享文件记录', share_media_delete: '删除分享文件记录', strm_scan_capture: '扫描 STRM 并生成视频封面', media_info: '媒体信息提取', subtitle_scan: '外挂字幕扫描', metadata_refresh: '元数据刷新' })[value] || value
-      } else if (key === 'watch_interval' && Number.isFinite(Number(value))) {
-        formatted = `${value} 秒`
-      } else if (key === 'errors' && Array.isArray(value)) {
-        formatted = value.join('\n') || '无'
-      } else if (['record_ids','blocking_task_ids'].includes(key) && Array.isArray(value)) {
- formatted=value.join('、') || '无'
- } else if (Array.isArray(value)) {
-        formatted = `${value.length} 项`
-      } else if (typeof value === 'object') {
-        formatted = JSON.stringify(value)
-      }
+const batchRetry = async () => {
+  const ids = selectedRetryable.value.map(task => task.task_id)
+  try {
+    batchResultMessage('已重新提交', await batchRetryTasks(ids))
+  } catch {
+    message.error('批量重试失败')
+  }
+  selectedIds.value = []
+  await loadTasks()
+}
 
-      return {
-        key,
-        label: labelMap[key] || key,
-        value: String(formatted)
-      }
-    })
-})
+const runCleanup = async (payload, text) => {
+  try {
+    await showConfirmDialog(`${text}。执行中与等待中的任务不受影响，删除后不可恢复。`, '清理任务记录')
+  } catch { return }
+  try {
+    const response = await cleanupTasks(payload)
+    const deleted = response?.data?.data?.deleted ?? response?.data?.deleted ?? 0
+    message.success(`已清理 ${deleted} 条任务记录`)
+  } catch {
+    message.error('清理任务失败')
+  }
+  selectedIds.value = []
+  await loadTasks()
+}
 
+const cleanupSelected = () => {
+  const ids = selectedFinished.value.map(task => task.task_id)
+  return runCleanup({ task_ids: ids }, `删除所选 ${ids.length} 条已结束任务记录`)
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000
+const cleanupOptions = [
+  { label: '清理全部已结束任务', key: 'all' },
+  { label: '清理已成功的任务', key: 'done' },
+  { label: '清理 1 天前结束的任务', key: 'before-1' },
+  { label: '清理 7 天前结束的任务', key: 'before-7' }
+]
+const cleanupByOption = (key) => {
+  if (key === 'all') return runCleanup({ all: true }, '删除全部已结束任务记录')
+  if (key === 'done') return runCleanup({ statuses: TASK_STATUS_GROUPS.done }, '删除全部成功 / 部分成功 / 跳过的任务记录')
+  const days = Number(String(key).split('-')[1]) || 1
+  return runCleanup({ finished_before: String(Date.now() - days * DAY_MS) }, `删除 ${days} 天前结束的任务记录`)
+}
+
+// ---------- 详情 ----------
+const taskDetailMetadataRows = computed(() => taskMetadataRows(taskDetailData.value?.metadata))
 const taskDetailSteps = computed(() => Array.isArray(taskDetailData.value?.metadata?.steps) ? taskDetailData.value.metadata.steps : [])
 const stepStatusText = status => ({ pending: '待执行', running: '执行中', success: '成功', skipped: '已跳过', failed: '失败', unknown: '未知', cancelled: '已取消' })[status] || status
 const stepStatusType = status => ({ running: 'info', success: 'success', failed: 'error', unknown: 'warning', cancelled: 'default' })[status] || 'default'
+const taskDetailFailedItems = computed(() => normalizeFailedItems(taskDetailData.value?.metadata?.failed_items))
+const taskDetailFailureGroups = computed(() => groupFailedItems(taskDetailData.value?.metadata?.failed_items))
 
-const taskDetailFailedItems = computed(() => {
-  const items = taskDetailData.value?.metadata?.failed_items
-  if (!Array.isArray(items)) {
-    return []
+const writeClipboard = async (text) => {
+  if (navigator?.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text)
+    return
   }
-
-  return items
-    .map(item => ({
-      file_id: item?.file_id || item?.fileID || '',
-      file_name: item?.file_name || item?.fileName || item?.file_id || '',
-      category: item?.category || '',
-	  reason: item?.reason || '',
-	  ai_used: Boolean(item?.ai_used),
-	  ai_scene: item?.ai_scene || '',
-	  metadata_source: item?.metadata_source || '',
-	  failure_reason: item?.failure_reason || ''
-    }))
-    .filter(item => item.file_id || item.file_name)
-})
-
-const taskDetailFailureGroups = computed(() => {
-  const items = taskDetailFailedItems.value
-  if (items.length === 0) {
-    return []
+  const area = document.createElement('textarea')
+  area.value = text
+  document.body.appendChild(area)
+  area.select()
+  document.execCommand('copy')
+  area.remove()
+}
+const copyFailures = async (items) => {
+  try {
+    await writeClipboard(failedItemsToText(items))
+    message.success(`已复制 ${items.length} 个失败文件`)
+  } catch {
+    message.error('复制失败，请改用导出 CSV')
   }
-
-  const groupOrder = ['emby_library_refresh_failed', 'identify_failed', 'organize_failed', 'cloud115_auth_failed', 'cloud115_failed', 'scan_failed', 'target_path', 'partial_failed', 'conflict_skipped', 'panic', 'other']
-  const groupMap = new Map()
-
-  const getGroupKey = (category, reason) => {
-    const normalizedCategory = String(category || '').trim()
-    if (normalizedCategory) return normalizedCategory
-    const text = String(reason || '').toLowerCase()
-    if (text.includes('identify') || text.includes('tmdb') || text.includes('recogniz')) return 'identify_failed'
-    if (text.includes('organize') || text.includes('move') || text.includes('copy')) return 'organize_failed'
-    if (text.includes('cookie') || text.includes('auth') || text.includes('unauthorized')) return 'cloud115_auth_failed'
-    if (text.includes('cloud115') || text.includes('115')) return 'cloud115_failed'
-    if (text.includes('scan') || text.includes('list')) return 'scan_failed'
-    if (text.includes('target') && text.includes('path')) return 'target_path'
-    if (text.includes('partial') || text.includes('部分')) return 'partial_failed'
-    if (text.includes('conflict') || text.includes('冲突')) return 'conflict_skipped'
-    if (text.includes('panic') || text.includes('exception')) return 'panic'
-    return 'other'
-  }
-
-  const getGroupMeta = (key) => {
-    const meta = {
-      emby_library_refresh_failed: { label: 'Emby 媒体库刷新失败', tagType: 'error' },
-      identify_failed: { label: '识别失败', tagType: 'warning' },
-      organize_failed: { label: '整理失败', tagType: 'error' },
-      cloud115_auth_failed: { label: '115 账号失效', tagType: 'error' },
-      cloud115_failed: { label: '115 操作失败', tagType: 'error' },
-      scan_failed: { label: '扫描失败', tagType: 'warning' },
-      target_path: { label: '目标路径异常', tagType: 'warning' },
-      partial_failed: { label: '部分失败', tagType: 'warning' },
-      conflict_skipped: { label: '冲突跳过', tagType: 'warning' },
-      panic: { label: '异常中断', tagType: 'error' },
-      other: { label: '其他失败', tagType: 'info' }
-    }
-    return meta[key] || meta.other
-  }
-
-  for (const item of items) {
-    const key = getGroupKey(item.category, item.reason)
-    if (!groupMap.has(key)) {
-      const meta = getGroupMeta(key)
-      groupMap.set(key, {
-        key,
-        label: meta.label,
-        tagType: meta.tagType,
-        reason: item.reason || '',
-        items: []
-      })
-    }
-    groupMap.get(key).items.push(item)
-  }
-
-  return groupOrder.filter(key => groupMap.has(key)).map(key => groupMap.get(key))
-})
-
-const taskDetailFailureTagLabel = (category) => {
-  const map = {
-    emby_library_refresh_failed: 'Emby 媒体库刷新失败',
-    identify_failed: '识别失败',
-    organize_failed: '整理失败',
-    cloud115_auth_failed: '115 账号失效',
-    cloud115_failed: '115 操作失败',
-    scan_failed: '扫描失败',
-    target_path: '目标路径异常',
-    panic: '异常中断',
-    partial_failed: '部分失败',
-    conflict_skipped: '冲突跳过',
-    other: '其他失败'
-  }
-  return map[String(category || '').trim()] || '其他失败'
+}
+const exportFailures = () => {
+  const id = taskDetailData.value?.task_id || 'task'
+  downloadTextFile(`失败文件-${id}.csv`, failedItemsToCSV(taskDetailData.value?.metadata?.failed_items))
 }
 
-const taskDetailFailureTagType = (category) => {
-  const key = String(category || '').trim()
-  if (key === 'identify_failed' || key === 'scan_failed' || key === 'target_path') return 'warning'
-  if (key === 'emby_library_refresh_failed' || key === 'organize_failed' || key === 'cloud115_auth_failed' || key === 'cloud115_failed' || key === 'panic') return 'error'
-  if (key === 'partial_failed') return 'warning'
-  return 'info'
-}
-
+// ---------- 数据加载 ----------
 // 列表只在存在排队/执行中任务时自动刷新；详情仅在任务未结束时刷新。页面不可见时均暂停。
 usePolling(() => loadTasks({ silent: true }), LIST_REFRESH_MS, { enabled: () => autoRefresh.value && hasActiveTasks.value })
 const detailActive = computed(() => taskDetailVisible.value && !!activeTaskId.value && isTaskActive(taskDetailData.value))
 usePolling(() => loadTaskDetail(activeTaskId.value, false), DETAIL_REFRESH_MS, { enabled: detailActive })
 
-const syncTaskInList = (taskDetail) => {
-  if (!taskDetail?.task_id) return
-  const index = taskList.value.findIndex(item => item.task_id === taskDetail.task_id)
-  if (index === -1) return
-  taskList.value[index] = {
-    ...taskList.value[index],
-    ...taskDetail
-  }
-}
-
+let loadSeq = 0
 const loadTasks = async ({ silent = false } = {}) => {
-  if (taskLoading.value) return
+  const seq = ++loadSeq
   taskLoading.value = true
   try {
-    const response = await getUnifiedTaskList()
-    const payload = response.data?.data?.data || response.data?.data || response.data || []
-    taskList.value = Array.isArray(payload) ? payload : []
+    const response = await getUnifiedTaskList(requestParams())
+    if (seq !== loadSeq) return
+    const payload = response?.data?.data ?? response?.data ?? {}
+    const list = Array.isArray(payload) ? payload : (payload.data || [])
+    taskList.value = Array.isArray(list) ? list : []
+    total.value = Number(payload.total ?? taskList.value.length) || 0
+    activeCount.value = Number(payload.active_count ?? taskList.value.filter(isTaskActive).length) || 0
+    statusCounts.value = payload.status_counts || {}
+    const visible = new Set(taskList.value.map(task => task.task_id))
+    selectedIds.value = selectedIds.value.filter(id => visible.has(id))
     now.value = Date.now()
   } catch (error) {
-    if (!silent) message.error('加载任务列表失败')
+    if (!silent && seq === loadSeq) message.error('加载任务列表失败')
   } finally {
-    taskLoading.value = false
+    if (seq === loadSeq) taskLoading.value = false
   }
 }
 
@@ -564,7 +663,6 @@ const loadTaskDetail = async (taskId, showLoading = true) => {
     if (taskId !== activeTaskId.value) return
     taskDetailData.value = payload
     now.value = Date.now()
-    syncTaskInList(payload)
   } catch (error) {
     if (taskId !== activeTaskId.value) return
     taskDetailError.value = error.response?.data?.error || error.message || '加载任务详情失败'
@@ -602,16 +700,44 @@ const handleResumeTask = async (taskId) => {
     await resumeTask(taskId)
     message.success('任务已重新执行')
     await loadTasks()
+    if (taskDetailVisible.value && activeTaskId.value === taskId) await loadTaskDetail(taskId, false)
   } catch (error) {
-    message.error('恢复任务失败')
+    message.error(error?.response?.data?.error || '重试任务失败')
   }
 }
 
-const openRouteTask = async () => {
-  const taskId = route.query.task_id
-  if (taskId) {
-    await handleTaskDetail(String(taskId))
+const loadEmbyServers = async () => {
+  try {
+    const response = await getEmbyServers()
+    const payload = response?.data?.data ?? response?.data ?? []
+    embyServers.value = Array.isArray(payload) ? payload : (payload.data || [])
+  } catch {
+    embyServers.value = []
   }
+}
+
+// 筛选变化：回到第一页；页码/每页变化：只重新加载。两者都写回地址栏。
+let restoring = false
+watch(filters, () => {
+  if (restoring) return
+  page.value = 1
+  syncUrl()
+  void loadTasks()
+}, { deep: true })
+watch([page, pageSize], () => {
+  if (restoring) return
+  syncUrl()
+  void loadTasks()
+})
+
+const restoreFromQuery = (query) => {
+  restoring = true
+  filters.value = { ...filters.value, ...filtersFromQuery(query || {}) }
+  keywordInput.value = filters.value.keyword
+  page.value = Number(query?.page) > 0 ? Number(query.page) : 1
+  pageSize.value = [20, 50, 100].includes(Number(query?.size)) ? Number(query.size) : 20
+  // watch 回调在本轮 flush 中执行（被 restoring 跳过），flush 之后再恢复监听
+  nextTick(() => { restoring = false })
 }
 
 watch(taskDetailVisible, (value) => {
@@ -635,9 +761,9 @@ onBeforeUnmount(() => {
 onMounted(async () => {
   window.addEventListener('resize', onResize)
   void loadTaskTypes()
-  if (route.query.emby_server_id) filters.value.serverId = Number(route.query.emby_server_id)
-  if (route.query.task_type) filters.value.taskType = String(route.query.task_type)
+  void loadEmbyServers()
+  restoreFromQuery(route.query)
   await loadTasks()
-  await openRouteTask()
+  if (route.query.task_id) await handleTaskDetail(String(route.query.task_id))
 })
 </script>

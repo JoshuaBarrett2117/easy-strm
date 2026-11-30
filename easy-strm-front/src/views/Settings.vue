@@ -30,6 +30,18 @@
                 <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">日志文件保留天数,范围 1-365 天。</p>
               </div>
             </n-form-item>
+            <n-form-item label="任务历史保留天数">
+              <div class="w-full">
+                <n-input-number
+                  v-model:value="form.task_history_retention_days"
+                  :min="1"
+                  :max="3650"
+                  :step="1"
+                  data-testid="task-history-retention"
+                />
+                <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">已结束任务在任务中心保留的天数（默认 30 天），每天自动清理一次。</p>
+              </div>
+            </n-form-item>
 
             <h3 class="mb-3 mt-6 text-sm font-bold text-slate-800 dark:text-white">网络代理配置</h3>
 
@@ -721,6 +733,7 @@ const initialForm = ref({})
 
 const form = ref({
   log_save_day_limit: 1,
+  task_history_retention_days: 30,
   share_transfer_dir: '/EmbyCache',
   proxy_url: '',
   proxy_domains: '',
@@ -890,6 +903,7 @@ const fetchSettings = async () => {
     const data = response.data.data || {}
     form.value = {
       log_save_day_limit: parseInt(data.log_save_day_limit, 10) || 1,
+      task_history_retention_days: parseInt(data.task_history_retention_days, 10) || 30,
       share_transfer_dir: data.share_transfer_dir || '/EmbyCache',
       share_sync_workers: parseInt(data.share_sync_workers, 10) || 3,
       share_identify_workers: parseInt(data.share_identify_workers, 10) || 3,
@@ -926,6 +940,7 @@ const fetchSettings = async () => {
     if (error.response?.status === 404) {
       form.value = {
         log_save_day_limit: 1,
+        task_history_retention_days: 30,
         share_transfer_dir: '/EmbyCache',
         share_sync_workers: 3,
         share_identify_workers: 3,
@@ -965,6 +980,7 @@ const handleSubmit = async () => {
   try {
     const settings = {
       log_save_day_limit: String(form.value.log_save_day_limit),
+      task_history_retention_days: String(form.value.task_history_retention_days || 30),
       share_transfer_dir: form.value.share_transfer_dir,
       share_sync_workers: String(form.value.share_sync_workers),
       share_identify_workers: String(form.value.share_identify_workers),

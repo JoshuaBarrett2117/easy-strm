@@ -194,7 +194,8 @@ const taskWatcher = createShareTaskWatcher(
 const watchTask = id => taskWatcher.watch(id)
 const restoreTask = async () => {
   try {
-    const r = await getUnifiedTaskList()
+    // 只取分享相关的等待/执行中任务（服务端筛选，单页足够覆盖）
+    const r = await getUnifiedTaskList({ type: ['share_identify', 'share_sync', ...operationTypes].join(','), status: 'pending,running', page_size: 200 })
     const payload = r.data?.data || r.data
     const tasks = Array.isArray(payload) ? payload : (payload?.data || [])
     for (const task of tasks.filter(t => ['share_identify', 'share_sync', ...operationTypes].includes(t.task_type) && ['pending', 'running'].includes(t.status))) {

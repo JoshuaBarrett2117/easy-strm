@@ -85,6 +85,8 @@ export const TASK_STATUS_LABELS = {
   queued: '排队中',
   scheduled: '已调度',
   running: '执行中',
+  transferring: '转存中',
+  processing: '处理中',
   completed: '已完成',
   success: '成功',
   partial_success: '部分成功',
@@ -102,6 +104,8 @@ export const taskStatusTagType = (status) => ({
   queued: 'info',
   scheduled: 'default',
   running: 'warning',
+  transferring: 'warning',
+  processing: 'warning',
   completed: 'success',
   success: 'success',
   partial_success: 'warning',
@@ -119,14 +123,35 @@ export const effectiveTaskStatus = (task) => {
   return task.display_status || task.status || ''
 }
 
-/** 统计卡分组：active=排队/执行中，failed=失败，done=已完成（含部分成功）。 */
+/** 统计卡分组：active=排队/执行中，failed=失败，done=已完成（含部分成功），cancelled=已取消。 */
 export const TASK_STATUS_GROUPS = {
-  active: ['pending', 'queued', 'running'],
+  active: ['pending', 'queued', 'running', 'transferring', 'processing', 'scheduled'],
   failed: ['failed', 'partial_failed', 'unknown'],
-  done: ['completed', 'success', 'partial_success', 'skipped']
+  done: ['completed', 'success', 'partial_success', 'skipped'],
+  cancelled: ['cancelled']
 }
 
-export const isTaskActive = (task) => ['pending', 'queued', 'running'].includes(task?.status)
+/** 终态（与后端 domain.TerminalTaskStatuses 一致），其余都视为进行中。 */
+export const TERMINAL_TASK_STATUSES = ['completed', 'success', 'failed', 'cancelled', 'partial_success', 'partial_failed', 'skipped', 'unknown']
+
+/** 任务是否进行中：优先用后端给的 active，否则按原始状态判断。 */
+export const isTaskActive = (task) => {
+  if (!task) return false
+  if (typeof task.active === 'boolean') return task.active
+  return Boolean(task.status) && !TERMINAL_TASK_STATUSES.includes(task.status)
+}
+
+/** 按 status_counts（有效状态 → 数量）汇总各统计卡分组。 */
+export const summarizeStatusCounts = (counts = {}) => {
+  const summary = { all: 0, active: 0, failed: 0, done: 0, cancelled: 0 }
+  for (const [status, value] of Object.entries(counts || {})) {
+    const count = Number(value) || 0
+    summary.all += count
+    const group = Object.keys(TASK_STATUS_GROUPS).find(key => TASK_STATUS_GROUPS[key].includes(status))
+    summary[group || (TERMINAL_TASK_STATUSES.includes(status) ? 'done' : 'active')] += count
+  }
+  return summary
+}
 
 const parseTime = (value) => {
   if (!value) return NaN
@@ -147,11 +172,12 @@ export const formatDurationMs = (ms) => {
 }
 
 /**
- * 任务耗时：运行中为“创建至今”，已结束为“创建至最后更新”。
- * 任务记录没有单独的开始时间，排队等待也计入。
+ * 任务耗时：优先用真实开始/结束时间（start_time / end_time，第 3 阶段起由后端记录）；
+ * 旧任务没有这两个字段时退回“创建至最后更新”。运行中为“开始至今”；等待中不计时（返回 -）。
  */
 export const taskDuration = (task, now = Date.now()) => {
   if (!task) return '-'
+  if (task.status === 'pending' || task.status === 'queued') return '-'
   const start = parseTime(task.start_time || task.create_time)
   if (!Number.isFinite(start)) return '-'
   const end = isTaskActive(task) ? now : parseTime(task.end_time || task.update_time)
