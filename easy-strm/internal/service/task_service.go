@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -180,6 +181,145 @@ func (s *TaskService) GetUnifiedContext(ctx context.Context) ([]map[string]inter
 		tasks[index] = buildPublicTask(task)
 	}
 	return tasks, nil
+}
+
+// ListPage 任务中心分页列表：活跃任务置顶 + 历史分页，返回摘要（不含失败项明细）。
+func (s *TaskService) ListPage(ctx context.Context, filter dao.TaskListFilter) (*dao.TaskListResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	result, err := s.taskRedisDAO.WithContext(ctx).ListPage(filter)
+	if err != nil {
+		return nil, err
+	}
+	for index, task := range result.Tasks {
+		result.Tasks[index] = BuildTaskSummary(task)
+	}
+	return result, nil
+}
+
+// BuildTaskSummary 列表用摘要：去掉敏感字段与 failed_items/errors 明细，附失败项数、展示/有效状态与是否活跃。
+func BuildTaskSummary(task map[string]interface{}) map[string]interface{} {
+	summary := buildPublicTask(task)
+	failedCount := numericTaskCount(task["failed_item_count"])
+	if metadata, ok := summary["metadata"].(map[string]interface{}); ok {
+		if items, ok := metadata["failed_items"].([]interface{}); ok && failedCount == 0 {
+			failedCount = len(items)
+		}
+		trimmed := make(map[string]interface{}, len(metadata))
+		for key, value := range metadata {
+			if key == "failed_items" || key == "errors" {
+				continue
+			}
+			trimmed[key] = value
+		}
+		summary["metadata"] = trimmed
+	}
+	summary["failed_item_count"] = failedCount
+	summary["display_status"] = domain.TaskDisplayStatus(task)
+	summary["effective_status"] = domain.TaskEffectiveStatus(task)
+	summary["active"] = !domain.IsTerminalTaskStatus(fmt.Sprint(task["status"]))
+	return summary
+}
+
+// CleanupFinished 批量清理已结束任务（活跃任务不会被删除），返回删除数量。
+func (s *TaskService) CleanupFinished(ctx context.Context, taskIDs []string, finishedBefore string, statuses []string) (int, error) {
+	deleted, err := s.taskRedisDAO.WithContext(ctx).CleanupFinished(taskIDs, finishedBefore, statuses)
+	if err != nil {
+		logger.WithContext(ctx, "task").Log(logger.ERROR, "清理已结束任务失败", logger.Fields{"deleted": len(deleted)}, err)
+		return len(deleted), err
+	}
+	logger.WithContext(ctx, "task").Log(logger.INFO, "清理已结束任务", logger.Fields{"deleted": len(deleted), "selected": len(taskIDs), "finished_before": finishedBefore}, nil)
+	return len(deleted), nil
+}
+
+// DailyTrend 按天统计任务数量（仪表盘趋势）。
+func (s *TaskService) DailyTrend(types []string, since time.Time) (map[string]dao.TaskTrendPoint, error) {
+	return s.taskRedisDAO.DailyTrend(types, since)
+}
+
+// TaskHistoryRetentionKey 任务历史保留天数的系统配置键。
+const TaskHistoryRetentionKey = "task_history_retention_days"
+
+// DefaultTaskHistoryRetentionDays 未配置或配置非法时的保留天数。
+const DefaultTaskHistoryRetentionDays = 30
+
+// ParseTaskHistoryRetentionDays 解析保留天数配置：非正数或非法值使用默认 30 天，上限 3650。
+func ParseTaskHistoryRetentionDays(value string) int {
+	days, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || days <= 0 {
+		return DefaultTaskHistoryRetentionDays
+	}
+	if days > 3650 {
+		return 3650
+	}
+	return days
+}
+
+// PurgeExpiredHistory 删除超过保留天数的任务历史，返回删除行数。
+func (s *TaskService) PurgeExpiredHistory(ctx context.Context, retentionDays int) (int64, error) {
+	history := s.taskRedisDAO.History()
+	if history == nil {
+		return 0, nil
+	}
+	if retentionDays <= 0 {
+		retentionDays = DefaultTaskHistoryRetentionDays
+	}
+	return history.DeleteFinishedBefore(ctx, time.Now().AddDate(0, 0, -retentionDays))
+}
+
+// ArchiveTerminalTasks 把 Redis 中未归档的终态任务补写到 PG（all=true 时扫描全部，用于启动补写旧任务）。
+func (s *TaskService) ArchiveTerminalTasks(all bool) {
+	archived, err := s.taskRedisDAO.ArchiveTerminalTasks(all)
+	if err != nil {
+		logger.WithContext(nil, "task").Log(logger.WARN, "补写任务历史未全部成功", logger.Fields{"archived": archived, "scan_all": all}, err)
+		return
+	}
+	if archived > 0 {
+		level := logger.DEBUG
+		if all {
+			level = logger.INFO
+		}
+		logger.WithContext(nil, "task").Log(level, "补写任务历史", logger.Fields{"archived": archived, "scan_all": all}, nil)
+	}
+}
+
+// StartHistoryMaintenance 启动后台维护：每 30 秒重试归档失败/去抖延后的任务，每天按保留天数清理历史。
+// retentionDays 每次清理时读取，配置修改无需重启。
+func (s *TaskService) StartHistoryMaintenance(ctx context.Context, retentionDays func() int) {
+	if s.taskRedisDAO.History() == nil {
+		return
+	}
+	go func() {
+		archiveTicker := time.NewTicker(30 * time.Second)
+		defer archiveTicker.Stop()
+		purge := func() {
+			days := retentionDays()
+			deleted, err := s.PurgeExpiredHistory(ctx, days)
+			if err != nil {
+				logger.WithContext(ctx, "task").Log(logger.WARN, "清理过期任务历史失败", logger.Fields{"retention_days": days}, err)
+				return
+			}
+			level := logger.DEBUG
+			if deleted > 0 {
+				level = logger.INFO
+			}
+			logger.WithContext(ctx, "task").Log(level, "清理过期任务历史", logger.Fields{"retention_days": days, "deleted": deleted}, nil)
+		}
+		purge()
+		lastPurge := time.Now()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-archiveTicker.C:
+				s.ArchiveTerminalTasks(false)
+				if time.Since(lastPurge) >= 24*time.Hour {
+					purge()
+					lastPurge = time.Now()
+				}
+			}
+		}
+	}()
 }
 
 // RecoverInterruptedTasks 将服务重启后没有执行协程承接的任务标记为失败，避免任务永久停留在待执行/执行中。

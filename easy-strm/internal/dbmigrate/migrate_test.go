@@ -170,10 +170,48 @@ func TestUpOnEmptyAndLegacyDatabases(t *testing.T) {
 		if count := scalar[int](t, database, `SELECT count(*) FROM t_media_category`); count != 15 {
 			t.Fatalf("默认分类 %d", count)
 		}
-		for _, table := range []string{"t_share_export_consumer", "t_share_media_selection", "t_cron_cleanup_target", "t_behavior_checkpoint", "t_strm_file_index"} {
+		for _, table := range []string{"t_share_export_consumer", "t_share_media_selection", "t_cron_cleanup_target", "t_behavior_checkpoint", "t_strm_file_index", "t_task_history"} {
 			if !scalar[bool](t, database, `SELECT to_regclass('`+table+`') IS NOT NULL`) {
 				t.Errorf("缺少 %s", table)
 			}
+		}
+	})
+
+	t.Run("task_history_rerun", func(t *testing.T) {
+		database := create("task_history_db")
+		if err := Up(ctx, database); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := database.Exec(`UPDATE t_system_config SET config_val='7' WHERE config_key='task_history_retention_days'`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := database.Exec(`INSERT INTO t_task_history(id, task_type, status) VALUES('keep','strm_generate','completed')`); err != nil {
+			t.Fatal(err)
+		}
+		// 模拟生产库上已手工执行过 / 重复执行该迁移：整段 SQL 再跑一次不得报错、不得覆盖配置或数据。
+		content, err := fs.ReadFile(migrationFiles, "migrations/00007_task_history.sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tx, err := database.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(string(content)); err != nil {
+			_ = tx.Rollback()
+			t.Fatalf("迁移重复执行失败: %v", err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if value := scalar[string](t, database, `SELECT config_val FROM t_system_config WHERE config_key='task_history_retention_days'`); value != "7" {
+			t.Fatalf("保留天数被覆盖: %s", value)
+		}
+		if count := scalar[int](t, database, `SELECT count(*) FROM t_task_history`); count != 1 {
+			t.Fatalf("历史数据被改动: %d", count)
+		}
+		if count := scalar[int](t, database, `SELECT count(*) FROM pg_indexes WHERE tablename='t_task_history' AND indexname LIKE 'idx_task_history_%'`); count != 4 {
+			t.Fatalf("索引数 %d", count)
 		}
 	})
 

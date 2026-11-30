@@ -30,6 +30,8 @@ var performanceUIOffsetAllowlist = map[string]string{
 	"internal/dao/share_media_page.go:ListReviewItems":         "UI 手动核对随机页及总数",
 	"internal/dao/share_record_dao.go:List":                    "UI 分享随机页及总数",
 	"internal/dao/share_selection.go:ListSelections":           "UI 默认随机页及总数；内部 Cursor/SkipCount 分支不使用 OFFSET/count",
+	"internal/dao/task_history_dao.go:Page":                    "UI 任务中心随机页；保留天数（默认 30 天）限制表规模",
+	"internal/dao/task_history_dao.go:StatusCounts":            "UI 任务中心统计卡：筛选范围内一次 GROUP BY 计数",
 }
 
 var performanceAggregateAllowlist = map[string]string{

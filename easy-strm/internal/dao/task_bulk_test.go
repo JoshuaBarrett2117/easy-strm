@@ -19,8 +19,12 @@ func TestTaskGetAllBatchIncludesValidSortedTasksOnly(t *testing.T) {
 	client.Set(ctx, taskKeyPrefix+"invalid", `{invalid`, 0)
 	before := server.CommandCount()
 	tasks, err := NewTaskRedisDAO(client).GetAll()
-	if err != nil || len(tasks) != 2 || tasks[0]["task_id"] != "new" || server.CommandCount()-before != 2 {
+	// LRANGE + MGET + 一次清理过期 ID 的 pipeline
+	if err != nil || len(tasks) != 2 || tasks[0]["task_id"] != "new" || server.CommandCount()-before != 3 {
 		t.Fatalf("tasks=%v commands=%d err=%v", tasks, server.CommandCount()-before, err)
+	}
+	if ids, _ := server.List(taskListKey); len(ids) != 3 || ids[0] != "old" || ids[1] != "invalid" || ids[2] != "new" {
+		t.Fatalf("过期 ID 应从列表清理，其余保留: %v", ids)
 	}
 	client.Del(ctx, taskListKey)
 	tasks, err = NewTaskRedisDAO(client).GetAll()

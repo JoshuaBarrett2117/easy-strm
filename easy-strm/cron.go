@@ -24,7 +24,7 @@ func registerShareStrmCronHandlers(exporter *service.ShareStrmService) {
 // InitCronScheduler 注册现有业务与维护方法，路由依赖就绪后启动。
 func InitCronScheduler() error {
 	scheduler = service.NewCronService(dao.NewCronTaskDAO())
-	scheduler.SetTaskService(service.NewTaskService(dao.NewTaskRedisDAOWithGlobal()))
+	scheduler.SetTaskService(sharedTaskService())
 	cloud115Service := service.NewCloud115Service(dao.NewCloud115DAO())
 	cleanup := service.NewDirectoryCleanupService(cleanup115Client{}, dao.NewCloud115DAO().GetByID)
 	scheduler.Register(service.CronHandler{Key: "cleanup_directories", Name: "定时清空目录", DefaultCron: "0 0 3 * * *", Parameters: []service.CronParameter{}, Execute: cleanup.Execute})
@@ -187,7 +187,7 @@ func RunIncrementalSync(strmConfig *StrmConfig, cloud115 *Cloud115, taskID strin
 	}
 	defer release()
 	Info("Running incremental sync for config ID: %d", strmConfig.ID)
-	output, err := service.WaitStrmOutput(waitCtx, db, strmConfig.LocalPath, fmt.Sprintf("cloud115:%d", strmConfig.ID), taskID, func() bool { return IsTaskCancelled(taskID) })
+	output, err := service.WaitStrmOutput(waitCtx, db, strmConfig.LocalPath, fmt.Sprintf("cloud115:%d", strmConfig.ID), taskID, func() bool { return sharedTaskService().IsCancelled(taskID) })
 	if err != nil {
 		return nil, err
 	}
@@ -225,11 +225,11 @@ func RunIncrementalSync(strmConfig *StrmConfig, cloud115 *Cloud115, taskID strin
 	var pickCode string
 	maxRetries := 60
 	for i := 0; i < maxRetries; i++ {
-		if IsTaskCancelled(taskID) {
+		if sharedTaskService().IsCancelled(taskID) {
 			return nil, fmt.Errorf("任务已取消")
 		}
 		// 等待目录树导出时也检查取消标记
-		if IsTaskCancelled(taskID) {
+		if sharedTaskService().IsCancelled(taskID) {
 			Info("[cron] 任务在等待目录树导出时被取消: %s", taskID)
 			return nil, fmt.Errorf("任务已取消")
 		}
@@ -303,7 +303,7 @@ func RunIncrementalSync(strmConfig *StrmConfig, cloud115 *Cloud115, taskID strin
 
 	for path, existingFile := range existingMap {
 		// 协作式取消检查
-		if IsTaskCancelled(taskID) {
+		if sharedTaskService().IsCancelled(taskID) {
 			Info("增量同步任务已被取消(删除阶段): %s", taskID)
 			return result, nil
 		}
@@ -344,12 +344,12 @@ func RunIncrementalSync(strmConfig *StrmConfig, cloud115 *Cloud115, taskID strin
 	generator := NewStrmGeneratorWithServer(strmConfig.LocalPath, GetConfig().ServerURL, ".strm")
 	generator.Output = output
 	generator.ProgressCallback = func(totalFiles, processedFiles, successFiles, failedFiles int) {
-		UpdateTaskProgress(taskID, totalFiles, processedFiles, successFiles, failedFiles)
+		sharedTaskService().UpdateProgress(taskID, totalFiles, processedFiles, successFiles, failedFiles)
 	}
 
 	for _, video := range collection.Videos {
 		// 协作式取消检查
-		if IsTaskCancelled(taskID) {
+		if sharedTaskService().IsCancelled(taskID) {
 			Info("增量同步任务已被取消: %s", taskID)
 			return result, nil
 		}
@@ -381,7 +381,7 @@ func RunFullStrmGenerate(strmConfig *StrmConfig, cloud115 *Cloud115, taskID stri
 	}
 	defer release()
 	Info("[cron] Running full STRM generate for config ID: %d", strmConfig.ID)
-	taskStore := dao.NewTaskRedisDAOWithGlobal()
+	taskStore := sharedTaskService()
 	metadata := map[string]interface{}{}
 	if task, e := taskStore.Get(taskID); e == nil && task != nil {
 		if m, ok := task["metadata"].(map[string]interface{}); ok {
@@ -402,7 +402,7 @@ func RunFullStrmGenerate(strmConfig *StrmConfig, cloud115 *Cloud115, taskID stri
 
 	client := NewClient(&Config{ServerURL: "http://localhost:8082"})
 	Info("[cron] STRM output directory: %s", strmConfig.LocalPath)
-	output, err := service.WaitStrmOutput(waitCtx, db, strmConfig.LocalPath, fmt.Sprintf("cloud115:%d", strmConfig.ID), taskID, func() bool { return IsTaskCancelled(taskID) })
+	output, err := service.WaitStrmOutput(waitCtx, db, strmConfig.LocalPath, fmt.Sprintf("cloud115:%d", strmConfig.ID), taskID, func() bool { return sharedTaskService().IsCancelled(taskID) })
 	if err != nil {
 		return nil, err
 	}
@@ -436,7 +436,7 @@ func RunFullStrmGenerate(strmConfig *StrmConfig, cloud115 *Cloud115, taskID stri
 	var pickCode string
 	maxRetries := 60
 	for i := 0; i < maxRetries; i++ {
-		if IsTaskCancelled(taskID) {
+		if sharedTaskService().IsCancelled(taskID) {
 			return nil, fmt.Errorf("任务已取消")
 		}
 		statusResp, err := client.GetExportDirectoryTreeStatus(exportId, cloud115.Cookie)
@@ -493,12 +493,12 @@ func RunFullStrmGenerate(strmConfig *StrmConfig, cloud115 *Cloud115, taskID stri
 
 	result.Total = len(collection.Videos)
 	Info("[cron] Found %d files for full STRM generation", result.Total)
-	UpdateTaskProgress(taskID, result.Total, 0, 0, 0)
+	sharedTaskService().UpdateProgress(taskID, result.Total, 0, 0, 0)
 
 	// 全量生成必须先清空目标目录，避免已从网盘移除的旧文件继续残留。
 	generator := NewStrmGeneratorWithServer(strmConfig.LocalPath, GetConfig().ServerURL, ".strm")
 	generator.Output = output
-	if IsTaskCancelled(taskID) {
+	if sharedTaskService().IsCancelled(taskID) {
 		return nil, fmt.Errorf("任务已取消")
 	}
 	if strmConfig.ClearBeforeGenerate {
@@ -517,7 +517,7 @@ func RunFullStrmGenerate(strmConfig *StrmConfig, cloud115 *Cloud115, taskID stri
 
 	for i, video := range collection.Videos {
 		// 协作式取消检查：每次迭代前检查取消标记
-		if IsTaskCancelled(taskID) {
+		if sharedTaskService().IsCancelled(taskID) {
 			Info("[cron] 任务已被取消: %s, 已处理 %d/%d", taskID, i, result.Total)
 			return result, nil
 		}
@@ -533,7 +533,7 @@ func RunFullStrmGenerate(strmConfig *StrmConfig, cloud115 *Cloud115, taskID stri
 		processedFiles++
 		if err != nil {
 			failedFiles++
-			UpdateTaskProgress(taskID, result.Total, processedFiles, successFiles, failedFiles)
+			sharedTaskService().UpdateProgress(taskID, result.Total, processedFiles, successFiles, failedFiles)
 			Warn("[cron] 生成STRM文件失败 %s: %v", video.Name, err)
 			continue
 		}
@@ -542,12 +542,12 @@ func RunFullStrmGenerate(strmConfig *StrmConfig, cloud115 *Cloud115, taskID stri
 			return result, e
 		}
 		successFiles++
-		UpdateTaskProgress(taskID, result.Total, processedFiles, successFiles, failedFiles)
+		sharedTaskService().UpdateProgress(taskID, result.Total, processedFiles, successFiles, failedFiles)
 		Debug("[cron] 生成STRM文件: %s", localStrmPath)
 
 		// 记录已处理的文件ID，用于恢复时跳过
 		if fileID != "" {
-			AddProcessedFileID(taskID, fileID)
+			sharedTaskService().AddProcessedFileID(taskID, fileID)
 		}
 
 		if (i+1)%10 == 0 {

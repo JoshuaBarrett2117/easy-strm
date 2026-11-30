@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"sync"
 	"time"
 
+	"easy-strm/internal/domain"
 	"easy-strm/internal/pkg/logger"
 
 	"github.com/go-redis/redis/v8"
@@ -15,20 +17,38 @@ import (
 const (
 	taskKeyPrefix         = "easy_strm:task:"
 	taskListKey           = "easy_strm:task:list"
-	taskCancelKeyPrefix   = "easy_strm:task:cancel:"   // 取消标记 key
-	taskProgressKeyPrefix = "easy_strm:task:progress:" // 已处理文件ID集合 key
+	taskCancelKeyPrefix   = "easy_strm:task:cancel:"    // 取消标记 key
+	taskProgressKeyPrefix = "easy_strm:task:progress:"  // 已处理文件ID集合 key
+	taskUnarchivedKey     = "easy_strm:task_unarchived" // 归档 PG 失败、待重试的任务 ID 集合（不与 task:<id> 冲突）
+
+	// taskActiveTTL 活跃任务（及无法归档的终态任务）在 Redis 中的保留时间，与历史行为一致。
+	taskActiveTTL = 24 * time.Hour
+	// taskArchivedTTL 已成功归档到 PG 的终态任务在 Redis 中的保留时间，给轮询方留出读取终态的窗口。
+	taskArchivedTTL = time.Hour
+	// taskArchiveTimeout 单次归档写 PG 的超时，避免拖慢任务协程。
+	taskArchiveTimeout = 5 * time.Second
 )
 
-// TaskRedisDAO 任务状态Redis数据访问层
+// TaskRedisDAO 任务存储：Redis 保存活跃与刚结束的任务，终态任务同步归档到 PostgreSQL（history 非 nil 时）。
+// 这是任务状态唯一的读写入口（easy_strm:task:* 只由这里写）。
 type TaskRedisDAO struct {
-	client *redis.Client
-	ctx    context.Context
+	client  *redis.Client
+	ctx     context.Context
+	history *TaskHistoryDAO
 }
 
 // WithContext 返回共享客户端但上下文独立的 DAO，不修改其他请求的协作者。
 func (t *TaskRedisDAO) WithContext(ctx context.Context) *TaskRedisDAO {
-	return &TaskRedisDAO{client: t.client, ctx: ctx}
+	return &TaskRedisDAO{client: t.client, ctx: ctx, history: t.history}
 }
+
+// WithHistory 返回挂上 PG 历史存储的副本（nil 表示只用 Redis，测试与无库环境使用）。
+func (t *TaskRedisDAO) WithHistory(history *TaskHistoryDAO) *TaskRedisDAO {
+	return &TaskRedisDAO{client: t.client, ctx: t.ctx, history: history}
+}
+
+// History 返回挂载的历史存储（可能为 nil）。
+func (t *TaskRedisDAO) History() *TaskHistoryDAO { return t.history }
 
 func (t *TaskRedisDAO) context() context.Context {
 	if t.ctx == nil {
@@ -50,7 +70,7 @@ func NewTaskRedisDAOWithGlobal() *TaskRedisDAO {
 	}
 	// 兼容历史实现：旧代码路径仍通过包级 redisClient 访问
 	redisClient = client
-	return &TaskRedisDAO{client: client}
+	return &TaskRedisDAO{client: client, history: defaultTaskHistory}
 }
 
 var redisClient *redis.Client
@@ -102,7 +122,7 @@ func (t *TaskRedisDAO) CreateWithPriority(taskID string, taskType, taskName stri
 
 	ctx := t.context()
 	key := taskKeyPrefix + taskID
-	if err := t.client.Set(ctx, key, taskJSON, 24*time.Hour).Err(); err != nil {
+	if err := t.client.Set(ctx, key, taskJSON, taskActiveTTL).Err(); err != nil {
 		return fmt.Errorf("TaskRedisDAO[CreateWithPriority] 保存失败: %v", err)
 	}
 
@@ -121,7 +141,15 @@ func (t *TaskRedisDAO) Get(taskID string) (map[string]interface{}, error) {
 
 	taskJSON, err := t.client.Get(ctx, key).Result()
 	if err == redis.Nil {
-		return nil, nil
+		if t.history == nil {
+			return nil, nil
+		}
+		// Redis 只保留活跃与刚结束的任务，更早的从 PG 历史读取。
+		task, historyErr := t.history.Get(ctx, taskID)
+		if historyErr != nil {
+			return nil, fmt.Errorf("TaskRedisDAO[Get] %w", historyErr)
+		}
+		return task, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("TaskRedisDAO[Get] 获取失败: %w", err)
@@ -249,6 +277,13 @@ func (t *TaskRedisDAO) Delete(taskID string) error {
 	if err := t.client.LRem(ctx, taskListKey, 0, taskID).Err(); err != nil {
 		return fmt.Errorf("TaskRedisDAO[Delete] 从列表移除失败: %v", err)
 	}
+	t.client.Del(ctx, taskCancelKeyPrefix+taskID, taskProgressKeyPrefix+taskID)
+	t.client.SRem(ctx, taskUnarchivedKey, taskID)
+	if t.history != nil {
+		if _, err := t.history.Delete(ctx, taskID); err != nil {
+			return fmt.Errorf("TaskRedisDAO[Delete] %w", err)
+		}
+	}
 
 	logger.WithContext(logger.WithTaskID(t.context(), taskID), "task_dao").Log(logger.DEBUG, "删除任务记录成功", nil, nil)
 	return nil
@@ -263,6 +298,7 @@ func (t *TaskRedisDAO) GetAll() ([]map[string]interface{}, error) {
 	}
 
 	tasks := make([]map[string]interface{}, 0)
+	var expired []string
 	const batchSize = 500
 	for start := 0; start < len(taskIDs); start += batchSize {
 		if err := ctx.Err(); err != nil {
@@ -276,12 +312,13 @@ func (t *TaskRedisDAO) GetAll() ([]map[string]interface{}, error) {
 		if err != nil {
 			return nil, fmt.Errorf("TaskRedisDAO[GetAll] 批量获取失败: %w", err)
 		}
-		for _, value := range values {
+		for index, value := range values {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
 			raw, ok := value.(string)
 			if !ok {
+				expired = append(expired, taskIDs[start+index])
 				continue
 			}
 			var task map[string]interface{}
@@ -291,19 +328,53 @@ func (t *TaskRedisDAO) GetAll() ([]map[string]interface{}, error) {
 		}
 	}
 
+	t.pruneExpiredIDs(expired)
 	sortTasksByCreateTimeDesc(tasks)
 
 	return tasks, nil
 }
 
-// GetUnified 获取统一格式的任务列表（按创建时间降序）
+// pruneExpiredIDs 从任务 ID 列表移除 key 已过期的 ID，避免列表无限增长。
+// Create 先写任务 key 再 RPush，所以 MGET 读不到的 ID 一定已过期或被删除。
+func (t *TaskRedisDAO) pruneExpiredIDs(ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	ctx := context.WithoutCancel(t.context())
+	pipe := t.client.Pipeline()
+	for _, id := range ids {
+		pipe.LRem(ctx, taskListKey, 0, id)
+	}
+	if _, err := pipe.Exec(ctx); err != nil {
+		logger.Warnf("TaskRedisDAO[GetAll] 清理过期任务 ID 失败（%d 个）: %v", len(ids), err)
+		return
+	}
+	logger.Debugf("TaskRedisDAO[GetAll] 清理过期任务 ID %d 个", len(ids))
+}
+
+// unifiedHistoryWindow GetUnified 返回的已归档任务时间窗，与原 Redis 24h TTL 对齐，调用方看到的范围不变。
+const unifiedHistoryWindow = 24 * time.Hour
+
+// GetUnified 获取最近任务（Redis 中全部 + PG 中最近 24 小时更新过的历史，按创建时间降序）。
+// 历史部分不含 failed_items（附 failed_item_count），供仪表盘、通知、机器人等“最近任务”调用方使用。
 func (t *TaskRedisDAO) GetUnified() ([]map[string]interface{}, error) {
 	tasks, err := t.GetAll()
 	if err != nil {
 		return nil, err
 	}
 	if tasks == nil {
-		return []map[string]interface{}{}, nil
+		tasks = []map[string]interface{}{}
+	}
+	if t.history != nil {
+		ids := make([]string, 0, len(tasks))
+		for _, task := range tasks {
+			ids = append(ids, fmt.Sprint(task["task_id"]))
+		}
+		archived, err := t.history.Recent(t.context(), time.Now().Add(-unifiedHistoryWindow), ids, 0)
+		if err != nil {
+			return nil, fmt.Errorf("TaskRedisDAO[GetUnified] %w", err)
+		}
+		tasks = append(tasks, archived...)
 	}
 
 	sortTasksByCreateTimeDesc(tasks)
@@ -318,21 +389,170 @@ func sortTasksByCreateTimeDesc(tasks []map[string]interface{}) {
 	})
 }
 
-// save 保存任务到Redis
+// stampTaskTimes 记录真实开始/结束时间：首次进入非 pending 的活跃状态写 start_time，进入终态写 end_time；
+// 回到 pending（恢复/重试）时清除两者，耗时按新一轮计算。
+func stampTaskTimes(task map[string]interface{}) {
+	status := fmt.Sprint(task["status"])
+	now := fmt.Sprint(task["update_time"])
+	if _, err := time.ParseInLocation(TaskTimeLayout, now, time.Local); err != nil {
+		now = time.Now().Format(TaskTimeLayout)
+	}
+	switch {
+	case status == "pending":
+		delete(task, "start_time")
+		delete(task, "end_time")
+	case domain.IsTerminalTaskStatus(status):
+		if stringField(task["end_time"]) == "" {
+			task["end_time"] = now
+		}
+	default:
+		if stringField(task["start_time"]) == "" {
+			task["start_time"] = now
+		}
+		delete(task, "end_time")
+	}
+}
+
+// save 保存任务到Redis；终态任务同步归档到 PG，成功后缩短 Redis TTL。
 func (t *TaskRedisDAO) save(taskID string, task map[string]interface{}) error {
+	_, err := t.saveTracked(taskID, task)
+	return err
+}
+
+// saveTracked 同 save，额外返回本次是否归档到了 PG。
+func (t *TaskRedisDAO) saveTracked(taskID string, task map[string]interface{}) (bool, error) {
 	ctx := t.context()
 	key := taskKeyPrefix + taskID
+	stampTaskTimes(task)
+
+	ttl := taskActiveTTL
+	archived := false
+	if domain.IsTerminalTaskStatus(fmt.Sprint(task["status"])) && t.history != nil {
+		archived = t.archive(taskID, task)
+		if archived && !TaskHasSensitiveMetadata(task) {
+			// 带提取码等敏感字段的任务（PG 中已脱敏）在 Redis 保留原 24h，保证原有重试窗口。
+			ttl = taskArchivedTTL
+		}
+	}
 
 	taskJSON, err := json.Marshal(task)
 	if err != nil {
-		return fmt.Errorf("TaskRedisDAO[save] 序列化失败: %v", err)
+		return archived, fmt.Errorf("TaskRedisDAO[save] 序列化失败: %v", err)
 	}
 
-	if err := t.client.Set(ctx, key, taskJSON, 24*time.Hour).Err(); err != nil {
-		return fmt.Errorf("TaskRedisDAO[save] 保存失败: %v", err)
+	if err := t.client.Set(ctx, key, taskJSON, ttl).Err(); err != nil {
+		return archived, fmt.Errorf("TaskRedisDAO[save] 保存失败: %v", err)
 	}
 
-	return nil
+	return archived, nil
+}
+
+// taskArchiveDebounce 同一任务两次归档的最小间隔：取消后协程仍在写进度等场景下，避免每次进度更新都写 PG。
+// 间隔内的写入只登记到待归档集合，由定期维护补写最终状态。
+const taskArchiveDebounce = 2 * time.Second
+
+var lastTaskArchive sync.Map // taskID -> time.Time
+
+// archive 把终态任务写入 PG；失败时记 WARN 并登记到待重试集合，Redis 保留 24h。
+func (t *TaskRedisDAO) archive(taskID string, task map[string]interface{}) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.context()), taskArchiveTimeout)
+	defer cancel()
+	if last, ok := lastTaskArchive.Load(taskID); ok && time.Since(last.(time.Time)) < taskArchiveDebounce {
+		t.client.SAdd(ctx, taskUnarchivedKey, taskID)
+		return false
+	}
+	lastTaskArchive.Store(taskID, time.Now())
+	if err := t.history.Upsert(ctx, task); err != nil {
+		logger.WithContext(logger.WithTaskID(t.context(), taskID), "task_dao").Log(logger.WARN, "任务归档到数据库失败，Redis 保留 24 小时并稍后重试", nil, err)
+		t.client.SAdd(ctx, taskUnarchivedKey, taskID)
+		return false
+	}
+	t.client.SRem(ctx, taskUnarchivedKey, taskID)
+	return true
+}
+
+// ArchiveTerminalTasks 把 Redis 中尚未归档的终态任务补写到 PG：
+// all=true 扫描全部任务（启动时补写升级前的旧任务），否则只重试归档失败登记过的任务。返回成功归档数。
+func (t *TaskRedisDAO) ArchiveTerminalTasks(all bool) (int, error) {
+	if t.history == nil {
+		return 0, nil
+	}
+	pruneArchiveDebounce()
+	ctx := t.context()
+	var tasks []map[string]interface{}
+	if all {
+		list, err := t.GetAll()
+		if err != nil {
+			return 0, err
+		}
+		tasks = list
+	} else {
+		ids, err := t.client.SMembers(ctx, taskUnarchivedKey).Result()
+		if err != nil && err != redis.Nil {
+			return 0, fmt.Errorf("TaskRedisDAO[ArchiveTerminalTasks] 读取待归档集合失败: %w", err)
+		}
+		for _, id := range ids {
+			task, err := t.redisOnlyGet(id)
+			if err != nil {
+				continue
+			}
+			if task == nil {
+				t.client.SRem(ctx, taskUnarchivedKey, id)
+				continue
+			}
+			tasks = append(tasks, task)
+		}
+	}
+	archived := 0
+	var lastErr error
+	for _, task := range tasks {
+		if !domain.IsTerminalTaskStatus(fmt.Sprint(task["status"])) {
+			continue
+		}
+		taskID := fmt.Sprint(task["task_id"])
+		if taskID == "" {
+			continue
+		}
+		if stringField(task["end_time"]) == "" {
+			// 升级前的旧任务没有 end_time，用最后更新时间近似
+			task["end_time"] = task["update_time"]
+		}
+		lastTaskArchive.Delete(taskID)
+		ok, err := t.saveTracked(taskID, task)
+		if err != nil {
+			lastErr = err
+		}
+		if ok {
+			archived++
+		}
+	}
+	return archived, lastErr
+}
+
+// pruneArchiveDebounce 清理去抖表中过期的条目。
+func pruneArchiveDebounce() {
+	lastTaskArchive.Range(func(key, value interface{}) bool {
+		if time.Since(value.(time.Time)) > time.Minute {
+			lastTaskArchive.Delete(key)
+		}
+		return true
+	})
+}
+
+// redisOnlyGet 只读 Redis，不回落 PG。
+func (t *TaskRedisDAO) redisOnlyGet(taskID string) (map[string]interface{}, error) {
+	raw, err := t.client.Get(t.context(), taskKeyPrefix+taskID).Result()
+	if err == redis.Nil {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var task map[string]interface{}
+	if err := json.Unmarshal([]byte(raw), &task); err != nil {
+		return nil, err
+	}
+	return task, nil
 }
 
 // --- 任务取消标记操作 ---
@@ -341,7 +561,7 @@ func (t *TaskRedisDAO) save(taskID string, task map[string]interface{}) error {
 func (t *TaskRedisDAO) SetCancelFlag(taskID string) error {
 	ctx := t.context()
 	key := taskCancelKeyPrefix + taskID
-	return t.client.Set(ctx, key, "1", 24*time.Hour).Err()
+	return t.client.Set(ctx, key, "1", taskActiveTTL).Err()
 }
 
 // IsCancelled 检查任务是否已被取消

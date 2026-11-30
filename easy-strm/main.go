@@ -95,6 +95,13 @@ func main() {
 	// 初始化 DAO 层（在所有路由设置之前）
 	dao.Init(getDBInstance(), getRedisClientInstance())
 	dao.InitDAO(getDBInstance())
+	// 任务体系：终态任务归档到 t_task_history；全进程共用一个 TaskService。
+	dao.InitTaskHistory(getDBInstance())
+	tasks := initSharedTaskService()
+	go tasks.ArchiveTerminalTasks(true) // 补写升级前 Redis 中已结束的任务
+	maintenanceCtx, stopMaintenance := context.WithCancel(context.Background())
+	defer stopMaintenance()
+	tasks.StartHistoryMaintenance(maintenanceCtx, taskHistoryRetentionDays)
 
 	// 初始化cron调度器
 	if err := InitCronScheduler(); err != nil {

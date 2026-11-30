@@ -73,7 +73,7 @@ func SetupAuthProtectedRoutes(r *gin.Engine, config *Config, client *Client) *se
 	organizeService := service.NewOrganizeService(mediaSourceService, tmdbService, renameService, fileOperationService, mediaCategoryDAO, cloud115DAO, systemConfigDAO, scrapeService, client, dao.GetGlobalRedisClient())
 	strmService := service.NewStrmService(strmConfigDAO, strmFileDAO, cronTaskDAO)
 	cronService := scheduler
-	taskService := service.NewTaskService(dao.NewTaskRedisDAOWithGlobal())
+	taskService := sharedTaskService()
 	taskService.RecoverInterruptedTasks()
 	fileManagerService := service.NewFileManagerService(mediaSourceDAO, cloud115DAO, client, taskService)
 	dashboardService := service.NewDashboardService(
@@ -274,6 +274,9 @@ func SetupAuthProtectedRoutes(r *gin.Engine, config *Config, client *Client) *se
 	taskController.SetRetryAutoOrganizeTask(func(taskID string) error {
 		return watchService.RetryAutoOrganizeTask(taskID)
 	})
+	taskController.SetRetryShareTransferTask(func(ctx context.Context, taskID string) (interface{}, error) {
+		return shareTransferService.RetryTransfer(ctx, taskID)
+	})
 	taskController.SetRetryShareSyncTask(func(ctx context.Context, taskID string, task map[string]interface{}) (string, error) {
 		return shareRecordService.RetryBatchSyncTaskContext(ctx, taskID, task)
 	})
@@ -337,15 +340,14 @@ func SetupAuthProtectedRoutes(r *gin.Engine, config *Config, client *Client) *se
 		return convertCloud115ToBrief(cloud115), nil
 	})
 	strmController.SetCreateTask(func(taskID, taskType, taskName string) error {
-		_, err := CreateTask(taskID, TaskType(taskType), taskName)
-		return err
+		return taskService.Create(taskID, taskType, taskName)
 	})
 	strmController.SetUpdateTaskStatus(func(taskID, status string) error {
-		UpdateTaskStatus(taskID, status)
+		taskService.UpdateStatus(taskID, status)
 		return nil
 	})
 	strmController.SetSetTaskError(func(taskID, errMsg string) error {
-		SetTaskError(taskID, errMsg)
+		taskService.SetError(taskID, errMsg)
 		return nil
 	})
 	strmController.SetRunFullStrmGenerate(func(strmConfig interface{}, cloud115 interface{}, taskID string) (interface{}, error) {
@@ -395,7 +397,12 @@ func SetupAuthProtectedRoutes(r *gin.Engine, config *Config, client *Client) *se
 		return RunFullStrmGenerate(mainCfg, mainAcc, taskID)
 	})
 	strmController.SetGetTaskByID(func(ctx context.Context, taskID string) (interface{}, error) {
-		return GetTaskContext(ctx, taskID)
+		task, err := taskService.GetContext(ctx, taskID)
+		if err != nil || task == nil {
+			// 返回无类型 nil，控制器据此回 404
+			return nil, err
+		}
+		return task, nil
 	})
 	strmController.SetServerURL(config.ServerURL)
 
@@ -623,7 +630,7 @@ func SetupAuthProtectedRoutes(r *gin.Engine, config *Config, client *Client) *se
 
 	// --- 注入 TaskController 回调依赖 ---
 	taskController.SetGetAllTasks(func() (interface{}, error) {
-		return GetAllTasks()
+		return taskService.GetAll()
 	})
 
 	// --- 注入 NetworkController 回调依赖 ---
@@ -853,6 +860,9 @@ func SetupAuthProtectedRoutes(r *gin.Engine, config *Config, client *Client) *se
 		auth.GET("/tasks/types", taskController.GetTypes)
 		auth.POST("/tasks/:task_id/cancel", taskController.Cancel)
 		auth.POST("/tasks/:task_id/resume", taskController.Resume)
+		auth.POST("/tasks/batch/cancel", taskController.BatchCancel)
+		auth.POST("/tasks/batch/retry", taskController.BatchRetry)
+		auth.POST("/tasks/cleanup", taskController.Cleanup)
 		auth.GET("/scheduled-tasks", cronController.GetScheduledTasks)
 
 		// ========== Cron 任务管理 ==========
@@ -986,7 +996,7 @@ func SetupAuthProtectedRoutes(r *gin.Engine, config *Config, client *Client) *se
 
 			taskID := uuid.New().String()
 			taskName := fmt.Sprintf("STRM生成(整理后) - %s", strmConfig.NetDiskPath)
-			_, err = CreateTask(taskID, TaskTypeStrmGenerate, taskName)
+			err = taskService.Create(taskID, string(domain.TaskTypeStrmGenerate), taskName)
 			if err != nil {
 				Error("Failed to create STRM generation task: %v", err)
 				JSON(c, http.StatusInternalServerError, gin.H{"error": "创建任务失败"})
@@ -1000,21 +1010,21 @@ func SetupAuthProtectedRoutes(r *gin.Engine, config *Config, client *Client) *se
 				defer func() {
 					if r := recover(); r != nil {
 						Error("Panic in STRM generation from organize task: %v", r)
-						SetTaskError(capturedTaskID, fmt.Sprintf("Internal error: %v", r))
+						taskService.SetError(capturedTaskID, fmt.Sprintf("Internal error: %v", r))
 					}
 				}()
 
 				Info("Starting STRM generation from organize task %s for config ID %d", capturedTaskID, capturedConfigID)
-				UpdateTaskStatus(capturedTaskID, TaskStatusRunning)
+				taskService.UpdateStatus(capturedTaskID, domain.TaskStatusRunning)
 
 				result, err := RunFullStrmGenerate(strmConfig, cloud115, capturedTaskID)
 				if err != nil {
 					Error("STRM generation from organize failed: %v", err)
-					SetTaskError(capturedTaskID, err.Error())
+					taskService.SetError(capturedTaskID, err.Error())
 					return
 				}
 
-				UpdateTaskStatus(capturedTaskID, TaskStatusCompleted)
+				taskService.UpdateStatus(capturedTaskID, domain.TaskStatusCompleted)
 				Info("STRM generation from organize completed: task %s, %d files", capturedTaskID, result.Total)
 			}()
 

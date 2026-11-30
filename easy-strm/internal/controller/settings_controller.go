@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -201,6 +202,14 @@ func (sc *SettingsController) BatchUpdate(ctx *gin.Context) {
 	if err := service.ValidateShareWorkerSettings(reqData); err != nil {
 		ErrorResp(ctx, http.StatusBadRequest, err.Error())
 		return
+	}
+	if value, ok := reqData[service.TaskHistoryRetentionKey]; ok {
+		days, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || days < 1 || days > 3650 {
+			ErrorResp(ctx, http.StatusBadRequest, "任务历史保留天数需为 1-3650 的整数")
+			return
+		}
+		reqData[service.TaskHistoryRetentionKey] = strconv.Itoa(days)
 	}
 
 	updated := sc.systemConfigService.BatchUpsert(reqData)

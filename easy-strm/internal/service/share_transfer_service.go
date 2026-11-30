@@ -992,6 +992,10 @@ func (s *ShareTransferService) RetryTransfer(ctx context.Context, taskId string)
 	conflictStrategy, _ := metadata["conflict_strategy"].(string)
 	// 恢复原请求密码；历史任务未保存此字段，只能保持空值，无法自动恢复遗失密码。
 	password, _ := metadata[shareTransferPasswordMetadataKey].(string)
+	if password == "" && metadata[dao.TaskCredentialsRedactedKey] == true {
+		// 任务已从 Redis 过期，历史记录按约定不保存提取码
+		return nil, fmt.Errorf("原任务的提取码已不再保存（超过 24 小时），请重新提交分享转存")
+	}
 
 	// 获取原任务的PG日志以匹配文件信息
 	logs, err := s.logDAO.GetByTaskId(ctx, taskId)

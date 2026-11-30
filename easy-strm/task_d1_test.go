@@ -6,17 +6,25 @@ import (
 	"testing"
 
 	"easy-strm/internal/dao"
+	"easy-strm/internal/service"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/go-redis/redis/v8"
 )
 
-// TestD1LegacyTaskResponsesHidePassword 覆盖 auth.go 实际注入的旧任务列表/详情投影；旧结构不包含内部元数据。
-func TestD1LegacyTaskResponsesHidePassword(t *testing.T) {
+// useTestTaskService 把共享任务服务指向 miniredis，测试结束后恢复。
+func useTestTaskService(t *testing.T) (*redis.Client, *service.TaskService) {
+	t.Helper()
 	client := redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr()})
-	defer client.Close()
-	previous := redisClient
-	redisClient = client
-	defer func() { redisClient = previous }()
+	t.Cleanup(func() { client.Close() })
+	previous := sharedTasks
+	sharedTasks = service.NewTaskService(dao.NewTaskRedisDAO(client))
+	t.Cleanup(func() { sharedTasks = previous })
+	return client, sharedTasks
+}
+
+// TestD1SharedTaskResponsesHidePassword 覆盖 auth.go 注入的 /tasks 列表与 /strm/task/:id 详情：不得泄露分享提取码。
+func TestD1SharedTaskResponsesHidePassword(t *testing.T) {
+	client, tasks := useTestTaskService(t)
 	store := dao.NewTaskRedisDAO(client)
 	if err := store.Create("private-transfer", "share_transfer", "测试任务"); err != nil {
 		t.Fatal(err)
@@ -36,9 +44,9 @@ func TestD1LegacyTaskResponsesHidePassword(t *testing.T) {
 			t.Fatal(err)
 		}
 		if strings.Contains(string(payload), "unit-test-password-D1") || strings.Contains(string(payload), "share_transfer_password") {
-			t.Fatal("旧任务接口泄露了内部密码")
+			t.Fatal("任务接口泄露了内部密码")
 		}
 	}
-	assertPrivate(GetTask("private-transfer"))
-	assertPrivate(GetAllTasks())
+	assertPrivate(tasks.Get("private-transfer"))
+	assertPrivate(sharedTaskService().GetAll())
 }

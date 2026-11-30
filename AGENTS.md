@@ -61,7 +61,7 @@ dao -> domain
 
 - 启动顺序见 `easy-strm/main.go`：加载配置 → 日志 → PostgreSQL（`InitDB` 内执行 `dbmigrate.Up` 迁移）/ Redis → `dao.Init(...)` / `dao.InitDAO(...)` → Cron → 路由 → 监听 `:8082`。`dao` 依赖全局连接，任何 DAO 调用（含测试）前必须先完成 `dao.Init`。
 - 路由没有集中在 `internal/router`：公开路由在 `auth_routes_public.go` 的 `SetupAuthRoutes`，受保护业务路由在 `auth.go` 的 `SetupAuthProtectedRoutes`。新增接口时除 controller 外必须回到这里确认已注册。
-- `main` 包仍承载 115 客户端、STRM 生成、任务、Cron 等旧主线逻辑（`115client.go`、`strm.go`、`task.go`、`cron.go`、`db*.go`），修改这些能力时不要只看 `internal/`。
+- `main` 包仍承载 115 客户端、STRM 生成、任务、Cron 等旧主线逻辑（`115client.go`、`strm.go`、`cron.go`、`db*.go`），修改这些能力时不要只看 `internal/`。任务状态只通过 `internal/dao.TaskRedisDAO`（Redis 活跃任务 + `t_task_history` 历史）读写，main 包用 `task_shared.go` 的共享 `TaskService`，不要再新建 TaskService 实例。
 - 前端 `src/utils/api/request.js` 基于 Axios，`baseURL` 为 `/api`，自动附带本地 token，401 时清理凭据跳回登录页；历史接口存在 `response.data.data` 与 `response.data.data.data` 两种包装，修改返回结构时必须检查全部消费点。
 
 ### 3.2 前端分层

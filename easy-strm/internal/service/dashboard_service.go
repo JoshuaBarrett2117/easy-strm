@@ -282,61 +282,33 @@ func (s *DashboardService) GetDashboardTrend(kind string, days int) (*DashboardT
 		days = 7
 	}
 
-	tasks, err := s.taskRedisDAO.GetAll()
-	if err != nil {
-		return nil, fmt.Errorf("查询任务趋势失败: %v", err)
-	}
-
-	type pointCounter struct {
-		value   int
-		success int
-		failed  int
-	}
-
-	acceptedTypes := map[string]bool{}
+	var acceptedTypes []string
 	switch kind {
 	case "archive":
-		acceptedTypes["organize"] = true
-		acceptedTypes["watch_auto_organize"] = true
-		acceptedTypes["scrape"] = true
+		acceptedTypes = []string{"organize", "watch_auto_organize", "scrape"}
 	default:
 		kind = "strm"
-		acceptedTypes["strm_generate"] = true
+		acceptedTypes = []string{"strm_generate"}
 	}
 
 	start := time.Now().AddDate(0, 0, -(days - 1))
 	start = time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, start.Location())
 
+	// 已结束任务按天从 PG 历史聚合，未结束的从 Redis 补上（任务存储统一由 TaskRedisDAO 负责）。
+	counts, err := s.taskRedisDAO.DailyTrend(acceptedTypes, start)
+	if err != nil {
+		return nil, fmt.Errorf("查询任务趋势失败: %v", err)
+	}
+	type pointCounter struct {
+		value   int
+		success int
+		failed  int
+	}
 	buckets := make(map[string]*pointCounter, days)
 	for i := 0; i < days; i++ {
-		current := start.AddDate(0, 0, i)
-		key := current.Format("2006-01-02")
-		buckets[key] = &pointCounter{}
-	}
-
-	for _, task := range tasks {
-		taskType, _ := task["task_type"].(string)
-		if !acceptedTypes[taskType] {
-			continue
-		}
-
-		createTime, _ := task["create_time"].(string)
-		if len(createTime) < 10 {
-			continue
-		}
-		key := createTime[:10]
-		counter, exists := buckets[key]
-		if !exists {
-			continue
-		}
-
-		counter.value++
-		status, _ := task["status"].(string)
-		if status == "completed" || status == "success" {
-			counter.success++
-		} else if status == "failed" {
-			counter.failed++
-		}
+		key := start.AddDate(0, 0, i).Format("2006-01-02")
+		point := counts[key]
+		buckets[key] = &pointCounter{value: point.Total, success: point.Success, failed: point.Failed}
 	}
 
 	points := make([]DashboardTrendPoint, 0, days)
