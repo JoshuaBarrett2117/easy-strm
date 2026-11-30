@@ -47,6 +47,9 @@ func (c *CronController) GetAll(x *gin.Context) {
 		if x.Query("status") != "" && t.Status != x.Query("status") {
 			continue
 		}
+		if lastRun := x.Query("last_run_status"); lastRun != "" && !queryListContains(lastRun, t.LastRunStatus) {
+			continue
+		}
 		if !strings.Contains(strings.ToLower(t.TaskName), strings.ToLower(x.Query("keyword"))) {
 			continue
 		}
@@ -210,3 +213,13 @@ func (c *CronController) Runs(x *gin.Context) {
 
 // GetScheduledTasks 复用统一列表入口。
 func (c *CronController) GetScheduledTasks(x *gin.Context) { c.GetAll(x) }
+
+// queryListContains 逗号分隔的查询值中是否包含 value（如 last_run_status=failed,interrupted）。
+func queryListContains(list, value string) bool {
+	for _, item := range strings.Split(list, ",") {
+		if strings.TrimSpace(item) == value {
+			return true
+		}
+	}
+	return false
+}

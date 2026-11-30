@@ -103,3 +103,15 @@ type ShareReviewPage struct {
 	Data  []ShareReviewItem `json:"data"`
 	Total int               `json:"total"`
 }
+
+// ShareHubSummary 分享库各标签的待处理数（一次查询汇总）。
+type ShareHubSummary struct {
+	// UnsyncedShares 尚未同步出任何文件且未失效的分享（导入标签）。
+	UnsyncedShares int `json:"unsynced_shares"`
+	// PendingFiles 待识别的有效文件（识别标签）。
+	PendingFiles int `json:"pending_files"`
+	// FailedFiles 识别失败、需要手动核对的有效文件（核对标签）。
+	FailedFiles int `json:"failed_files"`
+	// UnappliedSelections 已改选但尚未导出应用的来源选择（STRM 标签）。
+	UnappliedSelections int `json:"unapplied_selections"`
+}

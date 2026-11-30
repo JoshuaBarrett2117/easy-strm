@@ -26,3 +26,14 @@ func TestCronControllerUsesSharedScheduler(t *testing.T) {
 		t.Fatal("管理操作必须使用共享调度器，避免创建独立调度状态")
 	}
 }
+
+func TestQueryListContains(t *testing.T) {
+	for _, c := range []struct {
+		list, value string
+		want        bool
+	}{{"failed,interrupted", "failed", true}, {"failed, interrupted", "interrupted", true}, {"failed", "success", false}, {"failed", "", false}} {
+		if got := queryListContains(c.list, c.value); got != c.want {
+			t.Fatalf("%q %q: %v", c.list, c.value, got)
+		}
+	}
+}

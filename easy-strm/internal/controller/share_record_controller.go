@@ -3,6 +3,7 @@ package controller
 import (
 	"database/sql"
 	"easy-strm/internal/domain"
+	"easy-strm/internal/pkg/logger"
 	"easy-strm/internal/service"
 	"errors"
 	"github.com/gin-gonic/gin"
@@ -368,6 +369,18 @@ func (c *ShareRecordController) ListMedia(x *gin.Context) {
 	result, err := c.s.ListMedia(x, id, page, size, duplicates)
 	if err != nil {
 		ErrorResp(x, 500, err.Error())
+		return
+	}
+	SuccessResp(x, result)
+}
+
+// Summary 分享库标签上的待处理数。
+// Route: GET /media/share-summary
+func (c *ShareRecordController) Summary(x *gin.Context) {
+	result, err := c.s.ShareHubSummary(x.Request.Context())
+	if err != nil {
+		logger.Errorf("ShareRecordController[Summary] 读取分享库待处理数失败: %v", err)
+		ErrorResp(x, 500, "读取分享库待处理数失败")
 		return
 	}
 	SuccessResp(x, result)

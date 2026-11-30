@@ -13,6 +13,24 @@ import (
 // DashboardController Dashboard 数据概览控制器
 type DashboardController struct {
 	dashboardService *service.DashboardService
+	pendingService   *service.DashboardPendingService
+}
+
+// SetPendingService 注入首页“待处理”区汇总服务。
+func (c *DashboardController) SetPendingService(pending *service.DashboardPendingService) {
+	c.pendingService = pending
+}
+
+// GetPending 首页“待处理”区：失败任务（近 24h）、待核对媒体、冷却中的 115 账号、失败的定时任务。
+// Route: GET /api/dashboard/pending
+// 单个来源失败只在该条目上标记 error，不影响其余条目。
+func (c *DashboardController) GetPending(ctx *gin.Context) {
+	logger.Debugf("DashboardController[GetPending] 获取首页待处理 from %s", ctx.ClientIP())
+	if c.pendingService == nil {
+		ErrorResp(ctx, http.StatusInternalServerError, "待处理汇总未初始化")
+		return
+	}
+	SuccessResp(ctx, c.pendingService.Get(ctx.Request.Context()))
 }
 
 // NewDashboardController 创建 Dashboard 控制器实例

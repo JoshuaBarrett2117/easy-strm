@@ -998,3 +998,8 @@ func shouldIdentifyShareMedia(media domain.ShareMedia, mediaType string, retry, 
 	}
 	return retry || media.Status != "identified" || media.Result == nil || (mediaType != "auto" && media.Result.MediaType != mediaType)
 }
+
+// ShareHubSummary 分享库标签待处理数；只读汇总，不触发任何同步或回填。
+func (s *ShareRecordService) ShareHubSummary(ctx context.Context) (domain.ShareHubSummary, error) {
+	return s.dao.ShareHubSummary(ctx)
+}
