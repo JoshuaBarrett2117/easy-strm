@@ -7,6 +7,7 @@ import (
 	"easy-strm/internal/pkg/logger"
 	"fmt"
 	"path"
+	"regexp"
 	"strings"
 )
 
@@ -27,7 +28,7 @@ func (s *ShareRecordService) ManualIdentify(ctx context.Context, m domain.ShareM
 	return err
 }
 
-// ManualIdentifyWithCount 保存用户选择；明确勾选时将同目录且季集可解析的待核对文件一并关联。
+// ManualIdentifyWithCount 保存用户选择；勾选“同步核对同剧”时，把同一分享链接下同剧其他季、集的待核对文件一并关联。
 func (s *ShareRecordService) ManualIdentifyWithCount(ctx context.Context, m domain.ShareMedia) (int, error) {
 	if isMaskedSharePath(m.FileName) {
 		return 0, fmt.Errorf("目录名称已脱敏，已跳过识别")
@@ -133,6 +134,13 @@ func (s *ShareRecordService) ManualIdentifyWithCount(ctx context.Context, m doma
 		if err := s.dao.IdentifyBatch(ctx, batch); err != nil {
 			return 0, err
 		}
+		entry := logger.WithContext(ctx, "share_identify")
+		seasons := map[int]bool{}
+		for _, item := range batch[1:] {
+			seasons[item.Episodes[0].SeasonNumber] = true
+			entry.Log(logger.DEBUG, "同剧同步核对", logger.Fields{"media_id": item.ID, "file": item.FileName, "season": item.Episodes[0].SeasonNumber, "episode": item.Episodes[0].EpisodeNumber}, nil)
+		}
+		entry.Log(logger.INFO, "手动核对已同步到同一分享下同剧的其他季集", logger.Fields{"share_id": m.ShareID, "media_id": m.ID, "tmdb_id": m.Result.TmdbID, "title": m.Result.Title, "propagated": len(batch) - 1, "seasons": len(seasons)}, nil)
 		if s.tmdb != nil {
 			for _, item := range batch {
 				s.tmdb.invalidateShareWork(ctx, item)
@@ -146,8 +154,32 @@ func (s *ShareRecordService) ManualIdentifyWithCount(ctx context.Context, m doma
 	return 1, nil
 }
 
+// shareSeasonDirRE 识别季目录（Season 1 / S01 / 第一季 / Specials），用于把同剧根目录上提一级。
+var shareSeasonDirRE = regexp.MustCompile(`(?i)^(season[ ._-]*\d{1,3}|s\d{1,3}|第[0-9一二三四五六七八九十百零]+季|specials?)$`)
+
+// manualSeriesRoot 返回手动核对目标所在剧集的根目录：目标在季目录里时取上一级，否则取所在目录。
+func manualSeriesRoot(fileName string) string {
+	parent := path.Dir(strings.ReplaceAll(fileName, "\\", "/"))
+	if shareSeasonDirRE.MatchString(strings.TrimSpace(path.Base(parent))) {
+		return path.Dir(parent)
+	}
+	return parent
+}
+
+func withinManualSeriesRoot(root, fileName string) bool {
+	parent := path.Dir(strings.ReplaceAll(fileName, "\\", "/"))
+	if root == "." || root == "/" || root == "" {
+		return true
+	}
+	return parent == root || strings.HasPrefix(parent, root+"/")
+}
+
+// buildManualSeriesBatch 以用户确认的作品为准，把同一分享链接下同剧的其他季、集一并核对。
+// 保守条件：只看该分享中仍待核对（failed/pending）的可用文件，已识别（自动或手动）的不覆盖；
+// 文件须位于目标剧集根目录（目标所在目录，或其季目录的上一级）之内；片名须与确认作品的标题或原名一致；
+// 季号≥1、集号≥1 可解析（特别篇/第 0 集不推断，留给手动核对）。
 func (s *ShareRecordService) buildManualSeriesBatch(target domain.ShareMedia, episodes []domain.ShareEpisode, records []domain.ShareRecord) ([]domain.ShareMedia, error) {
-	parent := path.Dir(strings.ReplaceAll(target.FileName, "\\", "/"))
+	root := manualSeriesRoot(target.FileName)
 	batch := []domain.ShareMedia{}
 	found := false
 	for _, record := range records {
@@ -165,19 +197,17 @@ func (s *ShareRecordService) buildManualSeriesBatch(target domain.ShareMedia, ep
 				batch = append(batch, item)
 				continue
 			}
-			if path.Dir(strings.ReplaceAll(item.FileName, "\\", "/")) != parent || isMaskedSharePath(item.FileName) {
+			if item.Status != "" && item.Status != "failed" && item.Status != "pending" {
+				continue
+			}
+			if !withinManualSeriesRoot(root, item.FileName) || isMaskedSharePath(item.FileName) {
 				continue
 			}
 			input := shareEpisodeInput(context.Background(), item.FileName, "tv")
-			query := s.tmdb.analyzeShareQuery(input, "tv")
 			parsed := s.tmdb.parseFilenameForMediaType(input, "tv")
-			// 用户已手动确认作品身份，这里只按「同目录 + 片名一致 + 同季 + 可解析集号」判断，
+			// 用户已手动确认作品身份，这里只按「同剧根目录 + 片名一致 + 可解析季集」判断，
 			// 不再用文件名里的年份去否决：发布组写错年份（如 1883 标成 2018）会让整批静默跳过。
-			_ = query
-			if parsed.Episode <= 0 || (canonicalShareTitle(parsed.Title) != canonicalShareTitle(target.Result.Title) && canonicalShareTitle(parsed.Title) != canonicalShareTitle(target.Result.OriginalTitle)) {
-				continue
-			}
-			if len(episodes) == 0 || parsed.Season != episodes[0].SeasonNumber {
+			if parsed.Season <= 0 || parsed.Episode <= 0 || (canonicalShareTitle(parsed.Title) != canonicalShareTitle(target.Result.Title) && canonicalShareTitle(parsed.Title) != canonicalShareTitle(target.Result.OriginalTitle)) {
 				continue
 			}
 			item.Result = cloneShareWorkResult(target.Result)
