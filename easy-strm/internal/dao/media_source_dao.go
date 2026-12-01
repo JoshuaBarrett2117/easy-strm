@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 
 	"easy-strm/internal/domain"
 )
@@ -28,6 +29,24 @@ func scanMediaSource(scanner interface{ Scan(...interface{}) error }) (*domain.M
 		&source.CreateTime, &source.UpdateTime,
 	)
 	return source, err
+}
+
+// mediaSourceSortColumns 排序字段白名单（查询参数不能直接拼进 SQL）。
+var mediaSourceSortColumns = map[string]bool{"id": true, "name": true, "source_type": true, "priority": true, "enabled": true, "create_time": true, "update_time": true}
+
+func mediaSourceOrderClause(sortField, sortOrder string) string {
+	field := strings.ToLower(strings.TrimSpace(sortField))
+	if !mediaSourceSortColumns[field] {
+		return "priority ASC, id ASC"
+	}
+	direction := "ASC"
+	if strings.EqualFold(strings.TrimSpace(sortOrder), "desc") {
+		direction = "DESC"
+	}
+	if field == "id" {
+		return "id " + direction
+	}
+	return field + " " + direction + ", id ASC"
 }
 
 func (d *MediaSourceDAO) GetByID(id int) (*domain.MediaSource, error) {
@@ -55,13 +74,7 @@ func (d *MediaSourceDAO) GetAll(sortField, sortOrder string) ([]*domain.MediaSou
 
 // GetAllContext 在请求预算内读取小规模媒体源配置，保持已有排序与字段契约。
 func (d *MediaSourceDAO) GetAllContext(ctx context.Context, sortField, sortOrder string) ([]*domain.MediaSource, error) {
-	orderClause := "priority ASC, id ASC"
-	if sortField != "" {
-		orderClause = fmt.Sprintf("%s %s", sortField, sortOrder)
-		if sortOrder == "" {
-			orderClause = fmt.Sprintf("%s ASC", sortField)
-		}
-	}
+	orderClause := mediaSourceOrderClause(sortField, sortOrder)
 
 	rows, err := DB.QueryContext(ctx,
 		fmt.Sprintf(`SELECT %s FROM t_media_source ORDER BY %s`, mediaSourceColumns, orderClause),

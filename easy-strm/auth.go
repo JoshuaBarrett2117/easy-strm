@@ -72,6 +72,7 @@ func SetupAuthProtectedRoutes(r *gin.Engine, config *Config, client *Client) *se
 	scrapeService := service.NewScrapeService(tmdbCacheDAO, mediaFileCacheDAO, mediaSourceDAO, systemConfigDAO, tmdbService)
 	organizeService := service.NewOrganizeService(mediaSourceService, tmdbService, renameService, fileOperationService, mediaCategoryDAO, cloud115DAO, systemConfigDAO, scrapeService, client, dao.GetGlobalRedisClient())
 	strmService := service.NewStrmService(strmConfigDAO, strmFileDAO, cronTaskDAO)
+	strmService.SetScheduler(scheduler)
 	cronService := scheduler
 	taskService := sharedTaskService()
 	taskService.RecoverInterruptedTasks()
@@ -699,11 +700,15 @@ func SetupAuthProtectedRoutes(r *gin.Engine, config *Config, client *Client) *se
 		if !exists {
 			return "", false
 		}
-		user, err := GetUserByID(userID.(int))
+		id, ok := userID.(int)
+		if !ok {
+			return "", false
+		}
+		user, err := GetUserByID(id)
 		if err != nil {
 			return "", false
 		}
-		return user.Name, user.Name == "admin"
+		return user.Name, user.Role == domain.RoleAdmin
 	})
 
 	// --- 初始化 AuthController（用于 JWT 中间件和用户信息）---
@@ -722,7 +727,14 @@ func SetupAuthProtectedRoutes(r *gin.Engine, config *Config, client *Client) *se
 		if err != nil || user == nil {
 			return nil, err
 		}
-		return &controller.UserInfo{ID: user.ID, Name: user.Name, Password: user.Password, CreateTime: user.CreateTime, UpdateTime: user.UpdateTime}, nil
+		return &controller.UserInfo{ID: user.ID, Name: user.Name, Password: user.Password, Role: user.Role, CreateTime: user.CreateTime, UpdateTime: user.UpdateTime}, nil
+	})
+	authController.SetGetAPIKeyUser(func() (*controller.UserInfo, error) {
+		user, err := GetFirstAdminUser()
+		if err != nil {
+			return nil, err
+		}
+		return &controller.UserInfo{ID: user.ID, Name: user.Name, Role: user.Role}, nil
 	})
 	authController.SetGetToken(func(userID int) (string, error) {
 		return GetToken(userID)
@@ -736,26 +748,12 @@ func SetupAuthProtectedRoutes(r *gin.Engine, config *Config, client *Client) *se
 			ID:         user.ID,
 			Name:       user.Name,
 			Password:   user.Password,
+			Role:       user.Role,
 			CreateTime: user.CreateTime,
 			UpdateTime: user.UpdateTime,
 		}, nil
 	})
-	requireAdmin := func(ctx *gin.Context) {
-		userID, ok := ctx.Get("userID")
-		id, validID := userID.(int)
-		if !ok || !validID {
-			controller.ErrorResp(ctx, http.StatusForbidden, "仅管理员可以访问 Emby 管理")
-			ctx.Abort()
-			return
-		}
-		user, err := GetUserByID(id)
-		if err != nil || user == nil || user.Name != "admin" {
-			controller.ErrorResp(ctx, http.StatusForbidden, "仅管理员可以访问 Emby 管理")
-			ctx.Abort()
-			return
-		}
-		ctx.Next()
-	}
+	adminOnly := controller.RequireRole(GetUserRole, domain.RoleAdmin, "仅管理员可以执行该操作")
 
 	// 企业微信回调由平台签名校验，不能经过用户 JWT 中间件。
 	r.POST("/mcp", mcpController.HandleMCP)
@@ -767,7 +765,7 @@ func SetupAuthProtectedRoutes(r *gin.Engine, config *Config, client *Client) *se
 	auth.Use(authController.JWTMiddleware())
 	configSecretController := controller.NewConfigSecretController(service.NewConfigSecretService(systemConfigDAO, notificationConfigService, embyServerDAO, tmdbService.GetAPIKey, aiRecognitionService))
 	{
-		auth.GET("/settings/secrets/:key", configSecretController.Get)
+		auth.GET("/settings/secrets/:key", adminOnly, configSecretController.Get)
 		// ========== Dashboard 数据概览 ==========
 		auth.GET("/dashboard/stats", dashboardController.GetStats)
 		auth.GET("/dashboard/overview", dashboardController.GetOverview)
@@ -776,7 +774,7 @@ func SetupAuthProtectedRoutes(r *gin.Engine, config *Config, client *Client) *se
 		auth.GET("/dashboard/pending", dashboardController.GetPending)
 		auth.GET("/cache/overview", cacheAdminController.GetOverview)
 		auth.GET("/cache/details", cacheAdminController.GetDetails)
-		auth.POST("/cache/clear", cacheAdminController.Clear)
+		auth.POST("/cache/clear", adminOnly, cacheAdminController.Clear)
 
 		// ========== 用户信息 ==========
 		auth.GET("/user/info", authController.GetUserInfo)
@@ -829,12 +827,12 @@ func SetupAuthProtectedRoutes(r *gin.Engine, config *Config, client *Client) *se
 
 		// ========== 系统配置 ==========
 		auth.GET("/settings", settingsController.GetAll)
-		auth.GET("/system-api/config", globalAPIController.GetConfig)
-		auth.PUT("/system-api/config", globalAPIController.Update)
-		auth.POST("/system-api/key/regenerate", globalAPIController.Regenerate)
+		auth.GET("/system-api/config", adminOnly, globalAPIController.GetConfig)
+		auth.PUT("/system-api/config", adminOnly, globalAPIController.Update)
+		auth.POST("/system-api/key/regenerate", adminOnly, globalAPIController.Regenerate)
 		auth.GET("/settings/:key", settingsController.GetByKey)
-		auth.PUT("/settings/:key", settingsController.UpdateByKey)
-		auth.PUT("/settings", settingsController.BatchUpdate)
+		auth.PUT("/settings/:key", adminOnly, settingsController.UpdateByKey)
+		auth.PUT("/settings", adminOnly, settingsController.BatchUpdate)
 		auth.POST("/settings/mdc/test", settingsController.TestMDCConnection)
 		auth.GET("/settings/ai-recognition", aiRecognitionController.Get)
 		auth.PUT("/settings/ai-recognition", aiRecognitionController.Save)
@@ -854,6 +852,14 @@ func SetupAuthProtectedRoutes(r *gin.Engine, config *Config, client *Client) *se
 		auth.POST("/strm/config/:id/generate/full", strmController.GenerateFull)
 		auth.POST("/strm/config/:id/generate/incremental", strmController.GenerateIncremental)
 		auth.GET("/strm/task/:task_id", strmController.GetTaskStatus)
+		// 第 5 阶段：媒体源下的 STRM 输出（定时只在定时任务中配置）；生成沿用 /strm/config/:id/generate/full。
+		strmOutputController := controller.NewStrmOutputController(strmService)
+		auth.GET("/strm/outputs", strmOutputController.List)
+		auth.POST("/strm/outputs", strmOutputController.Create)
+		auth.PUT("/strm/outputs/:id", strmOutputController.Update)
+		auth.PUT("/strm/outputs/:id/media-source", strmOutputController.SetMediaSource)
+		auth.DELETE("/strm/outputs/:id", strmOutputController.Delete)
+		auth.POST("/strm/outputs/:id/generate/full", strmController.GenerateFull)
 
 		// ========== 任务管理 ==========
 		auth.GET("/tasks", taskController.GetAll)
@@ -961,14 +967,19 @@ func SetupAuthProtectedRoutes(r *gin.Engine, config *Config, client *Client) *se
 			configID := req.StrmConfigID
 			if configID <= 0 {
 				matchPath := req.TargetPaths[0]
-				matchedID, err := strmController.FindMatchingConfig(cloud115ID, matchPath)
+				// 第 5 阶段：优先用该媒体源自己的 STRM 输出，媒体源没有输出时回退到同账号全部配置。
+				matched, err := strmService.FindOutputForOrganize(req.SourceID, cloud115ID, matchPath)
 				if err != nil {
 					Error("Failed to find matching STRM config: %v", err)
 					JSON(c, http.StatusInternalServerError, gin.H{"error": "查找匹配STRM配置失败"})
 					return
 				}
+				matchedID := 0
+				if matched != nil {
+					matchedID = matched.ID
+				}
 				if matchedID <= 0 {
-					JSON(c, http.StatusNotFound, gin.H{"error": "未找到匹配的STRM配置，请先创建STRM配置"})
+					JSON(c, http.StatusNotFound, gin.H{"error": "未找到匹配的 STRM 输出，请先在媒体源下添加 STRM 输出"})
 					return
 				}
 				configID = matchedID
@@ -1019,7 +1030,7 @@ func SetupAuthProtectedRoutes(r *gin.Engine, config *Config, client *Client) *se
 				Info("Starting STRM generation from organize task %s for config ID %d", capturedTaskID, capturedConfigID)
 				taskService.UpdateStatus(capturedTaskID, domain.TaskStatusRunning)
 
-				result, err := RunFullStrmGenerate(strmConfig, cloud115, capturedTaskID)
+				result, err := RunOrganizeStrmGenerate(strmConfig, cloud115, capturedTaskID)
 				if err != nil {
 					Error("STRM generation from organize failed: %v", err)
 					taskService.SetError(capturedTaskID, err.Error())
@@ -1143,7 +1154,7 @@ func SetupAuthProtectedRoutes(r *gin.Engine, config *Config, client *Client) *se
 
 		// ========== Emby 多实例管理 ==========
 		embyAdmin := auth.Group("/emby")
-		embyAdmin.Use(requireAdmin)
+		embyAdmin.Use(controller.RequireRole(GetUserRole, domain.RoleAdmin, "仅管理员可以访问 Emby 管理"))
 		embyAdmin.GET("/secrets/:key", configSecretController.GetEmby)
 		embyAdmin.GET("/servers", embyManagementController.ListServers)
 		embyAdmin.POST("/servers", embyManagementController.CreateServer)
@@ -1184,11 +1195,11 @@ func SetupAuthProtectedRoutes(r *gin.Engine, config *Config, client *Client) *se
 		embyAdmin.GET("/servers/:server_id/monitor/items/:item_id/image", embyMonitorController.GetItemImage)
 
 		// ========== 日志查看 ==========
-		auth.GET("/logs", logController.GetFileList)
+		auth.GET("/logs", adminOnly, logController.GetFileList)
 		auth.GET("/playback-records", controller.NewPlaybackRecordController(playbackRecordService).List)
-		auth.GET("/logs/:filename", logController.GetFileContent)
-		auth.GET("/logs/config", logController.GetConfig)
-		auth.PUT("/logs/config", logController.UpdateConfig)
+		auth.GET("/logs/:filename", adminOnly, logController.GetFileContent)
+		auth.GET("/logs/config", adminOnly, logController.GetConfig)
+		auth.PUT("/logs/config", adminOnly, logController.UpdateConfig)
 
 		// ========== 115分享转存 ==========
 		auth.POST("/v1/resource/115-share/parse", resourceController.Parse)

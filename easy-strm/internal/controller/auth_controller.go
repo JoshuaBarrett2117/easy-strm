@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"easy-strm/internal/domain"
 	"easy-strm/internal/pkg/logger"
 	"easy-strm/internal/service"
 
@@ -16,6 +17,7 @@ type UserInfo struct {
 	ID         int
 	Name       string
 	Password   string
+	Role       string
 	CreateTime time.Time
 	UpdateTime time.Time
 }
@@ -32,6 +34,8 @@ type AuthController struct {
 	getUserByName func(name string) (*UserInfo, error)
 	// getUserByID: 根据ID获取用户（main.GetUserByID）
 	getUserByID func(id int) (*UserInfo, error)
+	// getAPIKeyUser: 全局 API Key 代表的用户（第一个管理员）
+	getAPIKeyUser func() (*UserInfo, error)
 	// verifyPassword: 验证密码（main.VerifyPassword）
 	verifyPassword func(hashedPassword, password string) error
 	// generateToken: 生成JWT token（main.GenerateToken）
@@ -63,6 +67,11 @@ func (c *AuthController) SetGetUserByName(fn func(name string) (*UserInfo, error
 
 func (c *AuthController) SetGetUserByID(fn func(id int) (*UserInfo, error)) {
 	c.getUserByID = fn
+}
+
+// SetGetAPIKeyUser 注入全局 API Key 所代表的用户（按角色取第一个管理员）。
+func (c *AuthController) SetGetAPIKeyUser(fn func() (*UserInfo, error)) {
+	c.getAPIKeyUser = fn
 }
 
 func (c *AuthController) SetVerifyPassword(fn func(hashedPassword, password string) error) {
@@ -147,6 +156,7 @@ func (c *AuthController) Login(ctx *gin.Context) {
 		"token":   token,
 		"user_id": user.ID,
 		"name":    user.Name,
+		"role":    domain.NormalizeRole(user.Role),
 	})
 }
 
@@ -179,6 +189,7 @@ func (c *AuthController) GetUserInfo(ctx *gin.Context) {
 		"data": gin.H{
 			"id":          user.ID,
 			"name":        user.Name,
+			"role":        domain.NormalizeRole(user.Role),
 			"create_time": user.CreateTime.Format("2006-01-02 15:04:05"),
 			"update_time": user.UpdateTime.Format("2006-01-02 15:04:05"),
 		},
@@ -205,12 +216,16 @@ func (c *AuthController) JWTMiddleware() gin.HandlerFunc {
 					return
 				}
 				if valid {
-					if c.getUserByName == nil {
+					lookup := c.getAPIKeyUser
+					if lookup == nil && c.getUserByName != nil {
+						lookup = func() (*UserInfo, error) { return c.getUserByName("admin") }
+					}
+					if lookup == nil {
 						ctx.JSON(http.StatusUnauthorized, gin.H{"error": "API key user unavailable"})
 						ctx.Abort()
 						return
 					}
-					admin, err := c.getUserByName("admin")
+					admin, err := lookup()
 					if err != nil || admin == nil {
 						ctx.JSON(http.StatusUnauthorized, gin.H{"error": "API key user unavailable"})
 						ctx.Abort()

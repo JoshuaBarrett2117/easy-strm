@@ -1,10 +1,11 @@
 package main
 
 import (
+	"easy-strm/internal/domain"
 	"fmt"
 )
 
-// SeedAdmin ensures that the admin user exists
+// SeedAdmin 确保默认管理员存在，且库中至少有一个管理员角色。
 func SeedAdmin() error {
 	const adminName = "admin"
 	// MD5 hash of "admin"
@@ -12,16 +13,14 @@ func SeedAdmin() error {
 
 	user, err := GetUserByName(adminName)
 	if err == nil && user != nil {
-		Info("Admin user '%s' already exists.", adminName)
-		return nil
+		Debug("Admin user '%s' already exists.", adminName)
+		return ensureAdminRole(adminName)
 	}
 
 	Info("Admin user not found. Creating default admin user...")
-	_, err = CreateUser(adminName, adminPasswordMD5)
-	if err != nil {
+	if _, err = CreateUser(adminName, adminPasswordMD5, domain.RoleAdmin); err != nil {
 		return fmt.Errorf("failed to create admin user: %v", err)
 	}
-
 	Info("Admin user '%s' created successfully.", adminName)
 	return nil
 }

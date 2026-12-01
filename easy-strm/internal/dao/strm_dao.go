@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"easy-strm/internal/domain"
@@ -17,22 +18,57 @@ func NewStrmConfigDAO() *StrmConfigDAO {
 	return &StrmConfigDAO{}
 }
 
-// GetByID 根据ID获取STRM配置
-func (s *StrmConfigDAO) GetByID(id int) (*domain.StrmConfig, error) {
+// strmConfigColumns 是 STRM 输出（t_strm_config）的读取列，GetByID/GetAll/ListOutputs 共用。
+const strmConfigColumns = `sc.id, sc.cloud115_id, sc.net_disk_path, sc.local_path, sc.cron, COALESCE(sc.extension, ''),
+		COALESCE(sc.dir_tree_file, ''), COALESCE(sc.sync_mode, 'manual'), COALESCE(sc.source_account, 0), COALESCE(sc.target_account, 0),
+		COALESCE(sc.target_directory, ''), COALESCE(sc.auto_cleanup, false), COALESCE(sc.cleanup_threshold, 0),
+		COALESCE(sc.cleanup_policy, ''), COALESCE(sc.max_concurrency, 0), sc.behavior_sync_enabled,
+		COALESCE(sc.behavior_sync_interval, 600), sc.media_source_id, sc.create_time, sc.update_time`
+
+func scanStrmConfig(row interface{ Scan(...interface{}) error }, extra ...interface{}) (*domain.StrmConfig, error) {
 	cfg := &domain.StrmConfig{}
-	err := DB.QueryRow(
-		`SELECT id, cloud115_id, net_disk_path, local_path, cron, extension,
-		COALESCE(dir_tree_file, ''), sync_mode, COALESCE(source_account, 0), COALESCE(target_account, 0),
-		COALESCE(target_directory, ''), auto_cleanup, COALESCE(cleanup_threshold, 0),
-		COALESCE(cleanup_policy, ''), COALESCE(max_concurrency, 0), behavior_sync_enabled,
-		COALESCE(behavior_sync_interval, 600), create_time, update_time
-		FROM t_strm_config WHERE id = $1`,
-		id,
-	).Scan(&cfg.ID, &cfg.Cloud115Id, &cfg.NetDiskPath, &cfg.LocalPath,
+	var source sql.NullInt64
+	dest := []interface{}{&cfg.ID, &cfg.Cloud115Id, &cfg.NetDiskPath, &cfg.LocalPath,
 		&cfg.Cron, &cfg.Extension, &cfg.DirTreeFile, &cfg.SyncMode, &cfg.SourceAccount,
 		&cfg.TargetAccount, &cfg.TargetDirectory, &cfg.AutoCleanup, &cfg.CleanupThreshold,
 		&cfg.CleanupPolicy, &cfg.MaxConcurrency, &cfg.BehaviorSyncEnabled,
-		&cfg.BehaviorSyncInterval, &cfg.CreateTime, &cfg.UpdateTime)
+		&cfg.BehaviorSyncInterval, &source, &cfg.CreateTime, &cfg.UpdateTime}
+	if err := row.Scan(append(dest, extra...)...); err != nil {
+		return nil, err
+	}
+	if source.Valid {
+		id := int(source.Int64)
+		cfg.MediaSourceID = &id
+	}
+	return cfg, nil
+}
+
+// strmConfigSortColumns 允许排序的列（白名单，避免把查询参数拼进 SQL）。
+var strmConfigSortColumns = map[string]string{
+	"id": "sc.id", "cloud115_id": "sc.cloud115_id", "net_disk_path": "sc.net_disk_path",
+	"local_path": "sc.local_path", "create_time": "sc.create_time", "update_time": "sc.update_time",
+	"media_source_id": "sc.media_source_id",
+}
+
+// StrmConfigOrderClause 把前端排序参数转换为安全的 ORDER BY 子句，未知字段回退 id。
+func StrmConfigOrderClause(sortField, sortOrder string) string {
+	column, ok := strmConfigSortColumns[strings.ToLower(strings.TrimSpace(sortField))]
+	if !ok {
+		column = "sc.id"
+	}
+	direction := "ASC"
+	if strings.EqualFold(strings.TrimSpace(sortOrder), "desc") {
+		direction = "DESC"
+	}
+	if column == "sc.id" {
+		return column + " " + direction
+	}
+	return column + " " + direction + ", sc.id ASC"
+}
+
+// GetByID 根据ID获取STRM配置
+func (s *StrmConfigDAO) GetByID(id int) (*domain.StrmConfig, error) {
+	cfg, err := scanStrmConfig(DB.QueryRow(`SELECT `+strmConfigColumns+` FROM t_strm_config sc WHERE sc.id = $1`, id))
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -42,25 +78,9 @@ func (s *StrmConfigDAO) GetByID(id int) (*domain.StrmConfig, error) {
 	return cfg, nil
 }
 
-// GetAll 获取所有STRM配置
+// GetAll 获取所有STRM配置（排序字段走白名单）。
 func (s *StrmConfigDAO) GetAll(sortField, sortOrder string) ([]*domain.StrmConfig, error) {
-	orderClause := "id ASC"
-	if sortField != "" {
-		if sortOrder == "" {
-			sortOrder = "ASC"
-		}
-		orderClause = fmt.Sprintf("%s %s", sortField, sortOrder)
-	}
-
-	query := fmt.Sprintf(
-		`SELECT id, cloud115_id, net_disk_path, local_path, cron, extension,
-		COALESCE(dir_tree_file, ''), sync_mode, COALESCE(source_account, 0), COALESCE(target_account, 0),
-		COALESCE(target_directory, ''), auto_cleanup, COALESCE(cleanup_threshold, 0),
-		COALESCE(cleanup_policy, ''), COALESCE(max_concurrency, 0), behavior_sync_enabled,
-		COALESCE(behavior_sync_interval, 600), create_time, update_time
-		FROM t_strm_config ORDER BY %s`, orderClause)
-
-	rows, err := DB.Query(query)
+	rows, err := DB.Query(`SELECT ` + strmConfigColumns + ` FROM t_strm_config sc ORDER BY ` + StrmConfigOrderClause(sortField, sortOrder))
 	if err != nil {
 		return nil, fmt.Errorf("StrmConfigDAO[GetAll] 查询失败: %v", err)
 	}
@@ -68,18 +88,13 @@ func (s *StrmConfigDAO) GetAll(sortField, sortOrder string) ([]*domain.StrmConfi
 
 	var list []*domain.StrmConfig
 	for rows.Next() {
-		cfg := &domain.StrmConfig{}
-		err := rows.Scan(&cfg.ID, &cfg.Cloud115Id, &cfg.NetDiskPath, &cfg.LocalPath,
-			&cfg.Cron, &cfg.Extension, &cfg.DirTreeFile, &cfg.SyncMode, &cfg.SourceAccount,
-			&cfg.TargetAccount, &cfg.TargetDirectory, &cfg.AutoCleanup, &cfg.CleanupThreshold,
-			&cfg.CleanupPolicy, &cfg.MaxConcurrency, &cfg.BehaviorSyncEnabled,
-			&cfg.BehaviorSyncInterval, &cfg.CreateTime, &cfg.UpdateTime)
+		cfg, err := scanStrmConfig(rows)
 		if err != nil {
 			return nil, fmt.Errorf("StrmConfigDAO[GetAll] 扫描失败: %v", err)
 		}
 		list = append(list, cfg)
 	}
-	return list, nil
+	return list, rows.Err()
 }
 
 // ListBehaviorSyncSchedules 返回所有启用增量同步的配置及其运行节奏（最近运行时间取自 checkpoint）。

@@ -255,3 +255,117 @@ func TestUpOnEmptyAndLegacyDatabases(t *testing.T) {
 		}
 	})
 }
+
+// TestMediaSourceStrmOutputMigration 在“第 4 阶段结构 + 真实形态数据”的库上执行 00008：
+// STRM 配置按规则挂到媒体源、匹配不上保留为未关联输出、只为缺调度的配置补建停用任务、角色回填，
+// 并验证整段重复执行与重复启动都不改动数据（包括用户之后手动解除的关联）。
+func TestMediaSourceStrmOutputMigration(t *testing.T) {
+	create := isolatedPostgres(t)
+	ctx := context.Background()
+	database := create("phase4_db")
+	provider, err := newProvider(database, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.UpTo(ctx, 7); err != nil {
+		t.Fatal(err)
+	}
+	seed := `
+INSERT INTO t_user(id,name,password) VALUES (1,'admin','x'),(2,'guest','y');
+INSERT INTO t_cloud_115(id,name) VALUES (1,'主账号'),(2,'副账号');
+INSERT INTO t_media_source(id,name,source_type,path,cloud115_id,priority,organize_target_path) VALUES
+ (1,'电影','cloud115','/待整理/电影',1,10,'/已整理/电影'),
+ (2,'剧集','cloud115','/待整理/剧集',1,5,'/已整理/剧集/'),
+ (3,'本地','local','/data/media',NULL,10,'/data/out'),
+ (4,'副账号库','cloud115','/副账号',2,10,''),
+ (5,'根目录','cloud115','/',1,1,'');
+INSERT INTO t_strm_config(id,cloud115_id,net_disk_path,local_path,cron,extension) VALUES
+ (11,1,'/已整理/电影','/strm/movie','0 0 3 * * *','.mkv'),
+ (12,1,'已整理/剧集/国产','/strm/tv','0 30 3 * * *','.mkv'),
+ (13,1,'/待整理/电影/','/strm/raw','',''),
+ (14,1,'/其他','/strm/other','0 0 4 * * *',''),
+ (15,2,'/副账号/动画','/strm/anime','not a cron',''),
+ (16,2,'/已整理/电影','/strm/cross','0 0 5 * *','');
+INSERT INTO t_cron_task(task_key,task_name,task_type,handler,params,timezone,cloud115_id,strm_config_id,cron_expr,status) VALUES
+ ('task:a','STRM全量生成-11','full_generate','full_generate','{"strm_config_id":11,"cloud115_id":1}','Local',1,11,'0 0 3 * * *','enabled'),
+ ('task:b','剧集增量','incremental_sync','incremental_sync','{"strm_config_id":12,"cloud115_id":1}','Local',1,12,'0 */30 * * * *','enabled');
+INSERT INTO t_strm_file(strm_config_id,file_name,file_path,local_strm_path) VALUES (11,'a.mkv','a.mkv','/strm/movie/a.strm');
+SELECT setval('t_strm_config_id_seq', 16); SELECT setval('t_user_id_seq', 2);`
+	if _, err := database.Exec(seed); err != nil {
+		t.Fatal(err)
+	}
+	if err := Up(ctx, database); err != nil {
+		t.Fatal(err)
+	}
+	expect := map[int]string{11: "1", 12: "2", 13: "1", 14: "", 15: "4", 16: ""}
+	check := func(label string) {
+		t.Helper()
+		for id, want := range expect {
+			got := scalar[string](t, database, fmt.Sprintf(`SELECT COALESCE(media_source_id::text,'') FROM t_strm_config WHERE id=%d`, id))
+			if got != want {
+				t.Errorf("%s: 配置 %d 关联媒体源 %q，期望 %q", label, id, got, want)
+			}
+		}
+		if n := scalar[int](t, database, `SELECT count(*) FROM t_cron_task WHERE task_type IN ('full_generate','incremental_sync')`); n != 5 {
+			t.Errorf("%s: STRM 调度数 %d，期望 5（原 2 + 补建 12/14/16）", label, n)
+		}
+		if status := scalar[string](t, database, `SELECT string_agg(strm_config_id||':'||status||':'||cron_expr, ',' ORDER BY strm_config_id) FROM t_cron_task WHERE task_key LIKE 'migrated:%'`); status != "12:disabled:0 30 3 * * *,14:disabled:0 0 4 * * *,16:disabled:0 0 5 * *" {
+			t.Errorf("%s: 补建任务 %s", label, status)
+		}
+		if status := scalar[string](t, database, `SELECT status||':'||cron_expr FROM t_cron_task WHERE task_key='task:a'`); status != "enabled:0 0 3 * * *" {
+			t.Errorf("%s: 已有任务被改动 %s", label, status)
+		}
+		if roles := scalar[string](t, database, `SELECT string_agg(name||'='||role, ',' ORDER BY id) FROM t_user`); roles != "admin=admin,guest=user" {
+			t.Errorf("%s: 角色 %s", label, roles)
+		}
+		if n := scalar[int](t, database, `SELECT count(*) FROM t_strm_config_backup_v8`); n != 6 {
+			t.Errorf("%s: 备份行数 %d", label, n)
+		}
+		if n := scalar[int](t, database, `SELECT count(*) FROM t_strm_file WHERE strm_config_id=11`); n != 1 {
+			t.Errorf("%s: STRM 文件记录被改动", label)
+		}
+	}
+	check("首次迁移")
+	if v := scalar[int64](t, database, `SELECT max(version_id) FROM goose_db_version`); v != latestVersion(t) {
+		t.Fatalf("版本 %d", v)
+	}
+
+	// 用户之后手动解除关联、新增用户：整段重复执行与重复启动都不得覆盖。
+	if _, err := database.Exec(`UPDATE t_strm_config SET media_source_id=NULL WHERE id=13; INSERT INTO t_user(name,password) VALUES('admin2','z')`); err != nil {
+		t.Fatal(err)
+	}
+	expect[13] = ""
+	content, err := fs.ReadFile(migrationFiles, "migrations/00008_media_source_strm_output_and_role.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := database.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(string(content)); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("重复执行失败: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := Up(ctx, database); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(`DELETE FROM t_user WHERE name='admin2'`); err != nil {
+		t.Fatal(err)
+	}
+	check("重复执行")
+
+	// 删除媒体源：输出保留为未关联；非法角色被约束拒绝。
+	if _, err := database.Exec(`DELETE FROM t_media_source WHERE id=2`); err != nil {
+		t.Fatal(err)
+	}
+	if got := scalar[string](t, database, `SELECT COALESCE(media_source_id::text,'null') FROM t_strm_config WHERE id=12`); got != "null" {
+		t.Fatalf("删除媒体源后输出应保留并置空: %s", got)
+	}
+	if _, err := database.Exec(`UPDATE t_user SET role='root' WHERE id=2`); err == nil {
+		t.Fatal("非法角色应被约束拒绝")
+	}
+}

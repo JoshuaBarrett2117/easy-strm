@@ -236,13 +236,7 @@ func (s *ShareStrmScheduledService) reconcile(ctx context.Context, input domain.
 		return err
 	}
 	if tasks := s.worker.exporter.tasks; tasks != nil {
-		unseen := 0
-		for key := range output.Snapshot {
-			if !output.Seen[key] {
-				unseen++
-			}
-		}
-		return s.worker.exporter.updateExportMetadata(ctx, id, map[string]interface{}{"reconciliation_unseen_outputs": unseen})
+		return s.worker.exporter.updateExportMetadata(ctx, id, map[string]interface{}{"reconciliation_unseen_outputs": output.Unseen()})
 	}
 	return nil
 }

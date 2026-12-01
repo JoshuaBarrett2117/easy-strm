@@ -25,9 +25,9 @@ func (u *UserDAO) GetByName(name string) (*domain.User, error) {
 	user := &domain.User{}
 	var userID int64
 	err := db.QueryRow(
-		"SELECT id, name, password, create_time, update_time FROM t_user WHERE name = $1",
+		"SELECT id, name, password, role, create_time, update_time FROM t_user WHERE name = $1",
 		name,
-	).Scan(&userID, &user.Name, &user.Password, &user.CreateTime, &user.UpdateTime)
+	).Scan(&userID, &user.Name, &user.Password, &user.Role, &user.CreateTime, &user.UpdateTime)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil

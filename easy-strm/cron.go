@@ -5,8 +5,8 @@ import (
 	"easy-strm/internal/dao"
 	"easy-strm/internal/domain"
 	"easy-strm/internal/service"
+	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -31,7 +31,7 @@ func InitCronScheduler() error {
 	scheduler.Register(service.CronHandler{Key: "cooling_recovery", Name: "账号冷却恢复", Parameters: []service.CronParameter{}, Execute: func(ctx context.Context, t *domain.CronTask, id string) (string, error) {
 		return "账号冷却检查完成", cloud115Service.CheckAndRecoverCoolingAccounts()
 	}})
-	params := []service.CronParameter{{Key: "cloud115_id", Label: "115账号ID"}, {Key: "strm_config_id", Label: "STRM配置ID"}}
+	params := []service.CronParameter{{Key: "cloud115_id", Label: "115账号ID"}, {Key: "strm_config_id", Label: "STRM输出ID"}}
 	for _, kind := range []string{"full_generate", "incremental_sync"} {
 		handlerParams := append([]service.CronParameter(nil), params...)
 		if kind == "full_generate" {
@@ -177,7 +177,91 @@ type FullGenerateResult struct {
 	Total int
 }
 
-// RunIncrementalSync 执行增量同步
+// collectCloud115StrmFiles 导出并解析 115 目录树，返回配置网盘目录下符合扩展名的视频。
+func collectCloud115StrmFiles(strmConfig *StrmConfig, cloud115 *Cloud115, taskID, logPrefix string) ([]service.Cloud115StrmFile, error) {
+	client := NewClient(&Config{ServerURL: "http://localhost:8082"})
+	cid, err := client.GetCIDByPath(strmConfig.NetDiskPath, cloud115.ID, cloud115.Cookie)
+	if err != nil {
+		return nil, fmt.Errorf("获取网盘目录CID失败: %v", err)
+	}
+	cidInt := 0
+	fmt.Sscanf(cid, "%d", &cidInt)
+	rootName := filepath.Base(strmConfig.NetDiskPath)
+	if rootName == "" || rootName == "." || rootName == "/" {
+		rootName = "根目录"
+	}
+	exportResp, err := client.ExportDirectoryTree115(fmt.Sprintf("%d", cidInt), fmt.Sprintf("U_1_%d", cidInt), cloud115.Cookie)
+	if err != nil {
+		return nil, fmt.Errorf("导出目录树失败: %v", err)
+	}
+	if !exportResp.State {
+		return nil, fmt.Errorf("导出目录树失败: %s", exportResp.Message)
+	}
+	exportId := exportResp.Data.ExportID.String()
+	Info("%sDirectory tree export triggered, export_id: %s", logPrefix, exportId)
+
+	var pickCode string
+	for i := 0; i < 60; i++ {
+		// 等待目录树导出时也检查取消标记
+		if sharedTaskService().IsCancelled(taskID) {
+			return nil, fmt.Errorf("任务已取消")
+		}
+		statusResp, err := client.GetExportDirectoryTreeStatus(exportId, cloud115.Cookie)
+		if err != nil {
+			time.Sleep(5 * time.Second)
+			continue
+		}
+		data := statusResp.GetFirstData()
+		if data == nil {
+			time.Sleep(5 * time.Second)
+			continue
+		}
+		if data.Status == 2 && data.PickCode != "" {
+			pickCode = data.PickCode
+			break
+		} else if data.Status == 3 || data.Status == -1 {
+			return nil, fmt.Errorf("目录树导出失败，状态: %d", data.Status)
+		}
+		time.Sleep(5 * time.Second)
+	}
+	if pickCode == "" {
+		return nil, fmt.Errorf("等待目录树导出超时")
+	}
+	fileData, err := client.DownloadDirectoryTreeFile(pickCode, cloud115.ID, cloud115.Cookie)
+	if err != nil {
+		return nil, fmt.Errorf("下载目录树文件失败: %v", err)
+	}
+	entries, err := Parse115DirTreeFile(fileData)
+	if err != nil {
+		return nil, fmt.Errorf("解析目录树文件失败: %v", err)
+	}
+	dirTree := BuildTreeFromExport(entries, cid, rootName)
+
+	targetExts := make([]string, 0)
+	for _, ext := range strings.Split(strmConfig.Extension, ",") {
+		ext = strings.TrimSpace(ext)
+		if ext != "" {
+			targetExts = append(targetExts, strings.ToLower(strings.TrimPrefix(ext, ".")))
+		}
+	}
+	collection := &VideoCollection{Videos: []VideoFile{}}
+	extractVideoFiles(dirTree, "", strmConfig.NetDiskPath, cid, targetExts, collection, strmConfig.Cloud115Id, true)
+	files := make([]service.Cloud115StrmFile, 0, len(collection.Videos))
+	for _, video := range collection.Videos {
+		files = append(files, service.Cloud115StrmFile{Key: video.RelativePath, Dir: video.Path, Filename: video.Filename, Name: video.Name,
+			Sha1: video.Sha1, PickCode: video.PickCode, Size: int64(video.Size), Account: video.Cloud115ID})
+	}
+	return files, nil
+}
+
+func recordStrmFile(configID int) func(service.Cloud115StrmFile, string) error {
+	return func(file service.Cloud115StrmFile, localPath string) error {
+		_, err := UpsertStrmFile(configID, file.Name, file.Key, file.PickCode, file.Sha1, file.Size, localPath)
+		return err
+	}
+}
+
+// RunIncrementalSync 执行目录树增量同步（公共 STRM 模块的 incremental 模式）。
 func RunIncrementalSync(strmConfig *StrmConfig, cloud115 *Cloud115, taskID string) (*IncrementalSyncResult, error) {
 	waitCtx, stopWaiting := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer stopWaiting()
@@ -193,186 +277,47 @@ func RunIncrementalSync(strmConfig *StrmConfig, cloud115 *Cloud115, taskID strin
 	}
 	defer output.Store.Close()
 
-	result := &IncrementalSyncResult{}
-
-	client := NewClient(&Config{ServerURL: "http://localhost:8082"})
-
-	cid, err := client.GetCIDByPath(strmConfig.NetDiskPath, cloud115.ID, cloud115.Cookie)
+	files, err := collectCloud115StrmFiles(strmConfig, cloud115, taskID, "")
 	if err != nil {
-		return nil, fmt.Errorf("获取网盘目录CID失败: %v", err)
+		return nil, err
 	}
-
-	cidInt := 0
-	fmt.Sscanf(cid, "%d", &cidInt)
-
-	rootName := filepath.Base(strmConfig.NetDiskPath)
-	if rootName == "" || rootName == "." || rootName == "/" {
-		rootName = "根目录"
-	}
-
-	exportResp, err := client.ExportDirectoryTree115(fmt.Sprintf("%d", cidInt), fmt.Sprintf("U_1_%d", cidInt), cloud115.Cookie)
-	if err != nil {
-		return nil, fmt.Errorf("导出目录树失败: %v", err)
-	}
-
-	if !exportResp.State {
-		return nil, fmt.Errorf("导出目录树失败: %s", exportResp.Message)
-	}
-
-	exportId := exportResp.Data.ExportID.String()
-	Info("Directory tree export triggered, export_id: %s", exportId)
-
-	var pickCode string
-	maxRetries := 60
-	for i := 0; i < maxRetries; i++ {
-		if sharedTaskService().IsCancelled(taskID) {
-			return nil, fmt.Errorf("任务已取消")
-		}
-		// 等待目录树导出时也检查取消标记
-		if sharedTaskService().IsCancelled(taskID) {
-			Info("[cron] 任务在等待目录树导出时被取消: %s", taskID)
-			return nil, fmt.Errorf("任务已取消")
-		}
-
-		statusResp, err := client.GetExportDirectoryTreeStatus(exportId, cloud115.Cookie)
-		if err != nil {
-			time.Sleep(5 * time.Second)
-			continue
-		}
-
-		data := statusResp.GetFirstData()
-		if data == nil {
-			time.Sleep(5 * time.Second)
-			continue
-		}
-
-		if data.Status == 2 && data.PickCode != "" {
-			pickCode = data.PickCode
-			break
-		} else if data.Status == 3 || data.Status == -1 {
-			return nil, fmt.Errorf("目录树导出失败，状态: %d", data.Status)
-		}
-
-		time.Sleep(5 * time.Second)
-	}
-
-	if pickCode == "" {
-		return nil, fmt.Errorf("等待目录树导出超时")
-	}
-
-	fileData, err := client.DownloadDirectoryTreeFile(pickCode, cloud115.ID, cloud115.Cookie)
-	if err != nil {
-		return nil, fmt.Errorf("下载目录树文件失败: %v", err)
-	}
-
-	entries, err := Parse115DirTreeFile(fileData)
-	if err != nil {
-		return nil, fmt.Errorf("解析目录树文件失败: %v", err)
-	}
-
-	dirTree := BuildTreeFromExport(entries, cid, rootName)
-
-	extensions := strings.Split(strmConfig.Extension, ",")
-	targetExts := make([]string, 0)
-	for _, ext := range extensions {
-		ext = strings.TrimSpace(ext)
-		if ext != "" {
-			targetExts = append(targetExts, strings.ToLower(strings.TrimPrefix(ext, ".")))
-		}
-	}
-
-	collection := &VideoCollection{
-		Videos: []VideoFile{},
-	}
-	extractVideoFiles(dirTree, "", strmConfig.NetDiskPath, cid, targetExts, collection, strmConfig.Cloud115Id, true)
-
 	existingFiles, err := GetStrmFilesByConfigID(strmConfig.ID)
 	if err != nil {
 		return nil, fmt.Errorf("获取已有STRM文件记录失败: %v", err)
 	}
-
-	existingMap := make(map[string]*StrmFile)
+	existing := make([]service.StrmRecord, 0, len(existingFiles))
 	for _, f := range existingFiles {
-		existingMap[f.FilePath] = f
+		existing = append(existing, service.StrmRecord{Key: f.FilePath, LocalPath: f.LocalStrmPath})
 	}
-
-	cloudFilesMap := make(map[string]VideoFile)
-	for _, video := range collection.Videos {
-		cloudFilesMap[video.RelativePath] = video
+	synced, err := service.SyncCloud115Strm(context.Background(), output, service.Cloud115StrmSyncRequest{
+		Mode: service.StrmModeIncremental, Root: strmConfig.LocalPath, ServerURL: GetConfig().ServerURL, CloudBase: strmConfig.NetDiskPath,
+		Files: files, Existing: existing, Record: recordStrmFile(strmConfig.ID),
+		Forget:    func(record service.StrmRecord) error { return DeleteStrmFileByPath(strmConfig.ID, record.Key) },
+		Cancelled: func() bool { return sharedTaskService().IsCancelled(taskID) },
+		Warn:      Warn,
+	})
+	result := &IncrementalSyncResult{Added: synced.Written, Deleted: synced.Removed}
+	if synced.Cancelled {
+		Info("增量同步任务已被取消: %s", taskID)
 	}
-
-	for path, existingFile := range existingMap {
-		// 协作式取消检查
-		if sharedTaskService().IsCancelled(taskID) {
-			Info("增量同步任务已被取消(删除阶段): %s", taskID)
-			return result, nil
-		}
-
-		if _, exists := cloudFilesMap[path]; !exists {
-			normalized, e := service.NormalizeStrmOutputPath(existingFile.LocalStrmPath)
-			if e != nil {
-				return nil, e
-			}
-			// 路径占用覆盖归属检查、磁盘删除和旧清单更新。
-			e = func() error {
-				unlock, err := output.Store.LockPath(context.Background(), normalized)
-				if err != nil {
-					return err
-				}
-				defer unlock()
-				own, err := output.Store.CheckPath(context.Background(), normalized, output.Owner, path)
-				if err != nil || !own {
-					return err
-				}
-				if err = os.Remove(existingFile.LocalStrmPath); err != nil && !os.IsNotExist(err) {
-					return err
-				}
-				if err = DeleteStrmFileByPath(strmConfig.ID, path); err != nil {
-					return err
-				}
-				result.Deleted++
-				Debug("删除STRM文件: %s", existingFile.LocalStrmPath)
-				return nil
-			}()
-			if e != nil {
-				return result, e
-			}
-
-		}
+	if err != nil {
+		return result, err
 	}
-
-	generator := NewStrmGeneratorWithServer(strmConfig.LocalPath, GetConfig().ServerURL, ".strm")
-	generator.Output = output
-	generator.ProgressCallback = func(totalFiles, processedFiles, successFiles, failedFiles int) {
-		sharedTaskService().UpdateProgress(taskID, totalFiles, processedFiles, successFiles, failedFiles)
-	}
-
-	for _, video := range collection.Videos {
-		// 协作式取消检查
-		if sharedTaskService().IsCancelled(taskID) {
-			Info("增量同步任务已被取消: %s", taskID)
-			return result, nil
-		}
-
-		localStrmPath, err := generator.GenerateSingleStrmFile(video, strmConfig.NetDiskPath)
-		if err != nil {
-			Warn("生成STRM文件失败 %s: %v", video.Name, err)
-			continue
-		}
-
-		if _, e := UpsertStrmFile(strmConfig.ID, video.Name, video.RelativePath, video.PickCode, video.Sha1, int64(video.Size), localStrmPath); e != nil {
-			return result, e
-		}
-		result.Added++
-		Debug("生成STRM文件: %s", localStrmPath)
-	}
-
 	Info("增量同步完成: 新增 %d, 删除 %d, 跳过 %d", result.Added, result.Deleted, result.Skipped)
 	return result, nil
 }
 
-// RunFullStrmGenerate 执行全量生成STRM文件
+// RunFullStrmGenerate 执行全量生成STRM文件（公共 STRM 模块的 full / full_clear 模式；整理后生成也走这里）。
 func RunFullStrmGenerate(strmConfig *StrmConfig, cloud115 *Cloud115, taskID string) (*FullGenerateResult, error) {
+	return runFullStrmGenerate(strmConfig, cloud115, taskID, service.StrmModeFull)
+}
+
+// RunOrganizeStrmGenerate 整理完成后生成 STRM（organize 模式，执行语义同全量保留）。
+func RunOrganizeStrmGenerate(strmConfig *StrmConfig, cloud115 *Cloud115, taskID string) (*FullGenerateResult, error) {
+	return runFullStrmGenerate(strmConfig, cloud115, taskID, service.StrmModeOrganize)
+}
+
+func runFullStrmGenerate(strmConfig *StrmConfig, cloud115 *Cloud115, taskID string, mode service.Cloud115StrmSyncMode) (*FullGenerateResult, error) {
 	waitCtx, stopWaiting := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer stopWaiting()
 	release, err := scheduler.WaitStrmExecution(waitCtx, strmConfig.ID, taskID)
@@ -394,13 +339,17 @@ func RunFullStrmGenerate(strmConfig *StrmConfig, cloud115 *Cloud115, taskID stri
 	metadata["clear_before_generate"] = strmConfig.ClearBeforeGenerate
 	metadata["output_path"] = strmConfig.LocalPath
 	metadata["strm_config_id"] = strmConfig.ID
+	if strmConfig.MediaSourceID != nil {
+		metadata["media_source_id"] = *strmConfig.MediaSourceID
+	}
+	if strmConfig.ClearBeforeGenerate {
+		mode = service.StrmModeFullClear
+	}
+	metadata["strm_mode"] = string(mode)
 	if e := taskStore.UpdateMetadata(taskID, metadata); e != nil {
 		return nil, e
 	}
 
-	result := &FullGenerateResult{}
-
-	client := NewClient(&Config{ServerURL: "http://localhost:8082"})
 	Info("[cron] STRM output directory: %s", strmConfig.LocalPath)
 	output, err := service.WaitStrmOutput(waitCtx, db, strmConfig.LocalPath, fmt.Sprintf("cloud115:%d", strmConfig.ID), taskID, func() bool { return sharedTaskService().IsCancelled(taskID) })
 	if err != nil {
@@ -408,164 +357,52 @@ func RunFullStrmGenerate(strmConfig *StrmConfig, cloud115 *Cloud115, taskID stri
 	}
 	defer output.Store.Close()
 
-	cid, err := client.GetCIDByPath(strmConfig.NetDiskPath, cloud115.ID, cloud115.Cookie)
+	files, err := collectCloud115StrmFiles(strmConfig, cloud115, taskID, "[cron] ")
 	if err != nil {
-		return nil, fmt.Errorf("获取网盘目录CID失败: %v", err)
+		return nil, err
 	}
-
-	cidInt := 0
-	fmt.Sscanf(cid, "%d", &cidInt)
-
-	rootName := filepath.Base(strmConfig.NetDiskPath)
-	if rootName == "" || rootName == "." || rootName == "/" {
-		rootName = "根目录"
-	}
-
-	exportResp, err := client.ExportDirectoryTree115(fmt.Sprintf("%d", cidInt), fmt.Sprintf("U_1_%d", cidInt), cloud115.Cookie)
-	if err != nil {
-		return nil, fmt.Errorf("导出目录树失败: %v", err)
-	}
-
-	if !exportResp.State {
-		return nil, fmt.Errorf("导出目录树失败: %s", exportResp.Message)
-	}
-
-	exportId := exportResp.Data.ExportID.String()
-	Info("[cron] Directory tree export triggered, export_id: %s", exportId)
-
-	var pickCode string
-	maxRetries := 60
-	for i := 0; i < maxRetries; i++ {
-		if sharedTaskService().IsCancelled(taskID) {
-			return nil, fmt.Errorf("任务已取消")
-		}
-		statusResp, err := client.GetExportDirectoryTreeStatus(exportId, cloud115.Cookie)
-		if err != nil {
-			time.Sleep(5 * time.Second)
-			continue
-		}
-
-		data := statusResp.GetFirstData()
-		if data == nil {
-			time.Sleep(5 * time.Second)
-			continue
-		}
-
-		if data.Status == 2 && data.PickCode != "" {
-			pickCode = data.PickCode
-			break
-		} else if data.Status == 3 || data.Status == -1 {
-			return nil, fmt.Errorf("目录树导出失败，状态: %d", data.Status)
-		}
-
-		time.Sleep(5 * time.Second)
-	}
-
-	if pickCode == "" {
-		return nil, fmt.Errorf("等待目录树导出超时")
-	}
-
-	fileData, err := client.DownloadDirectoryTreeFile(pickCode, cloud115.ID, cloud115.Cookie)
-	if err != nil {
-		return nil, fmt.Errorf("下载目录树文件失败: %v", err)
-	}
-
-	entries, err := Parse115DirTreeFile(fileData)
-	if err != nil {
-		return nil, fmt.Errorf("解析目录树文件失败: %v", err)
-	}
-
-	dirTree := BuildTreeFromExport(entries, cid, rootName)
-
-	extensions := strings.Split(strmConfig.Extension, ",")
-	targetExts := make([]string, 0)
-	for _, ext := range extensions {
-		ext = strings.TrimSpace(ext)
-		if ext != "" {
-			targetExts = append(targetExts, strings.ToLower(strings.TrimPrefix(ext, ".")))
-		}
-	}
-
-	collection := &VideoCollection{
-		Videos: []VideoFile{},
-	}
-	extractVideoFiles(dirTree, "", strmConfig.NetDiskPath, cid, targetExts, collection, strmConfig.Cloud115Id, true)
-
-	result.Total = len(collection.Videos)
+	result := &FullGenerateResult{Total: len(files)}
 	Info("[cron] Found %d files for full STRM generation", result.Total)
-	sharedTaskService().UpdateProgress(taskID, result.Total, 0, 0, 0)
-
-	// 全量生成必须先清空目标目录，避免已从网盘移除的旧文件继续残留。
-	generator := NewStrmGeneratorWithServer(strmConfig.LocalPath, GetConfig().ServerURL, ".strm")
-	generator.Output = output
-	if sharedTaskService().IsCancelled(taskID) {
-		return nil, fmt.Errorf("任务已取消")
+	synced, err := service.SyncCloud115Strm(context.Background(), output, service.Cloud115StrmSyncRequest{
+		Mode: mode, Root: strmConfig.LocalPath, ServerURL: GetConfig().ServerURL, CloudBase: strmConfig.NetDiskPath,
+		Files: files, Record: recordStrmFile(strmConfig.ID),
+		Cancelled: func() bool { return sharedTaskService().IsCancelled(taskID) },
+		Progress: func(total, processed, success, failed int) {
+			sharedTaskService().UpdateProgress(taskID, total, processed, success, failed)
+		},
+		Processed: func(file service.Cloud115StrmFile) {
+			// 记录已处理的文件ID，用于恢复时跳过
+			fileID := file.PickCode
+			if fileID == "" {
+				fileID = file.Sha1
+			}
+			if fileID != "" {
+				sharedTaskService().AddProcessedFileID(taskID, fileID)
+			}
+		},
+		Warn: func(format string, args ...interface{}) { Warn("[cron] "+format, args...) },
+	})
+	if errors.Is(err, service.ErrStrmSyncCancelled) {
+		return nil, err
 	}
-	if strmConfig.ClearBeforeGenerate {
-		if err := output.Clear(context.Background()); err != nil {
-			return nil, fmt.Errorf("清空STRM目标目录失败: %w", err)
-		}
+	if synced.Cancelled {
+		Info("[cron] 任务已被取消: %s, 已处理 %d/%d", taskID, synced.Written+synced.Failed, result.Total)
+		return result, nil
 	}
-
+	if err != nil && synced.Failed == 0 {
+		return result, err
+	}
 	if result.Total == 0 {
 		return result, nil
 	}
-
-	processedFiles := 0
-	successFiles := 0
-	failedFiles := 0
-
-	for i, video := range collection.Videos {
-		// 协作式取消检查：每次迭代前检查取消标记
-		if sharedTaskService().IsCancelled(taskID) {
-			Info("[cron] 任务已被取消: %s, 已处理 %d/%d", taskID, i, result.Total)
-			return result, nil
-		}
-
-		// 恢复时跳过已处理的文件
-		fileID := video.PickCode
-		if fileID == "" {
-			fileID = video.Sha1
-		}
-		// 恢复时由文件内容核对决定是否跳过，不能只信任旧进度集合。
-
-		localStrmPath, err := generator.GenerateSingleStrmFile(video, strmConfig.NetDiskPath)
-		processedFiles++
-		if err != nil {
-			failedFiles++
-			sharedTaskService().UpdateProgress(taskID, result.Total, processedFiles, successFiles, failedFiles)
-			Warn("[cron] 生成STRM文件失败 %s: %v", video.Name, err)
-			continue
-		}
-
-		if _, e := UpsertStrmFile(strmConfig.ID, video.Name, video.RelativePath, video.PickCode, video.Sha1, int64(video.Size), localStrmPath); e != nil {
-			return result, e
-		}
-		successFiles++
-		sharedTaskService().UpdateProgress(taskID, result.Total, processedFiles, successFiles, failedFiles)
-		Debug("[cron] 生成STRM文件: %s", localStrmPath)
-
-		// 记录已处理的文件ID，用于恢复时跳过
-		if fileID != "" {
-			sharedTaskService().AddProcessedFileID(taskID, fileID)
-		}
-
-		if (i+1)%10 == 0 {
-			Info("[cron] Full STRM generation progress: %d/%d", i+1, result.Total)
-		}
-	}
-
-	Info("[cron] Full STRM generation completed: total=%d success=%d failed=%d output=%s", result.Total, successFiles, failedFiles, strmConfig.LocalPath)
+	Info("[cron] Full STRM generation completed: total=%d success=%d failed=%d output=%s", result.Total, synced.Written, synced.Failed, strmConfig.LocalPath)
 	metadata["added"] = output.Added
 	metadata["updated"] = output.Updated
 	metadata["skipped"] = output.Skipped
 	metadata["conflicts"] = output.Conflicts
-	metadata["failed"] = failedFiles
+	metadata["failed"] = synced.Failed
 	if e := taskStore.UpdateMetadata(taskID, metadata); e != nil {
 		return result, e
 	}
-	if failedFiles > 0 {
-		return result, fmt.Errorf("生成结束：成功%d，失败%d", successFiles, failedFiles)
-	}
-	return result, nil
+	return result, err
 }

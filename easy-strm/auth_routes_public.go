@@ -28,6 +28,7 @@ func SetupAuthRoutes(r *gin.Engine, config *Config, client *Client) {
 			ID:         user.ID,
 			Name:       user.Name,
 			Password:   user.Password,
+			Role:       user.Role,
 			CreateTime: user.CreateTime,
 			UpdateTime: user.UpdateTime,
 		}, nil
@@ -41,6 +42,7 @@ func SetupAuthRoutes(r *gin.Engine, config *Config, client *Client) {
 			ID:         user.ID,
 			Name:       user.Name,
 			Password:   user.Password,
+			Role:       user.Role,
 			CreateTime: user.CreateTime,
 			UpdateTime: user.UpdateTime,
 		}, nil

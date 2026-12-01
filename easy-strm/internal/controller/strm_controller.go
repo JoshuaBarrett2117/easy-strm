@@ -513,18 +513,6 @@ func (c *StrmController) GetTaskStatus(ctx *gin.Context) {
 	})
 }
 
-// FindMatchingConfig 查找与媒体源匹配的 STRM 配置
-func (c *StrmController) FindMatchingConfig(cloud115ID int, targetPath string) (int, error) {
-	cfg, err := c.strmService.FindMatchingConfigByCloud115ID(cloud115ID, targetPath)
-	if err != nil {
-		return 0, err
-	}
-	if cfg == nil {
-		return 0, nil
-	}
-	return cfg.ID, nil
-}
-
 // UpdateNetDiskPath 更新 STRM 配置的网盘路径
 func (c *StrmController) UpdateNetDiskPath(configID int, netDiskPath string) error {
 	return c.strmService.UpdateNetDiskPath(configID, netDiskPath)

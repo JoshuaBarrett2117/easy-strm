@@ -274,7 +274,7 @@ func (s *ShareStrmService) export(ctx context.Context, cfg domain.ShareStrmSetti
 				return context.Canceled
 			}
 		}
-		if err = output.Store.FinishSnapshot(ctx, "share:default", output.Snapshot, output.Seen); err != nil {
+		if _, err = output.Reconcile(ctx); err != nil {
 			return err
 		}
 		if scheduled {
@@ -582,7 +582,7 @@ func (s *ShareStrmService) exportLocalStrmSource(ctx context.Context, cfg domain
 					return result
 				}
 			}
-			changed, writeErr = output.Write(ctx, exportKey, localPath, cfg.BaseURL+"/share-strm/"+entry.ID+"\n", string(raw), entry.ID)
+			changed, writeErr = output.Publish(ctx, StrmEntry{Key: exportKey, Path: localPath, Content: cfg.BaseURL + "/share-strm/" + entry.ID + "\n", Mapping: string(raw), Playback: entry.ID})
 		} else {
 			writeErr = writeShareStrm(localPath, cfg.BaseURL+"/share-strm/"+entry.ID)
 			changed = writeErr == nil

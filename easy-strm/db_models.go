@@ -9,6 +9,7 @@ type User struct {
 	ID         int       `json:"id"`
 	Name       string    `json:"name"`
 	Password   string    `json:"password"`
+	Role       string    `json:"role"`
 	CreateTime time.Time `json:"create_time"`
 	UpdateTime time.Time `json:"update_time"`
 }

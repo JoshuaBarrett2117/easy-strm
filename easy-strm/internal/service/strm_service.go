@@ -14,6 +14,9 @@ type StrmService struct {
 	strmFileDAO   *dao.StrmFileDAO
 	cronTaskDAO   *dao.CronTaskDAO
 	scheduler     *CronService
+
+	getMediaSource   MediaSourceLookup
+	listMediaSources MediaSourceLister
 }
 
 func NewStrmService(strmConfigDAO *dao.StrmConfigDAO, strmFileDAO *dao.StrmFileDAO, cronTaskDAO *dao.CronTaskDAO) *StrmService {
@@ -43,7 +46,11 @@ func buildFullGenerateCronTaskName(strmConfigID int) string {
 
 // CreateConfigExt 原子创建配置及调度定义。
 func (s *StrmService) CreateConfigExt(cloud int, netPath, localPath, expr, extension, mode string, source, target int, targetDir string, cleanup bool, threshold int, policy string, concurrency int, behaviorSyncEnabled bool, behaviorSyncInterval int) (*domain.StrmConfig, error) {
-	return s.saveScheduledConfig(&domain.StrmConfig{Cloud115Id: cloud, NetDiskPath: netPath, LocalPath: localPath, Cron: expr, Extension: extension, SyncMode: mode, SourceAccount: source, TargetAccount: target, TargetDirectory: targetDir, AutoCleanup: cleanup, CleanupThreshold: threshold, CleanupPolicy: policy, MaxConcurrency: concurrency, BehaviorSyncEnabled: behaviorSyncEnabled, BehaviorSyncInterval: behaviorSyncInterval})
+	cfg, err := s.saveScheduledConfig(&domain.StrmConfig{Cloud115Id: cloud, NetDiskPath: netPath, LocalPath: localPath, Cron: expr, Extension: extension, SyncMode: mode, SourceAccount: source, TargetAccount: target, TargetDirectory: targetDir, AutoCleanup: cleanup, CleanupThreshold: threshold, CleanupPolicy: policy, MaxConcurrency: concurrency, BehaviorSyncEnabled: behaviorSyncEnabled, BehaviorSyncInterval: behaviorSyncInterval})
+	if err == nil {
+		s.AutoAttachOutput(cfg)
+	}
+	return cfg, err
 }
 
 // UpdateConfigExt 原子更新配置及调度定义。
@@ -107,23 +114,6 @@ func (s *StrmService) DeleteConfig(id int) error {
 		s.scheduler.removeLocked(taskID)
 	}
 	return nil
-}
-
-// FindMatchingConfigByCloud115ID 根据媒体源关联的 115 账号 ID 查找匹配的 STRM 配置
-// 匹配逻辑：优先匹配 net_disk_path 为目标路径前缀的配置，否则返回该账号下的第一个配置
-// Args:
-//   - cloud115ID: 115 账号 ID
-//   - targetPath: 整理后的目标路径（如 /已整理/电影/xxx）
-//
-// Returns:
-//   - *domain.StrmConfig: 匹配到的 STRM 配置，未找到返回 nil
-//   - error: 查询错误
-func (s *StrmService) FindMatchingConfigByCloud115ID(cloud115ID int, targetPath string) (*domain.StrmConfig, error) {
-	configs, err := s.strmConfigDAO.GetAll("id", "asc")
-	if err != nil {
-		return nil, fmt.Errorf("查询STRM配置列表失败: %v", err)
-	}
-	return findBestMatchingStrmConfig(configs, cloud115ID, targetPath), nil
 }
 
 func findBestMatchingStrmConfig(configs []*domain.StrmConfig, cloud115ID int, targetPath string) *domain.StrmConfig {

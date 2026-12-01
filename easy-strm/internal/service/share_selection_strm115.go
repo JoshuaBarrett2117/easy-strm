@@ -157,7 +157,7 @@ func (s *ShareStrmService) exportSelectionStrm115(ctx context.Context, cfg domai
 	if err != nil {
 		return strmExportResult{Err: err}
 	}
-	changed, err := output.Write(ctx, selection.ItemKey, filename, entry.Content, string(raw), "")
+	changed, err := output.Publish(ctx, StrmEntry{Key: selection.ItemKey, Path: filename, Content: entry.Content, Mapping: string(raw)})
 	result = strmExportResult{Err: err}
 	if changed {
 		result.Written = 1

@@ -75,8 +75,8 @@ func TestLoginMismatchNeverLogsPasswordOrAccount(t *testing.T) {
 	defer database.Close()
 	dao.InitDAO(database)
 	t.Cleanup(func() { dao.InitDAO(nil) })
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT id, name, password, create_time, update_time FROM t_user WHERE name = $1")).
-		WithArgs("synthetic-private-name").WillReturnRows(sqlmock.NewRows([]string{"id", "name", "password", "create_time", "update_time"}).AddRow(1, "synthetic-private-name", "synthetic-private-password", time.Now(), time.Now()))
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT id, name, password, role, create_time, update_time FROM t_user WHERE name = $1")).
+		WithArgs("synthetic-private-name").WillReturnRows(sqlmock.NewRows([]string{"id", "name", "password", "role", "create_time", "update_time"}).AddRow(1, "synthetic-private-name", "synthetic-private-password", "admin", time.Now(), time.Now()))
 	service := NewAuthService(dao.NewUserDAO(), "synthetic-private-jwt")
 	if _, _, err := service.Login("synthetic-private-name", "synthetic-private-input"); err == nil {
 		t.Fatal("密码不匹配应失败")
