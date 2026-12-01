@@ -8,7 +8,7 @@
       <div>
         <h2 class="text-lg font-extrabold text-slate-800 dark:text-white">文件</h2>
         <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-          {{ layout === 'dual' ? '左右两栏各选一个本地媒体源或 115 账号，复制或剪切后在另一栏粘贴。' : '选择媒体源浏览文件，勾选后即可识别、整理、重命名或刮削。' }}
+          {{ layout === 'dual' ? '左右两栏各选一个本地媒体源或 115 账号，复制或剪切后在另一栏粘贴；位于媒体源目录下时也可直接识别、整理。' : '选择媒体源浏览文件，勾选后即可识别、整理、重命名或刮削。' }}
         </p>
       </div>
       <n-radio-group :value="layout" size="small" data-testid="files-layout" @update:value="setLayout">

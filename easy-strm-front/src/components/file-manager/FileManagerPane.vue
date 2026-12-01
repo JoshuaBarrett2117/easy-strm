@@ -24,6 +24,13 @@
       <n-button size="small" :disabled="!selectedItems.length" @click="emitClipboard('move')"><template #icon><n-icon :component="CutOutline" /></template>剪切</n-button>
       <n-button size="small" type="primary" secondary :loading="pasting" :disabled="pasting || clipboardCount === 0 || !currentLocation" @click="emitPaste"><template #icon><n-icon :component="ClipboardOutline" /></template>粘贴<span v-if="clipboardCount">（{{ clipboardCount }}）</span></n-button>
       <n-button size="small" type="error" secondary :disabled="!selectedItems.length" @click="emitDelete"><template #icon><n-icon :component="TrashOutline" /></template>删除</n-button>
+      <span class="mx-1 hidden h-5 w-px self-center bg-slate-200 dark:bg-white/10 sm:inline-block" />
+      <n-button size="small" type="primary" secondary :disabled="!selectedItems.length || !mediaContext.enabled" data-testid="pane-identify" @click="emitMedia('identify')"><template #icon><n-icon :component="SparklesOutline" /></template>识别</n-button>
+      <n-button size="small" type="success" secondary :disabled="!selectedItems.length || !mediaContext.enabled" data-testid="pane-organize" @click="emitMedia('organize')"><template #icon><n-icon :component="FileTrayFullOutline" /></template>整理</n-button>
+    </div>
+    <div v-if="currentLocation" class="border-b border-slate-200/70 px-3 py-1.5 text-[11px] dark:border-white/[0.07]" data-testid="pane-media-context">
+      <span v-if="mediaContext.enabled" class="text-slate-400">识别 / 整理按媒体源「{{ mediaContext.source.name }}」执行</span>
+      <span v-else class="text-amber-600 dark:text-amber-400">识别 / 整理不可用：{{ mediaContext.reason }}</span>
     </div>
 
     <div class="relative min-h-0 flex-1 p-2">
@@ -38,18 +45,21 @@
 <script setup>
 import { computed, h, ref, watch } from 'vue'
 import { NButton, NDataTable, NEmpty, NIcon, NSelect, NSpin, NTag } from 'naive-ui'
-import { ClipboardOutline, CopyOutline, CutOutline, RefreshOutline, TrashOutline } from '@vicons/ionicons5'
+import { ClipboardOutline, CopyOutline, CutOutline, FileTrayFullOutline, RefreshOutline, SparklesOutline, TrashOutline } from '@vicons/ionicons5'
 import { browseFileManager } from '../../utils/api/fileManager'
 import { message } from '../../utils/ui/feedback'
+import { paneItemFileId, resolvePaneMediaSource } from '../../utils/dualPaneMedia'
 
 const props = defineProps({
   title: { type: String, required: true },
   locations: { type: Array, default: () => [] },
   preferredIndex: { type: Number, default: 0 },
   clipboardCount: { type: Number, default: 0 },
-  pasting: { type: Boolean, default: false }
+  pasting: { type: Boolean, default: false },
+  /** 全部媒体源：用于判断当前目录能否按某个媒体源识别 / 整理 */
+  mediaSources: { type: Array, default: () => [] }
 })
-const emit = defineEmits(['copy', 'cut', 'paste', 'delete'])
+const emit = defineEmits(['copy', 'cut', 'paste', 'delete', 'identify', 'organize'])
 const loading = ref(false)
 const selectedLocationKey = ref(null)
 const entries = ref([])
@@ -107,6 +117,15 @@ const payload = () => ({ location: currentLocation.value, path: currentPath.valu
 const emitClipboard = operation => emit(operation === 'copy' ? 'copy' : 'cut', payload())
 const emitPaste = () => emit('paste', { location: currentLocation.value, path: currentPath.value })
 const emitDelete = () => emit('delete', payload())
+const mediaContext = computed(() => resolvePaneMediaSource({ location: currentLocation.value, path: currentPath.value, history: history.value, mediaSources: props.mediaSources }))
+const emitMedia = action => {
+  if (!mediaContext.value.enabled || !selectedItems.value.length) return
+  emit(action, {
+    ...payload(),
+    context: mediaContext.value,
+    fileIds: selectedItems.value.map(item => paneItemFileId(currentLocation.value, item)).filter(Boolean)
+  })
+}
 
 watch(() => props.locations, locations => {
   if (!locations.length || selectedLocationKey.value) return
