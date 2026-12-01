@@ -6,7 +6,7 @@ FRONTEND_DIR := easy-strm-front
 FRONTEND_PORT ?= 3001
 IMAGE ?= easy-strm:dev
 
-.PHONY: help deps dev-backend dev-frontend test test-backend test-frontend lint lint-frontend vet build build-backend build-frontend docker-build clean
+.PHONY: help deps dev-backend dev-frontend test test-backend test-frontend lint lint-frontend vet fmt fmt-check build build-backend build-frontend docker-build clean
 
 help: ## 列出可用目标
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-16s %s\n", $$1, $$2}'
@@ -29,13 +29,19 @@ test-backend: vet ## go test ./...
 test-frontend: ## 前端单元测试（node --test + vitest 组件测试）
 	cd $(FRONTEND_DIR) && npm test
 
-lint: vet lint-frontend ## 后端 go vet + 前端 ESLint
+lint: fmt-check vet lint-frontend ## 后端 gofmt 检查 + go vet + 前端 ESLint
 
 lint-frontend: ## 前端 ESLint（0 error 才通过，warning 允许）
 	cd $(FRONTEND_DIR) && npm run lint
 
 vet: ## go vet ./...
 	cd $(BACKEND_DIR) && go vet ./...
+
+fmt: ## gofmt -w 整个后端
+	cd $(BACKEND_DIR) && gofmt -w .
+
+fmt-check: ## 列出未 gofmt 的后端文件（CI 同款检查）
+	@cd $(BACKEND_DIR) && test -z "$$(gofmt -l .)" || (gofmt -l . && exit 1)
 
 build: build-backend build-frontend ## 构建后端与前端
 

@@ -148,8 +148,8 @@ func sqlParameterTokens(query string) []string {
 }
 
 func scanProductionSQLParameterLiterals(root string) ([]string, int, int, error) {
-	paths := []string{filepath.Join(root, "db_system_config.go")}
-	for _, directory := range []string{"internal/dao", "cmd/share-cleanup"} {
+	var paths []string
+	for _, directory := range []string{"internal/dao", "internal/store", "cmd/share-cleanup"} {
 		if err := filepath.WalkDir(filepath.Join(root, directory), func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
@@ -247,7 +247,7 @@ func TestSQLParameterNullGuard(t *testing.T) {
 func TestSQLParameterNullGuardASTScope(t *testing.T) {
 	root := t.TempDir()
 	for path, source := range map[string]string{
-		"db_system_config.go":                  "package main\nconst query = \"SELECT 1 WHERE $12\\nIS NULL\"\n",
+		"internal/store/db_system_config.go":   "package store\nconst query = \"SELECT 1 WHERE $12\\nIS NULL\"\n",
 		"internal/dao/selection.go":            "package dao\n// SELECT $999 IS NULL\nvar queries = []string{`SELECT 1 WHERE (($23)) IS NOT NULL`}\n",
 		"internal/dao/nested/query.go":         "package nested\nconst query = `SELECT 1 WHERE $123 IS NULL`\n",
 		"internal/dao/query_test.go":           "package dao\nconst query = `SELECT 1 WHERE $999 IS NULL`\n",

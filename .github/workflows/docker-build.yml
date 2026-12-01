@@ -63,6 +63,15 @@ jobs:
           go-version-file: easy-strm/go.mod
           cache-dependency-path: easy-strm/go.sum
 
+      - name: Gofmt
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "以下文件未 gofmt："
+            echo "$unformatted"
+            exit 1
+          fi
+
       - name: Vet
         run: go vet ./...
 

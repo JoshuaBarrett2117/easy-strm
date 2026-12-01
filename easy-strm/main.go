@@ -1,162 +1,79 @@
+// easy-strm 后端入口：只负责按顺序装配进程依赖并启动 HTTP 服务。
+// 业务代码在 internal/ 下：app（路由装配与 HTTP 中间件）、scheduler（统一调度与 115 STRM 生成）、
+// cloud115（115 客户端）、store（PostgreSQL/Redis 连接与旧版数据访问函数）、netproxy、config、applog。
 package main
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
-	"log"
-	"net/http"
-	"os"
-	"os/signal"
-	"syscall"
-	"time"
 
+	"easy-strm/internal/app"
+	"easy-strm/internal/applog"
+	"easy-strm/internal/cloud115"
+	"easy-strm/internal/config"
 	"easy-strm/internal/dao"
 	pkglogger "easy-strm/internal/pkg/logger"
-
-	"github.com/gin-gonic/gin"
+	"easy-strm/internal/scheduler"
+	"easy-strm/internal/store"
 )
-
-// CORSMiddleware 处理跨域请求的中间件
-func CORSMiddleware() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		c.Writer.Header().Set("Access-Control-Allow-Origin", "*")
-		c.Writer.Header().Set("Access-Control-Allow-Credentials", "true")
-		c.Writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Content-Length, Accept-Encoding, X-CSRF-Token, Authorization, accept, origin, Cache-Control, X-Requested-With, X-Request-Id, X-Trace-Id, traceparent")
-		c.Writer.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS, GET, PUT, DELETE")
-		c.Writer.Header().Set("Access-Control-Max-Age", "86400")
-
-		if c.Request.Method == "OPTIONS" {
-			c.AbortWithStatus(204)
-			return
-		}
-
-		c.Next()
-	}
-}
-
-// JSON gin.Context的JSON响应辅助函数，禁用Unicode转义
-func JSON(c *gin.Context, code int, obj interface{}) {
-	c.Writer.Header().Set("Content-Type", "application/json; charset=utf-8")
-	c.Writer.WriteHeader(code)
-	encoder := json.NewEncoder(c.Writer)
-	encoder.SetEscapeHTML(false)
-	encoder.Encode(obj)
-}
 
 func main() {
 	// 初始化Windows控制台UTF-8编码
 	initWindowsConsole()
 
-	// 加载配置
-	config := LoadConfig()
-
-	InitLogger(config)
-	gin.SetMode(gin.ReleaseMode)
-	gin.DefaultWriter = pkglogger.Writer("gin")
-	gin.DefaultErrorWriter = pkglogger.Writer("gin")
-	r := gin.New()
-	r.Use(requestLoggingMiddleware(), safeRecoveryMiddleware())
-
-	// 添加CORS中间件
-	r.Use(CORSMiddleware())
-
-	// 初始化日志系统
+	cfg := config.Load()
+	applog.Init(cfg)
+	r := app.NewRouter()
 	pkglogger.WithContext(nil, "startup").Log(pkglogger.INFO, "配置加载完成", pkglogger.Fields{"event": "startup"}, nil)
 
 	// 创建115 open客户端
-	client := NewClient(config)
-	Info("Created 115 open client")
+	client := cloud115.NewClient(cfg)
+	pkglogger.Info("Created 115 open client")
 
-	// 初始化数据库连接
-	err := InitDB(config)
-	if err != nil {
-		Error("Failed to initialize database: error_type=%T", err)
+	// 初始化数据库连接（含 goose 迁移）
+	if err := store.InitDB(cfg); err != nil {
+		pkglogger.Error("Failed to initialize database: error_type=%T", err)
 		return
 	}
-	Info("Database connected successfully")
+	pkglogger.Info("Database connected successfully")
 
-	// 初始化Redis连接
-	err = InitRedis(config)
-	if err != nil {
-		Error("Failed to initialize Redis: %v", err)
+	if err := store.InitRedis(cfg); err != nil {
+		pkglogger.Error("Failed to initialize Redis: %v", err)
 		return
 	}
-	Info("Redis connected successfully")
+	pkglogger.Info("Redis connected successfully")
 
 	// 迁移旧的Redis key到新格式
-	MigrateRedisKeys()
+	store.MigrateRedisKeys()
 
-	// 确保除了admin用户存在
-	if err := SeedAdmin(); err != nil {
-		Error("Failed to seed admin user: %v", err)
+	// 确保 admin 用户存在且为管理员角色
+	if err := store.SeedAdmin(); err != nil {
+		pkglogger.Error("Failed to seed admin user: %v", err)
 	}
 
-	// 初始化 DAO 层（在所有路由设置之前）
-	dao.Init(getDBInstance(), getRedisClientInstance())
-	dao.InitDAO(getDBInstance())
+	// 初始化 DAO 层（在所有服务与路由创建之前）
+	dao.Init(store.DB(), store.Redis())
+	dao.InitDAO(store.DB())
 	// 任务体系：终态任务归档到 t_task_history；全进程共用一个 TaskService。
-	dao.InitTaskHistory(getDBInstance())
-	tasks := initSharedTaskService()
+	dao.InitTaskHistory(store.DB())
+	tasks := app.NewSharedTaskService()
 	go tasks.ArchiveTerminalTasks(true) // 补写升级前 Redis 中已结束的任务
 	maintenanceCtx, stopMaintenance := context.WithCancel(context.Background())
 	defer stopMaintenance()
-	tasks.StartHistoryMaintenance(maintenanceCtx, taskHistoryRetentionDays)
+	tasks.StartHistoryMaintenance(maintenanceCtx, app.TaskHistoryRetentionDays)
 
-	// 初始化cron调度器
-	if err := InitCronScheduler(); err != nil {
-		Error("Failed to initialize cron scheduler: %v", err)
-		return
-	}
+	// 统一调度器：此时只注册内置处理器，不装载任务
+	sched := scheduler.New(tasks)
 
-	// 健康检查：无需鉴权，供 Docker healthcheck / 反向代理探测 PostgreSQL 与 Redis
-	healthz := newHealthzHandler(defaultHealthChecks())
-	r.GET(healthzPath, healthz)
-	r.HEAD(healthzPath, healthz)
-
-	// 设置认证相关路由（登录等）
-	SetupAuthRoutes(r, config, client)
-
-	// 设置需要认证的路由（所有业务API）
-	embyProxyService := SetupAuthProtectedRoutes(r, config, client)
+	deps := app.Deps{Config: cfg, Client: client, Tasks: tasks, Scheduler: sched}
+	app.SetupPublicRoutes(r, deps)
+	embyProxyService := app.SetupProtectedRoutes(r, deps)
 	defer embyProxyService.Close()
 
 	// 业务处理器全部注册后再装载，避免任务未注册或调度引擎未启动。
-	if err := LoadCronTasksFromDB(); err != nil {
-		Error("定时任务装载异常，请检查任务配置及数据库: %v", err)
+	if err := sched.LoadTasksFromDB(); err != nil {
+		pkglogger.Error("定时任务装载异常，请检查任务配置及数据库: %v", err)
 	}
-	defer StopScheduler()
+	defer sched.Stop()
 
-	// 使用RouterSetup注册需要认证的路由（包含正确的transfer实现和所有业务API）
-	// rs := router.NewRouterSetup(r)
-	// rs.InitDAO(GetDB(), GetRedisClient())
-	// authService, _, _, _ := rs.InitServices(config.JWTSecret)
-	// rs.SetupRoutes(authService)
-
-	// 启动服务器
-	logServerLifecycle("startup", nil)
-	server := &http.Server{Addr: ":8082", Handler: r, ReadHeaderTimeout: 15 * time.Second, ErrorLog: log.New(pkglogger.Writer("http_server"), "", 0)}
-	shutdownSignal, stopSignal := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stopSignal()
-	shutdownDone := make(chan struct{})
-	go func() {
-		defer close(shutdownDone)
-		<-shutdownSignal.Done()
-		embyProxyService.Close()
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := server.Shutdown(ctx); err != nil {
-			logServerLifecycle("shutdown_error", err)
-		}
-		logServerLifecycle("shutdown", nil)
-	}()
-	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		logServerLifecycle("startup_error", err)
-	}
-	if shutdownSignal.Err() != nil {
-		<-shutdownDone
-	}
+	app.Serve(r, embyProxyService.Close)
 }
-
-// 需要在 db.go 或 redis.go 中实现这些函数
-// 由于 router 包需要 interface{} 类型，需要提供适配

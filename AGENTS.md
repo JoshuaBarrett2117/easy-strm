@@ -59,9 +59,9 @@ dao -> domain
 
 ### 3.1.1 后端关键入口（原 AGENTI.MD 并入）
 
-- 启动顺序见 `easy-strm/main.go`：加载配置 → 日志 → PostgreSQL（`InitDB` 内执行 `dbmigrate.Up` 迁移）/ Redis → `dao.Init(...)` / `dao.InitDAO(...)` → Cron → 路由 → 监听 `:8082`。`dao` 依赖全局连接，任何 DAO 调用（含测试）前必须先完成 `dao.Init`。
-- 路由没有集中在 `internal/router`：公开路由在 `auth_routes_public.go` 的 `SetupAuthRoutes`，受保护业务路由在 `auth.go` 的 `SetupAuthProtectedRoutes`。新增接口时除 controller 外必须回到这里确认已注册。
-- `main` 包仍承载 115 客户端、STRM 生成、任务、Cron 等旧主线逻辑（`115client.go`、`strm.go`、`cron.go`、`db*.go`），修改这些能力时不要只看 `internal/`。任务状态只通过 `internal/dao.TaskRedisDAO`（Redis 活跃任务 + `t_task_history` 历史）读写，main 包用 `task_shared.go` 的共享 `TaskService`，不要再新建 TaskService 实例。
+- 启动顺序见 `easy-strm/main.go`（main 只做装配）：`config.Load` → `applog.Init` → `app.NewRouter`（请求日志/恢复/CORS/`/healthz`）→ `store.InitDB`（内执行 `dbmigrate.Up`）/ `store.InitRedis` → `dao.Init(...)` / `dao.InitDAO(...)` / `dao.InitTaskHistory` → `app.NewSharedTaskService()` → `scheduler.New(tasks)` → `app.SetupPublicRoutes` / `app.SetupProtectedRoutes` → `sched.LoadTasksFromDB()` → `app.Serve`（`:8082`）。`dao` 依赖全局连接，任何 DAO 调用（含测试）前必须先完成 `dao.Init`。
+- 原 main 包业务代码已下沉：`internal/app`（路由装配：公开路由 `auth_routes_public.go`、受保护路由表 `routes_protected.go`、服务装配 `protected.go`、控制器回调 `callbacks_*.go`、内联处理器 `handlers_inline.go`、HTTP 中间件与 `/healthz`、`server.go`）、`internal/scheduler`（统一调度器与内置处理器、115 STRM 全量/增量生成）、`internal/cloud115`（115 客户端、目录树、秒传、离线下载）、`internal/store`（PostgreSQL/Redis 连接与旧版 `GetXxx` 数据访问函数，`store.DB()`/`store.Redis()`）、`internal/netproxy`（按白名单走代理的 HTTP 客户端与网络探测）、`internal/config`、`internal/applog`。新增接口时除 controller 外必须在 `routes_protected.go`（或公开路由）注册，`TestFrontendAPIRoutes` 会核对前端调用。
+- 任务状态只通过 `internal/dao.TaskRedisDAO`（Redis 活跃任务 + `t_task_history` 历史）读写；进程内只有 main 创建的一个共享 `TaskService`（`app.NewSharedTaskService`，同一实例交给 `app.Deps.Tasks` 与 `scheduler.New`），不要再新建 TaskService 实例（有源码检查测试）。
 - 前端 `src/utils/api/request.js` 基于 Axios，`baseURL` 为 `/api`，自动附带本地 token，401 时清理凭据跳回登录页；历史接口存在 `response.data.data` 与 `response.data.data.data` 两种包装，修改返回结构时必须检查全部消费点。
 
 ### 3.2 前端分层

@@ -137,10 +137,10 @@ func TestDirectPlayScopeCachesItemKind(t *testing.T) {
 func TestEmbyDirectPlayPathPrefix(t *testing.T) {
 	cases := map[string]string{
 		"/Items/42/PlaybackInfo":            "",
-		"/emby/Items/42/PlaybackInfo":        "/emby",
-		"/EMBY/Items/42/PlaybackInfo":        "/EMBY",
+		"/emby/Items/42/PlaybackInfo":       "/emby",
+		"/EMBY/Items/42/PlaybackInfo":       "/EMBY",
 		"/emby/embyother/Items/42/Playback": "/emby",
-		"/Emby/Items":                        "/Emby",
+		"/Emby/Items":                       "/Emby",
 	}
 	for path, want := range cases {
 		if got := embyDirectPlayPathPrefix(path); got != want {

@@ -63,9 +63,16 @@ func applyDetailMetadata(result *domain.TmdbIdentifyResult, detail map[string]in
 	if rating, ok := detail["vote_average"].(float64); ok && rating >= 0 && rating <= 10 {
 		result.VoteAverage = &rating
 	}
-	if result.Year==0 {
-		field:="release_date";if mediaType=="tv"{field="first_air_date"}
-		if date,ok:=detail[field].(string);ok && len(date)>=4 {if year,err:=strconv.Atoi(date[:4]);err==nil && year>0{result.Year=year}}
+	if result.Year == 0 {
+		field := "release_date"
+		if mediaType == "tv" {
+			field = "first_air_date"
+		}
+		if date, ok := detail[field].(string); ok && len(date) >= 4 {
+			if year, err := strconv.Atoi(date[:4]); err == nil && year > 0 {
+				result.Year = year
+			}
+		}
 	}
 	if poster, ok := detail["poster_path"].(string); ok && poster != "" {
 		if len(poster) > 0 && poster[0] == '/' {
@@ -117,7 +124,7 @@ func isIdentifyMetadataComplete(result *domain.TmdbIdentifyResult) bool {
 	if result.MediaType == "tv" && len(result.Countries) == 0 {
 		return false
 	}
-	if result.Title == "" || result.OriginalTitle == "" || result.Year==0 {
+	if result.Title == "" || result.OriginalTitle == "" || result.Year == 0 {
 		return false
 	}
 	return true

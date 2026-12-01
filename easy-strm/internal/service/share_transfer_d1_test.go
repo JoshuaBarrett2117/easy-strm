@@ -227,7 +227,7 @@ func TestD1SubmitAndRetryTransfer(t *testing.T) {
 
 // TestD1RetryDoesNotInsertLogs 配合实际重试的 UPDATE 期望，防止被忽略的 sqlmock INSERT 错误掩盖重复写日志。
 func TestD1RetryDoesNotInsertLogs(t *testing.T) {
-	file, err := parser.ParseFile(token.NewFileSet(), "share_transfer_service.go", nil, 0)
+	file, err := parser.ParseFile(token.NewFileSet(), "share_transfer_progress.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
