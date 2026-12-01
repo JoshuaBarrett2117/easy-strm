@@ -175,15 +175,37 @@ func TestSelectionInternalCursorSkipsCountUIRetainsTotal(t *testing.T) {
 	}
 }
 
-func TestSelectionBatchAutoWithoutFallbackRollsBack(t *testing.T) {
+// 自动选择没有任何有效候补（作品重新识别、来源删除、旧键格式遗留）时只跳过并继续，
+// 不改写这些行，也不阻断其余条目的候补重选与提交。
+func TestSelectionBatchAutoWithoutFallbackIsSkipped(t *testing.T) {
 	database, mock, _ := sqlmock.New()
 	defer database.Close()
 	expectSelectionPreparation(mock, "work")
 	mock.ExpectQuery(regexp.QuoteMeta(shareSelectionPrepareErrorsSQL)).WillReturnRows(sqlmock.NewRows([]string{"key", "mode"}).AddRow("w:1:2", "auto").AddRow("w:1:3", "auto"))
+	mock.ExpectQuery(regexp.QuoteMeta(shareSelectionPrepareUpdateSQL)).WillReturnRows(sqlmock.NewRows([]string{"work"}).AddRow("x"))
+	mock.ExpectExec("SELECT share_export_enqueue").WithArgs(`{"x"}`).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+	count, err := NewShareRecordDAO(database).ResolveSelections(context.Background(), "work")
+	if err != nil || count != 1 {
+		t.Fatalf("count=%d err=%v", count, err)
+	}
+	if err = mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(shareSelectionPrepareUpdateSQL, "r.fallback_candidate IS NOT NULL") {
+		t.Fatal("无候补的自动选择不得被改写")
+	}
+}
+
+func TestSelectionBatchManualInvalidStillBlocksWithAutoSkipped(t *testing.T) {
+	database, mock, _ := sqlmock.New()
+	defer database.Close()
+	expectSelectionPreparation(mock, "work")
+	mock.ExpectQuery(regexp.QuoteMeta(shareSelectionPrepareErrorsSQL)).WillReturnRows(sqlmock.NewRows([]string{"key", "mode"}).AddRow("w:1:1", "manual").AddRow("w:1:2", "auto"))
 	mock.ExpectRollback()
 	_, err := NewShareRecordDAO(database).ResolveSelections(context.Background(), "work")
 	var invalid *ShareSelectionPreparationError
-	if !errors.As(err, &invalid) || len(invalid.AutoKeys) != 2 || len(invalid.ManualKeys) != 0 {
+	if !errors.As(err, &invalid) || len(invalid.ManualKeys) != 1 || len(invalid.AutoKeys) != 1 || !strings.Contains(err.Error(), "手选失效 1 项") || strings.Contains(err.Error(), "w:1:2") {
 		t.Fatalf("invalid=%+v err=%v", invalid, err)
 	}
 	if err = mock.ExpectationsWereMet(); err != nil {

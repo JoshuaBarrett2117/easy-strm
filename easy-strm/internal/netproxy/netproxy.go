@@ -111,10 +111,12 @@ func (fallback *proxyFallbackTransport) RoundTrip(req *http.Request) (*http.Resp
 		var err error
 		proxyURL, domains, err = fallback.loadProxyConfigContext(req.Context())
 		if err != nil {
-			pkglogger.WithContext(req.Context(), "network_proxy").Log(pkglogger.WARN, "读取代理配置失败", nil, err)
 			if contextErr := req.Context().Err(); contextErr != nil {
+				// 请求本身已取消/超时（调用方放弃），读配置被连带取消不是配置故障，错误照常返回给调用方。
+				pkglogger.WithContext(req.Context(), "network_proxy").Log(pkglogger.DEBUG, "请求已取消，跳过读取代理配置", nil, err)
 				return nil, contextErr
 			}
+			pkglogger.WithContext(req.Context(), "network_proxy").Log(pkglogger.WARN, "读取代理配置失败，本次直连", nil, err)
 			return fallback.direct.RoundTrip(req)
 		}
 	} else {

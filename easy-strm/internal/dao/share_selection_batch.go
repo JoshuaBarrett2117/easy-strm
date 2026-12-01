@@ -8,10 +8,13 @@ import (
 	"strings"
 	"time"
 
+	"easy-strm/internal/pkg/logger"
 	"github.com/lib/pq"
 )
 
-// ShareSelectionPreparationError 保留全部失效键；错误文案只展示计数和有限示例。
+// ShareSelectionPreparationError 保留全部失效手选键；错误文案只展示计数和有限示例。
+// AutoKeys 只用于报告：自动选择没有任何有效候补（作品被重新识别、来源文件已删除、旧版作品键格式遗留）时，
+// 导出本来就不会再访问这些条目，原输出文件保持不动，因此不再阻断整批导出。
 type ShareSelectionPreparationError struct {
 	ManualKeys []string `json:"manual_keys"`
 	AutoKeys   []string `json:"auto_keys"`
@@ -19,10 +22,8 @@ type ShareSelectionPreparationError struct {
 
 // Error 返回计数和最多五个示例，完整键清单保留在类型字段中。
 func (failure *ShareSelectionPreparationError) Error() string {
-	examples := make([]string, 0, 5)
-	examples = append(examples, failure.ManualKeys[:min(5, len(failure.ManualKeys))]...)
-	examples = append(examples, failure.AutoKeys[:min(5-len(examples), len(failure.AutoKeys))]...)
-	return fmt.Sprintf("来源准备失败：手选失效 %d 项，自动选择无候补 %d 项；示例：%s；保留原文件，请明确改选后重试", len(failure.ManualKeys), len(failure.AutoKeys), strings.Join(examples, ", "))
+	examples := failure.ManualKeys[:min(5, len(failure.ManualKeys))]
+	return fmt.Sprintf("来源准备失败：手选失效 %d 项（另有自动选择无候补 %d 项已跳过）；示例：%s；保留原文件，请在资源库中为这些条目明确改选有效来源后重试", len(failure.ManualKeys), len(failure.AutoKeys), strings.Join(examples, ", "))
 }
 
 // Unwrap 保持既有不可用错误的 errors.Is 兼容性。
@@ -67,7 +68,8 @@ func lockShareSelection(ctx context.Context, transaction *sql.Tx) error {
 	return err
 }
 
-// ResolveSelections 原子解析全库或指定作品，单次物化有效成员，绝不为失效手选自动候补。
+// ResolveSelections 原子解析全库或指定作品，单次物化有效成员，绝不为失效手选自动候补；
+// 失效手选整批回滚报错，无候补的自动选择跳过（不改、不删、不阻断）。
 func (store *ShareRecordDAO) ResolveSelections(ctx context.Context, work string) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
@@ -122,8 +124,12 @@ func (store *ShareRecordDAO) ResolveSelections(ctx context.Context, work string)
 	if err = rows.Close(); err != nil {
 		return 0, err
 	}
-	if len(invalid.ManualKeys)+len(invalid.AutoKeys) != 0 {
+	if len(invalid.ManualKeys) != 0 {
 		return 0, invalid
+	}
+	if len(invalid.AutoKeys) != 0 {
+		examples := invalid.AutoKeys[:min(5, len(invalid.AutoKeys))]
+		logger.WithContext(ctx, "share_selection").Log(logger.INFO, "跳过无可用来源的自动选择（作品已重新识别或来源已失效，原输出保留不动）", logger.Fields{"count": len(invalid.AutoKeys), "examples": strings.Join(examples, ", ")}, nil)
 	}
 	rows, err = transaction.QueryContext(ctx, shareSelectionPrepareUpdateSQL)
 	if err != nil {

@@ -573,10 +573,38 @@ func (t *TaskRedisDAO) IsCancelled(taskID string) bool {
 		return false
 	}
 	if err != nil {
-		logger.WithContext(logger.WithTaskID(t.context(), taskID), "task_dao").Log(logger.WARN, "检查取消标记失败", nil, err)
+		cancelCheckWarn.log(logger.WithTaskID(t.context(), taskID), err)
 		return false
 	}
 	return val == "1"
+}
+
+// cancelCheckWarnInterval 取消标记会被高频轮询（准备阶段每 200ms 一次）；Redis 抖动时同一窗口只输出一条 WARN，
+// 其余记 DEBUG 并在下一条 WARN 里带上折叠次数。检查失败按“未取消”处理，任务继续执行。
+const cancelCheckWarnInterval = time.Minute
+
+type foldedWarn struct {
+	mu         sync.Mutex
+	last       time.Time
+	suppressed int
+}
+
+var cancelCheckWarn foldedWarn
+
+func (f *foldedWarn) log(ctx context.Context, err error) {
+	entry := logger.WithContext(ctx, "task_dao")
+	f.mu.Lock()
+	now := time.Now()
+	if !f.last.IsZero() && now.Sub(f.last) < cancelCheckWarnInterval {
+		f.suppressed++
+		f.mu.Unlock()
+		entry.Log(logger.DEBUG, "检查取消标记失败（已折叠）", nil, err)
+		return
+	}
+	suppressed := f.suppressed
+	f.last, f.suppressed = now, 0
+	f.mu.Unlock()
+	entry.Log(logger.WARN, "检查取消标记失败，按未取消继续", logger.Fields{"folded_before": suppressed}, err)
 }
 
 // ClearCancelFlag 清除任务取消标记

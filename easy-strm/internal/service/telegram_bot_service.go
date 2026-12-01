@@ -44,19 +44,32 @@ type TelegramBotService struct {
 	config TelegramConfig
 	status TelegramBotStatus
 
-	pollErrMu         sync.Mutex
-	pollErrLastWarn   time.Time
-	pollErrSuppressed int
+	pollErrMu          sync.Mutex
+	pollErrLastWarn    time.Time
+	pollErrSuppressed  int
+	pollErrWindowStart time.Time
+	pollErrWindowCount int
 }
 
 // pollErrorWarnInterval 长轮询异常（代理断开、网络抖动）会每隔几秒重复出现，
 // 同一窗口内只输出一条 WARN 并附带被折叠的次数，其余记 DEBUG。
 const pollErrorWarnInterval = 10 * time.Minute
 
+// pollErrorWarnThreshold 库内部会自动重试长轮询；偶发一两次 EOF/超时随后即恢复，不算异常。
+// 只有 pollErrorBurstWindow 内累计达到阈值（持续连不上 Telegram）才升级为 WARN。
+const (
+	pollErrorWarnThreshold = 3
+	pollErrorBurstWindow   = 2 * time.Minute
+)
+
 func (s *TelegramBotService) logPollError(err error) {
 	s.pollErrMu.Lock()
 	now := time.Now()
-	if now.Sub(s.pollErrLastWarn) < pollErrorWarnInterval {
+	if s.pollErrWindowStart.IsZero() || now.Sub(s.pollErrWindowStart) > pollErrorBurstWindow {
+		s.pollErrWindowStart, s.pollErrWindowCount = now, 0
+	}
+	s.pollErrWindowCount++
+	if s.pollErrWindowCount < pollErrorWarnThreshold || now.Sub(s.pollErrLastWarn) < pollErrorWarnInterval {
 		s.pollErrSuppressed++
 		s.pollErrMu.Unlock()
 		logger.Debugf("[TelegramBotService] 长轮询异常: %v", err)
@@ -67,10 +80,10 @@ func (s *TelegramBotService) logPollError(err error) {
 	s.pollErrSuppressed = 0
 	s.pollErrMu.Unlock()
 	if suppressed > 0 {
-		logger.Warnf("[TelegramBotService] 长轮询异常（此前 %s 内另有 %d 次已折叠）: %v", pollErrorWarnInterval, suppressed, err)
+		logger.Warnf("[TelegramBotService] 长轮询持续异常（此前另有 %d 次已折叠，库会自动重试）: %v", suppressed, err)
 		return
 	}
-	logger.Warnf("[TelegramBotService] 长轮询异常: %v", err)
+	logger.Warnf("[TelegramBotService] 长轮询持续异常（库会自动重试）: %v", err)
 }
 
 // SetRunCronTask 注入定时任务执行回调，供机器人命令复用。

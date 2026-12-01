@@ -165,7 +165,8 @@ func (s *EmbyService) ListLibraries() ([]EmbyVirtualFolderInfo, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Emby返回非200状态码: %d", resp.StatusCode)
+		// 带上地址（不含 api_key）便于判断是 Emby 地址配置错误还是反代/CDN 未转发。
+		return nil, fmt.Errorf("Emby返回非200状态码: %d（GET %s/emby/Library/VirtualFolders，请检查系统设置中的 Emby 地址）", resp.StatusCode, strings.TrimRight(embyURL, "/"))
 	}
 
 	var libraries []EmbyVirtualFolderInfo

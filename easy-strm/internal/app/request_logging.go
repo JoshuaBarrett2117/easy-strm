@@ -29,6 +29,10 @@ func requestLoggingMiddleware() gin.HandlerFunc {
 			// 探针高频且由 healthz 自身按状态变化记录，访问日志一律 DEBUG。
 			level = pkglogger.DEBUG
 		}
+		if ctx.FullPath() == "" && status == http.StatusNotFound {
+			// 未匹配任何路由的 404 多为扫描器、浏览器自动请求（favicon 等）或外部探测，不是业务异常。
+			level = pkglogger.DEBUG
+		}
 		pkglogger.WithContext(ctx.Request.Context(), "http").Log(level, "请求完成", pkglogger.Fields{
 			"method": ctx.Request.Method, "route": ctx.FullPath(), "status": status, "duration_ms": elapsed.Milliseconds(),
 		}, nil)

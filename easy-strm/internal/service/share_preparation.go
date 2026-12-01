@@ -104,13 +104,18 @@ func (s *ShareStrmService) preparationStage(ctx context.Context, phase string, w
 		if id == "" || s.tasks == nil {
 			return false
 		}
-		pollCtx, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
+		// 准备阶段 PG 负载很高时同机 Redis 偶尔超过百毫秒才响应；给取消检查 1 秒预算，避免误报超时。
+		pollCtx, cancel := context.WithTimeout(ctx, time.Second)
 		defer cancel()
 		return s.tasks.IsCancelledContext(pollCtx, id)
-	}, 2*time.Second, 200*time.Millisecond, func(_ string, fields logger.Fields, err error) {
+	}, 2*time.Second, 200*time.Millisecond, func(event string, fields logger.Fields, err error) {
 		level := logger.INFO
-		if err != nil {
+		switch {
+		case err != nil:
 			level = logger.ERROR
+		case event == "heartbeat" || event == "batch":
+			// 心跳每 2 秒一条、批次进度逐批一条，属于流水，只在 DEBUG 输出；开始/结束/失败仍为 INFO/ERROR。
+			level = logger.DEBUG
 		}
 		entry.Log(level, "分享 STRM 准备阶段", fields, err)
 	}, work)
