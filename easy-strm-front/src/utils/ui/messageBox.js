@@ -28,17 +28,3 @@ export const showConfirmDialog = (message, title = '提示', options = {}) => {
     })
   })
 }
-
-export const showAlertDialog = (message, title = '提示', options = {}) => {
-  const type = TYPE_MAP[options.type] || 'info'
-  return new Promise((resolve) => {
-    dialog[type]({
-      title,
-      content: message,
-      positiveText: options.confirmButtonText || '确定',
-      maskClosable: false,
-      onPositiveClick: () => resolve('confirm'),
-      onClose: () => resolve('close')
-    })
-  })
-}

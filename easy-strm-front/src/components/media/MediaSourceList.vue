@@ -60,13 +60,19 @@
       </div>
     </section>
 
+    <n-alert v-if="strmCounts[0]" type="warning" class="mb-3" data-testid="strm-unattached-alert">
+      有 {{ strmCounts[0] }} 个 STRM 输出尚未关联媒体源（照常生成），可在
+      <n-button text type="primary" @click="emit('strm', null)">STRM 输出</n-button>
+      中关联到对应的 115 媒体源。
+    </n-alert>
+
     <div class="overflow-x-auto">
       <n-data-table
         :columns="columns"
         :data="mediaSources"
         :striped="true"
         :row-key="(row) => row.id"
-        :scroll-x="1640"
+        :scroll-x="1760"
       />
     </div>
 
@@ -305,7 +311,8 @@ import {
   FolderOpenOutline,
   CreateOutline,
   TrashOutline,
-  ChevronDownOutline
+  ChevronDownOutline,
+  DocumentTextOutline
 } from '@vicons/ionicons5'
 import PageCard from '../common/PageCard.vue'
 import StatCard from '../common/StatCard.vue'
@@ -319,8 +326,22 @@ import {
 } from '../../utils/api/media'
 import { getCloud115List } from '../../utils/api/cloud115'
 import { getEmbyLibraries } from '../../utils/api/emby'
+import { getStrmOutputs } from '../../utils/api/strm'
+import { countOutputsBySource } from '../../utils/strmOutputs'
 
-const emit = defineEmits(['browse'])
+const emit = defineEmits(['browse', 'strm'])
+
+// 每个媒体源下的 STRM 输出数量（key 0 = 未关联媒体源）；抽屉里增删改后通过 strm-outputs-changed 事件刷新。
+const strmCounts = ref({})
+const fetchStrmCounts = async () => {
+  try {
+    const response = await getStrmOutputs()
+    const data = response?.data?.data
+    strmCounts.value = countOutputsBySource(Array.isArray(data) ? data : [])
+  } catch {
+    strmCounts.value = {}
+  }
+}
 
 const message = useMessage()
 
@@ -550,6 +571,11 @@ const rowActionOptions = [
     icon: () => h(NIcon, { component: FolderOpenOutline })
   },
   {
+    label: 'STRM 输出',
+    key: 'strm',
+    icon: () => h(NIcon, { component: DocumentTextOutline })
+  },
+  {
     label: '编辑',
     key: 'edit',
     icon: () => h(NIcon, { component: CreateOutline })
@@ -564,6 +590,8 @@ const rowActionOptions = [
 const handleRowAction = (key, row) => {
   if (key === 'browse') {
     emit('browse', row)
+  } else if (key === 'strm') {
+    emit('strm', row)
   } else if (key === 'edit') {
     handleEdit(row)
   } else if (key === 'delete') {
@@ -637,6 +665,17 @@ const columns = [
     render: (row) => (
       row.cloud115_id
         ? h('span', getCloud115Name(row))
+        : h('span', { class: mutedText }, '-')
+    )
+  },
+  {
+    title: 'STRM 输出',
+    key: 'strm_outputs',
+    width: 120,
+    align: 'center',
+    render: (row) => (
+      row.source_type === 'cloud115'
+        ? h(NButton, { size: 'small', secondary: true, type: strmCounts.value[row.id] ? 'info' : 'default', onClick: () => emit('strm', row) }, { default: () => `${strmCounts.value[row.id] || 0} 个输出` })
         : h('span', { class: mutedText }, '-')
     )
   },
@@ -772,8 +811,9 @@ const handleEdit = (row) => {
 }
 
 const handleDelete = (row) => {
+  const outputCount = strmCounts.value[row.id] || 0
   showConfirmDialog(
-    '确定要删除这个媒体源吗？',
+    outputCount ? `确定要删除这个媒体源吗？它下面的 ${outputCount} 个 STRM 输出会保留为“未关联媒体源”，照常生成。` : '确定要删除这个媒体源吗？',
     '删除确认',
     {
       confirmButtonText: '确定',
@@ -785,6 +825,7 @@ const handleDelete = (row) => {
       await deleteMediaSource(row.id)
       message.success('删除成功')
       fetchMediaSources()
+      fetchStrmCounts()
     } catch (error) {
       console.error('[MediaSourceList] 删除媒体源失败:', error)
       const errorMsg = error.response?.data?.error || error.message || '删除失败'
@@ -888,12 +929,15 @@ const handleWatchEnabledChange = (enabled) => {
 
 onMounted(() => {
   window.addEventListener('resize', handleResize)
+  window.addEventListener('strm-outputs-changed', fetchStrmCounts)
   fetchMediaSources()
   fetchCloud115List()
+  fetchStrmCounts()
 })
 
 onUnmounted(() => {
   window.removeEventListener('resize', handleResize)
+  window.removeEventListener('strm-outputs-changed', fetchStrmCounts)
   if (resizeTimer) {
     clearTimeout(resizeTimer)
   }

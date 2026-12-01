@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { LEGACY_REDIRECTS, legacyRoutes, redirectWithQuery } from '../../src/router/legacy'
 
-vi.mock('../../src/router/guard', () => ({ authGuard: () => true }))
+vi.mock('../../src/router/guard', () => ({ authGuard: () => true, createAuthGuard: () => () => true }))
 const { routes } = await import('../../src/router/index')
 
 const Stub = { render: () => null }
@@ -47,7 +47,8 @@ describe('旧路由重定向', () => {
     ['/dashboard/file-manager', '/dashboard/files', { layout: 'dual' }],
     ['/dashboard/category-strategy', '/dashboard/recognition', { tab: 'rules' }],
     ['/dashboard/filename-recognition', '/dashboard/recognition', { tab: 'test' }],
-    ['/dashboard/ai-recognition', '/dashboard/recognition', { tab: 'ai' }]
+    ['/dashboard/ai-recognition', '/dashboard/recognition', { tab: 'ai' }],
+    ['/dashboard/strm-config', '/dashboard/files', { panel: 'strm' }]
   ])('%s → %s', async (from, path, query) => {
     const router = makeRouter()
     await router.push(from)

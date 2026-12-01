@@ -89,6 +89,7 @@ import { notifyTaskSubmitted } from '../utils/ui/taskToast'
 import { computed, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import CronCleanupTargets from '../components/CronCleanupTargets.vue'
+import { parseSchedulePrefill } from '../utils/strmOutputs'
 import {
   NAlert,
   NButton,
@@ -132,6 +133,7 @@ const statusOptions = [
 ]
 // 最近结果筛选：与 URL ?last_run_status= 同步（首页“失败的定时任务”跳转使用 failed,interrupted）
 const route = useRoute(), router = useRouter()
+if (typeof route?.query?.keyword === 'string') keyword.value = route.query.keyword
 const lastRunStatusOptions = [
   { label: '失败或中断', value: 'failed,interrupted' },
   { label: '失败', value: 'failed' },
@@ -144,7 +146,7 @@ const handlerOptions = computed(() => handlers.value.map((h) => ({ label: h.name
 let revision = 0,
   runRevision = 0,
   disposed = false,
-  query = lastRunStatus.value ? { last_run_status: lastRunStatus.value } : {}
+  query = { ...(lastRunStatus.value ? { last_run_status: lastRunStatus.value } : {}), ...(keyword.value ? { keyword: keyword.value } : {}) }
 const errorText = (e) => e.response?.data?.error || e.response?.data?.message || e.message
 const load = async () => {
   const v = ++revision
@@ -342,11 +344,31 @@ const runColumns = [
   { title: '状态', key: 'status', width: 85, render: (r) => stateNames[r.status] || r.status },
   { title: '结果', key: 'message', width: 250 }
 ]
+// STRM 输出抽屉跳转：?keyword= 预填搜索；?create=full_generate&strm_config_id=&cloud115_id= 打开预填好的新建表单。
+const applyRoutePrefill = () => {
+  const prefill = parseSchedulePrefill(route?.query)
+  if (!prefill || !handlers.value.some((item) => item.key === prefill.handler)) return
+  edit()
+  form.value.handler = prefill.handler
+  resetParams()
+  form.value.task_name = prefill.task_name
+  form.value.params = { ...form.value.params, ...prefill.params }
+  if (router && route) {
+    const query = { ...route.query }
+    delete query.create
+    delete query.strm_config_id
+    delete query.cloud115_id
+    router.replace({ path: route.path, query })
+  }
+}
 onMounted(async () => {
   load()
   try {
     const r = await getCronHandlers()
-    if (!disposed) handlers.value = r.data.data
+    if (!disposed) {
+      handlers.value = r.data.data
+      applyRoutePrefill()
+    }
   } catch (e) {
     message.error(errorText(e))
   }

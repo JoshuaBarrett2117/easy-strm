@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('../../src/router/guard', () => ({ authGuard: () => true }))
-const { menuSections, visibleMenuSections, sectionTitleFor } = await import('../../src/router/menu')
+vi.mock('../../src/router/guard', () => ({ authGuard: () => true, createAuthGuard: () => () => true }))
+const { menuSections, visibleMenuSections, sectionTitleFor, isMenuItemActive } = await import('../../src/router/menu')
 const { routes } = await import('../../src/router/index')
 
 const items = menuSections.flatMap(section => section.items)
@@ -18,23 +18,34 @@ describe('侧栏菜单', () => {
   it('系统日志在“系统”组；所有业务路由（不含旧路径重定向）都有菜单项', () => {
     expect(sectionTitleFor('/dashboard/system-logs')).toBe('系统')
     const children = routes.find(route => route.path === '/dashboard').children.filter(child => !child.redirect).map(child => `/dashboard/${child.path}`)
-    expect(items.map(item => item.path).sort()).toEqual(children.sort())
+    expect([...new Set(items.map(item => item.path.split('?')[0]))].sort()).toEqual(children.sort())
   })
 
   it('合并后的入口：分享库、文件、识别与命名各一项，旧入口不在菜单中', () => {
     const paths = items.map(item => item.path)
     expect(paths).toEqual(expect.arrayContaining(['/dashboard/share-hub', '/dashboard/files', '/dashboard/recognition']))
-    for (const old of ['share-records', 'share-review', 'share-library', 'share-selections', 'media-manager', 'file-manager', 'category-strategy', 'filename-recognition', 'ai-recognition']) {
+    for (const old of ['strm-config', 'share-records', 'share-review', 'share-library', 'share-selections', 'media-manager', 'file-manager', 'category-strategy', 'filename-recognition', 'ai-recognition']) {
       expect(paths).not.toContain(`/dashboard/${old}`)
     }
     expect(sectionTitleFor('/dashboard/share-hub')).toBe('115 与分享')
     expect(sectionTitleFor('/dashboard/files')).toBe('媒体整理')
   })
 
-  it('非管理员隐藏 Emby 管理与监控', () => {
+  it('非管理员隐藏 Emby 管理与监控、系统设置、系统日志', () => {
     const paths = visibleMenuSections(false).flatMap(section => section.items.map(item => item.path))
-    expect(paths).not.toContain('/dashboard/emby-management')
-    expect(paths).not.toContain('/dashboard/emby-monitor')
+    for (const path of ['/dashboard/emby-management', '/dashboard/emby-monitor', '/dashboard/settings', '/dashboard/system-logs']) expect(paths).not.toContain(path)
+    expect(paths).toContain('/dashboard/files?panel=strm')
     expect(visibleMenuSections(true).flatMap(section => section.items).length).toBe(items.length)
+  })
+
+  it('STRM 输出菜单 = 文件页 ?panel=strm，两项高亮互斥', () => {
+    expect(sectionTitleFor('/dashboard/files')).toBe('媒体整理')
+    const files = { path: '/dashboard/files', query: {} }
+    const strm = { path: '/dashboard/files', query: { panel: 'strm', media_source_id: '3' } }
+    expect(isMenuItemActive('/dashboard/files', files)).toBe(true)
+    expect(isMenuItemActive('/dashboard/files?panel=strm', files)).toBe(false)
+    expect(isMenuItemActive('/dashboard/files?panel=strm', strm)).toBe(true)
+    expect(isMenuItemActive('/dashboard/files', strm)).toBe(false)
+    expect(isMenuItemActive('/dashboard/tasks', files)).toBe(false)
   })
 })

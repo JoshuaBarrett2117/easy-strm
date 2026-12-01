@@ -17,17 +17,22 @@
       </n-radio-group>
     </section>
 
-    <MediaWorkbench v-if="layout === 'single'" />
+    <MediaWorkbench v-if="layout === 'single'" @strm="openStrm" />
     <DualPaneManager v-else />
+
+    <!-- 第 5 阶段：STRM 输出挂在媒体源下（?panel=strm[&media_source_id=]，旧 /dashboard/strm-config 重定向到这里） -->
+    <StrmOutputDrawer :show="strmPanel.open" :media-source-id="strmPanel.mediaSourceId" @close="closeStrm" />
   </div>
 </template>
 
 <script setup>
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { NRadioButton, NRadioGroup } from 'naive-ui'
 import MediaWorkbench from './MediaWorkbench.vue'
 import DualPaneManager from './DualPaneManager.vue'
+import StrmOutputDrawer from '../../components/media/StrmOutputDrawer.vue'
+import { strmPanelFromQuery, strmPanelQuery } from '../../utils/filesLayout'
 import { normalizeFilesLayout, rememberFilesLayout, resolveFilesLayout } from '../../utils/filesLayout'
 
 const route = useRoute()
@@ -43,6 +48,10 @@ const setLayout = (value) => {
   else delete query.layout
   router.replace({ path: route.path, query })
 }
+
+const strmPanel = computed(() => strmPanelFromQuery(route.query))
+const openStrm = (source) => router.replace({ path: route.path, query: strmPanelQuery(route.query, source?.id ?? null, true) })
+const closeStrm = () => router.replace({ path: route.path, query: strmPanelQuery(route.query, null, false) })
 
 watch(() => route.query.layout, (value) => {
   const next = normalizeFilesLayout(value)

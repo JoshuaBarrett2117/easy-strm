@@ -201,7 +201,8 @@ import {
 import { useTheme } from '../composables/useTheme'
 import { showConfirmDialog } from '../utils/ui/messageBox'
 import { logout } from '../utils/api/auth'
-import { SIDEBAR_COLLAPSED_KEY, sectionTitleFor, visibleMenuSections } from '../router/menu'
+import { SIDEBAR_COLLAPSED_KEY, isMenuItemActive, sectionTitleFor, visibleMenuSections } from '../router/menu'
+import { currentRole, isAdminRole } from '../utils/auth/role'
 import SystemLogs from './dashboard/SystemLogs.vue'
 import PlaybackRecordsDrawer from '../components/dashboard/PlaybackRecordsDrawer.vue'
 
@@ -229,9 +230,9 @@ const onMenuButton = () => {
   else mobileMenuOpen.value = !mobileMenuOpen.value
 }
 
-const isAdmin = computed(() => localStorage.getItem('user_name') === 'admin')
+const isAdmin = computed(() => isAdminRole(currentRole.value))
 const menuSections = computed(() => visibleMenuSections(isAdmin.value))
-const isActive = (path) => route.path === path
+const isActive = (path) => isMenuItemActive(path, route)
 
 const currentTitle = computed(() => route.meta?.title || '控制台')
 const currentDescription = computed(() => route.meta?.description || '')

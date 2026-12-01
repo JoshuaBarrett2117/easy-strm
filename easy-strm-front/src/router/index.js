@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import { authGuard } from './guard'
+import { createAuthGuard } from './guard'
+import { fetchUserInfo } from '../utils/api/auth'
 import { legacyRoutes } from './legacy'
 
 const ShareHub = () => import('../views/share-hub/ShareHub.vue')
@@ -9,7 +10,6 @@ const ScheduledTasks = () => import('../views/ScheduledTasks.vue')
 const Login = () => import('../views/Login.vue')
 const Dashboard = () => import('../views/Dashboard.vue')
 const Cloud115 = () => import('../views/Cloud115.vue')
-const StrmConfig = () => import('../views/StrmConfig.vue')
 const Settings = () => import('../views/Settings.vue')
 const DashboardHome = () => import('../views/dashboard/DashboardHome.vue')
 const TaskCenter = () => import('../views/dashboard/TaskCenter.vue')
@@ -49,6 +49,7 @@ export const routes = [
         path: 'system-logs',
         component: SystemLogs,
         meta: {
+          adminOnly: true,
           title: '系统日志',
           description: '日志文件读取、自动刷新与日志保留策略维护。'
         }
@@ -67,14 +68,6 @@ export const routes = [
         meta: {
           title: '缓存管理',
           description: '查看 Redis 与识别/刮削缓存占用，并按类型清理。'
-        }
-      },
-      {
-        path: 'strm-config',
-        component: StrmConfig,
-        meta: {
-          title: 'STRM 配置',
-          description: '维护 STRM 输出规则、定时任务与生成配置。'
         }
       },
       {
@@ -107,6 +100,7 @@ export const routes = [
         path: 'settings',
         component: Settings,
         meta: {
+          adminOnly: true,
           title: '系统设置',
           description: '日志、分享任务、代理、刮削、API 与通知配置。'
         }
@@ -133,6 +127,6 @@ export const router = createRouter({
   routes
 })
 
-router.beforeEach(authGuard)
+router.beforeEach(createAuthGuard(fetchUserInfo))
 
 export default router

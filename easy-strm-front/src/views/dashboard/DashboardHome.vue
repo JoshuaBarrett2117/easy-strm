@@ -363,7 +363,7 @@ const workflowSteps = [
 
 const quickActions = [
   { to: '/dashboard/files', title: '文件', description: '浏览、识别与整理媒体', icon: FolderOpenOutline },
-  { to: '/dashboard/strm-config', title: 'STRM 配置', description: '管理生成规则', icon: DocumentTextOutline },
+  { to: '/dashboard/files?panel=strm', title: 'STRM 输出', description: '在媒体源下管理 STRM 输出', icon: DocumentTextOutline },
   { to: '/dashboard/cloud115', title: '115 云管理', description: '维护云盘账号', icon: CloudOutline },
   { to: '/dashboard/tasks', title: '任务中心', description: '追踪执行状态', icon: ListOutline }
 ]

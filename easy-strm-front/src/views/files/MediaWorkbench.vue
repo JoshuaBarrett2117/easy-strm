@@ -4,7 +4,7 @@
 -->
 <template>
   <div class="space-y-4">
-    <MediaSourceList @browse="handleBrowseFiles" />
+    <MediaSourceList @browse="handleBrowseFiles" @strm="emit('strm', $event)" />
 
     <FileBrowser
       ref="fileBrowserRef"
@@ -104,6 +104,8 @@
 
 <script setup>
 import { ref, computed } from 'vue'
+
+const emit = defineEmits(['strm'])
 import { NButton, NModal, NForm, NFormItem, NInput, useMessage } from 'naive-ui'
 import MediaSourceList from '../../components/media/MediaSourceList.vue'
 import FileBrowser from '../../components/media/FileBrowser.vue'

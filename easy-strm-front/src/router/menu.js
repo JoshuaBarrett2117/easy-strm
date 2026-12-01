@@ -45,7 +45,7 @@ export const menuSections = [
   {
     title: 'STRM 与 Emby',
     items: [
-      { path: '/dashboard/strm-config', label: 'STRM 配置', icon: DocumentTextOutline },
+      { path: '/dashboard/files?panel=strm', label: 'STRM 输出', icon: DocumentTextOutline },
       { path: '/dashboard/emby-management', label: 'Emby 管理', icon: TvOutline, adminOnly: true },
       { path: '/dashboard/emby-monitor', label: 'Emby 监控', icon: PulseOutline, adminOnly: true }
     ]
@@ -53,8 +53,8 @@ export const menuSections = [
   {
     title: '系统',
     items: [
-      { path: '/dashboard/settings', label: '系统设置', icon: SettingsOutline },
-      { path: '/dashboard/system-logs', label: '系统日志', icon: ReaderOutline },
+      { path: '/dashboard/settings', label: '系统设置', icon: SettingsOutline, adminOnly: true },
+      { path: '/dashboard/system-logs', label: '系统日志', icon: ReaderOutline, adminOnly: true },
       { path: '/dashboard/network', label: '网络测试', icon: WifiOutline },
       { path: '/dashboard/cache', label: '缓存管理', icon: LayersOutline }
     ]
@@ -67,6 +67,20 @@ export const visibleMenuSections = (isAdmin) => menuSections
   .filter(section => section.items.length > 0)
 
 /** 当前路由所在分组标题。 */
-export const sectionTitleFor = (path) => menuSections.find(section => section.items.some(item => item.path === path))?.title || ''
+export const sectionTitleFor = (path) => menuSections.find(section => section.items.some(item => item.path.split('?')[0] === path))?.title || ''
+
+/**
+ * 菜单项是否高亮：菜单路径可带查询参数（如 STRM 输出 = 文件页 ?panel=strm），
+ * 带查询的项要求查询参数一致；同路径的无查询项在这些查询存在时不高亮。
+ */
+export const isMenuItemActive = (itemPath, route) => {
+  const [path, search = ''] = String(itemPath).split('?')
+  if (!route || route.path !== path) return false
+  const expected = Object.fromEntries(new URLSearchParams(search))
+  const query = route.query || {}
+  if (Object.keys(expected).length) return Object.entries(expected).every(([key, value]) => String(query[key] ?? '') === value)
+  const siblings = menuSections.flatMap(section => section.items).filter(item => item.path.startsWith(path + '?'))
+  return !siblings.some(item => isMenuItemActive(item.path, route))
+}
 
 export const SIDEBAR_COLLAPSED_KEY = 'easy-strm:sidebar-collapsed'
