@@ -67,7 +67,7 @@
     </n-alert>
 
     <div class="overflow-x-auto">
-      <n-data-table
+      <ResponsiveTable
         :columns="columns"
         :data="mediaSources"
         :striped="true"
@@ -76,236 +76,13 @@
       />
     </div>
 
-    <!-- 新增/编辑媒体源对话框 -->
-    <n-modal
-      v-model:show="dialogVisible"
-      preset="card"
-      :title="dialogTitle"
-      class="w-[92vw] max-w-2xl"
-      :mask-closable="false"
-    >
-      <n-form ref="formRef" :model="form" :rules="rules" label-placement="top">
-        <div class="grid gap-x-4 sm:grid-cols-2">
-          <n-form-item label="名称" path="name">
-            <n-input v-model:value="form.name" placeholder="请输入媒体源名称" />
-          </n-form-item>
-          <n-form-item label="类型" path="source_type">
-            <n-radio-group v-model:value="form.source_type" @update:value="handleSourceTypeChange">
-              <n-radio value="local">本地存储</n-radio>
-              <n-radio value="cloud115">115云盘</n-radio>
-            </n-radio-group>
-          </n-form-item>
-          <n-form-item label="媒体源状态">
-            <div class="w-full">
-              <n-switch v-model:value="form.enabled">
-                <template #checked>启用</template>
-                <template #unchecked>停用</template>
-              </n-switch>
-              <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">停用后不会启动目录监控或自动整理。</p>
-            </div>
-          </n-form-item>
-          <n-form-item label="路径" path="path" class="sm:col-span-2">
-            <TargetFolderPicker
-              v-if="form.source_type === 'cloud115'"
-              :cloud-115-id="form.cloud115_id || 0"
-              :default-path="form.path"
-              placeholder="请选择媒体源根目录"
-              @update:path="form.path = $event"
-            />
-            <n-input v-else v-model:value="form.path" placeholder="请输入本地绝对路径" />
-          </n-form-item>
-          <n-form-item v-if="form.source_type === 'cloud115'" label="关联账号" path="cloud115_id">
-            <n-select
-              v-model:value="form.cloud115_id"
-              placeholder="请选择115账号"
-              :options="cloud115Options"
-              @update:value="handleCloud115AccountChange"
-            />
-          </n-form-item>
-          <n-form-item v-if="form.source_type === 'cloud115'" label="监控目录" path="watch_path">
-            <div class="w-full">
-              <TargetFolderPicker
-                :cloud-115-id="form.cloud115_id || 0"
-                :default-path="form.watch_path"
-                placeholder="请选择要轮询的 115 目录"
-                @update:path="form.watch_path = $event"
-              />
-              <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">保存为绝对路径，例如 /影视资源；可以和媒体源根目录不同。</p>
-            </div>
-          </n-form-item>
-          <n-form-item v-if="form.source_type !== 'cloud115'" label="整理目标目录" path="organize_target_path" class="sm:col-span-2">
-            <div class="w-full">
-              <n-input
-                v-model:value="form.organize_target_path"
-                placeholder="如 /已整理，留空则使用媒体源路径作为默认目标"
-              />
-              <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">整理时文件将以此路径为根目录进行分类分发。</p>
-            </div>
-          </n-form-item>
-        </div>
-
-        <n-divider title-placement="left">整理默认配置</n-divider>
-
-        <div class="grid gap-x-4 sm:grid-cols-2">
-          <n-form-item label="媒体类型" path="media_type">
-            <div class="w-full">
-              <n-select v-model:value="form.media_type" :options="mediaTypeOptions" />
-              <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">自动整理时默认采用的媒体类型筛选条件。</p>
-            </div>
-          </n-form-item>
-          <n-form-item label="元数据来源" path="metadata_source">
-            <div class="w-full">
-              <n-select v-model:value="form.metadata_source" :options="metadataSourceOptions" />
-              <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">自动跟随系统设置；TMDB 或 MetaTube 会强制该媒体源使用指定来源。剧集固定使用 TMDB。</p>
-            </div>
-          </n-form-item>
-          <n-form-item label="冲突策略" path="conflict_policy">
-            <div class="w-full">
-              <n-select v-model:value="form.conflict_policy" :options="conflictPolicyOptions" />
-              <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">目标已存在同名文件时的默认处理方式。</p>
-            </div>
-          </n-form-item>
-          <n-form-item label="整理方式" path="operation_mode" class="sm:col-span-2">
-            <div class="w-full">
-              <n-select v-model:value="form.operation_mode" :options="operationModeOptions" />
-              <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">
-                {{ form.source_type === 'cloud115' ? '115 云盘不支持硬链接和软链接，保存时会自动回退为安全模式。' : '本地源可选硬链接或软链接以节省磁盘空间。' }}
-              </p>
-            </div>
-          </n-form-item>
-        </div>
-
-        <template v-if="form.source_type === 'cloud115'">
-          <div class="mb-4 rounded-2xl border border-cyan-500/20 bg-cyan-500/5 p-4">
-            <div class="mb-3 flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <div class="text-sm font-bold text-slate-800 dark:text-white">115自动监控整理</div>
-                <div class="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">监听 115 媒体源中的新增文件，并自动进入整理流程。</div>
-              </div>
-              <n-tag :type="cloud115FeatureStatus.type" size="small">
-                {{ cloud115FeatureStatus.label }}
-              </n-tag>
-            </div>
-            <n-alert
-              type="info"
-              :closable="false"
-              :show-icon="true"
-              title="开启后会按轮询间隔扫描 115 目录，只处理新增文件，不影响已有文件。"
-              class="mb-4"
-            />
-            <n-form-item label="整理目标目录" path="organize_target_path">
-              <div class="w-full">
-                <TargetFolderPicker
-                  :cloud-115-id="form.cloud115_id || 0"
-                  :default-path="form.organize_target_path"
-                  placeholder="请选择整理目标目录"
-                  @update:path="form.organize_target_path = $event"
-                />
-                <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">建议为 115 自动监控整理单独设置归档目录，便于后续浏览和复查。</p>
-              </div>
-            </n-form-item>
-            <n-form-item label="目录监控">
-              <div class="w-full">
-                <n-switch v-model:value="form.watch_enabled" @update:value="handleWatchEnabledChange">
-                  <template #checked>开启</template>
-                  <template #unchecked>关闭</template>
-                </n-switch>
-                <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">开启后会按设定间隔轮询 115 云盘目录，发现新增文件后继续执行自动整理。</p>
-              </div>
-            </n-form-item>
-            <n-form-item label="自动整理">
-              <div class="w-full">
-                <n-switch v-model:value="form.auto_organize" :disabled="!form.watch_enabled">
-                  <template #checked>开启</template>
-                  <template #unchecked>关闭</template>
-                </n-switch>
-                <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">
-                  {{ form.watch_enabled ? '发现新增文件后自动创建整理任务，结果可在任务列表中查看。' : '请先开启目录监控，自动整理才会生效。' }}
-                </p>
-              </div>
-            </n-form-item>
-            <n-form-item v-if="form.watch_enabled" label="轮询间隔">
-              <div class="w-full">
-                <div class="flex items-center gap-2">
-                  <n-input-number
-                    v-model:value="form.watch_interval"
-                    :min="60"
-                    :max="86400"
-                    :step="60"
-                    class="w-[200px]"
-                  />
-                  <span class="text-[13px] text-slate-400 dark:text-slate-500">秒</span>
-                </div>
-                <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">建议 10 到 30 分钟之间，兼顾及时性和 115 轮询开销。</p>
-              </div>
-            </n-form-item>
-          </div>
-        </template>
-        <template v-else>
-          <n-form-item label="自动整理">
-            <div class="w-full">
-              <n-switch v-model:value="form.auto_organize">
-                <template #checked>开启</template>
-                <template #unchecked>关闭</template>
-              </n-switch>
-              <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">开启后，监控到新文件时会自动触发整理流程。</p>
-            </div>
-          </n-form-item>
-          <n-form-item label="目录监控">
-            <div class="w-full">
-              <n-switch v-model:value="form.watch_enabled">
-                <template #checked>开启</template>
-                <template #unchecked>关闭</template>
-              </n-switch>
-              <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">本地目录使用 fsnotify 实时监控，115 云盘使用轮询监控。</p>
-            </div>
-          </n-form-item>
-        </template>
-
-        <n-form-item v-if="embyLibraries.length > 0" label="Emby媒体库">
-          <div class="w-full">
-            <n-select
-              v-model:value="form.emby_library_id"
-              placeholder="可选：绑定Emby媒体库"
-              clearable
-              :options="embyLibraryOptions"
-            />
-            <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">绑定后，该媒体源整理完成时会自动刷新对应的Emby媒体库。</p>
-          </div>
-        </n-form-item>
-      </n-form>
-
-      <template #action>
-        <div class="flex flex-wrap justify-end gap-2">
-          <n-button @click="dialogVisible = false">取消</n-button>
-          <n-button type="primary" :loading="submitLoading" @click="handleSubmit">确定</n-button>
-        </div>
-      </template>
-    </n-modal>
+    <MediaSourceFormDialog ref="formDialog" :cloud115-list="cloud115List" :emby-libraries="embyLibraries" @saved="handleSaved" />
   </PageCard>
 </template>
 
 <script setup>
 import { computed, h, onMounted, onUnmounted, ref } from 'vue'
-import {
-  NButton,
-  NDataTable,
-  NModal,
-  NForm,
-  NFormItem,
-  NInput,
-  NInputNumber,
-  NSelect,
-  NSwitch,
-  NRadioGroup,
-  NRadio,
-  NTag,
-  NAlert,
-  NDivider,
-  NIcon,
-  NDropdown,
-  useMessage
-} from 'naive-ui'
+import { NButton, NDropdown, NIcon, NTag, NAlert, useMessage } from 'naive-ui'
 import {
   AddOutline,
   FolderOpenOutline,
@@ -315,19 +92,22 @@ import {
   DocumentTextOutline
 } from '@vicons/ionicons5'
 import PageCard from '../common/PageCard.vue'
+import ResponsiveTable from '../common/ResponsiveTable.vue'
 import StatCard from '../common/StatCard.vue'
-import TargetFolderPicker from '../resource/TargetFolderPicker.vue'
+import MediaSourceFormDialog from './MediaSourceFormDialog.vue'
 import { showConfirmDialog } from '../../utils/ui/messageBox'
-import {
-  getMediaSources,
-  createMediaSource,
-  updateMediaSource,
-  deleteMediaSource
-} from '../../utils/api/media'
+import { getMediaSources, deleteMediaSource } from '../../utils/api/media'
 import { getCloud115List } from '../../utils/api/cloud115'
 import { getEmbyLibraries } from '../../utils/api/emby'
 import { getStrmOutputs } from '../../utils/api/strm'
 import { countOutputsBySource } from '../../utils/strmOutputs'
+import { useIsMobile } from '../../composables/useIsMobile'
+import {
+  getOrganizeDefaultsSummary,
+  getWatchStatusDescription,
+  getWatchStatusLabel,
+  getWatchStatusType
+} from '../../utils/mediaSourceFormat'
 
 const emit = defineEmits(['browse', 'strm'])
 
@@ -344,194 +124,18 @@ const fetchStrmCounts = async () => {
 }
 
 const message = useMessage()
-
-// --- 响应式布局状态 ---
-const isMobile = ref(window.innerWidth < 768)
-
-let resizeTimer = null
-const handleResize = () => {
-  clearTimeout(resizeTimer)
-  resizeTimer = setTimeout(() => {
-    isMobile.value = window.innerWidth < 768
-  }, 150)
-}
+const isMobile = useIsMobile()
 
 // --- 列表状态 ---
 const mediaSources = ref([])
 const cloud115List = ref([])
 const embyLibraries = ref([])
-
-// --- 对话框状态 ---
-const dialogVisible = ref(false)
-const dialogTitle = ref('新增媒体源')
-const formRef = ref(null)
-const submitLoading = ref(false)
-
-const form = ref({
-  id: null,
-  name: '',
-  source_type: 'local',
-  path: '',
-  cloud115_id: null,
-  watch_path: '',
-  organize_target_path: '',
-  media_type: 'all',
-  metadata_source: 'auto',
-  conflict_policy: 'skip',
-  operation_mode: 'move',
-  enabled: true,
-  auto_organize: false,
-  watch_enabled: false,
-  watch_interval: 1800,
-  emby_library_id: ''
-})
-
-const rules = {
-  name: [{ required: true, message: '请输入媒体源名称', trigger: 'blur' }],
-  source_type: [{ required: true, message: '请选择类型', trigger: 'change' }],
-  path: [{ required: true, message: '请选择或输入路径', trigger: ['blur', 'change'] }]
-}
-
-const mediaTypeOptions = [
-  { label: '全部', value: 'all' },
-  { label: '电影', value: 'movie' },
-  { label: '剧集', value: 'tv' }
-]
-
-const metadataSourceOptions = [
-  { label: '自动（跟随系统设置）', value: 'auto' },
-  { label: 'TMDB', value: 'tmdb' },
-  { label: 'MetaTube', value: 'metatube' }
-]
-
-const conflictPolicyOptions = [
-  { label: '跳过', value: 'skip' },
-  { label: '覆盖', value: 'overwrite' },
-  { label: '追加序号', value: 'suffix' }
-]
-
-const operationModeOptions = computed(() => [
-  { label: '移动文件', value: 'move' },
-  { label: '复制文件', value: 'copy' },
-  { label: '硬链接', value: 'hardlink', disabled: form.value.source_type === 'cloud115' },
-  { label: '软链接', value: 'symlink', disabled: form.value.source_type === 'cloud115' }
-])
-
-const cloud115Options = computed(() => cloud115List.value.map((account) => ({
-  label: account.name,
-  value: account.id
-})))
+const formDialog = ref(null)
 
 const getCloud115Name = (source) => {
   if (!source?.cloud115_id) return '-'
   return cloud115List.value.find(account => account.id === source.cloud115_id)?.name || '-'
 }
-
-const embyLibraryOptions = computed(() => [
-  { label: '不绑定', value: '' },
-  ...embyLibraries.value.map((lib) => ({
-    label: lib.Name || lib.name || lib.LibraryOptions?.Name || lib.LibraryOptions?.name || lib.ItemId || lib.Id,
-    value: String(lib.ItemId || lib.Id || lib.id || '')
-  }))
-])
-
-const getWatchStatusType = (source) => {
-  if (!source?.enabled) return 'default'
-  if (!source?.watch_enabled) return 'info'
-  if (source.watch_running === false) return 'error'
-  if (source.auto_organize) return 'success'
-  return 'warning'
-}
-
-const getWatchStatusLabel = (source) => {
-  if (!source?.enabled) return '媒体源已停用'
-  if (!source?.watch_enabled) return '未开启'
-  if (source.watch_running === false) return '监控未运行'
-  if (source.auto_organize) return '自动整理中'
-  return source?.source_type === 'local' ? '自动监控中' : '仅监控'
-}
-
-const getWatchStatusDescription = (source) => {
-  if (!source?.enabled) return '停用状态下不会启动监控'
-  if (!source?.watch_enabled) return '未监控新增文件'
-  if (source.watch_running === false) return '配置已保存，但后台监听启动失败'
-  if (source?.source_type === 'local') {
-    if (source.auto_organize) return '本地目录实时监控并自动整理'
-    return '本地目录实时监控，当前仅监控不整理'
-  }
-  if (source.auto_organize) {
-    const interval = source.watch_interval || 1800
-    if (interval >= 3600 && interval % 3600 === 0) {
-      return `每 ${interval / 3600} 小时扫描新增文件并自动整理`
-    }
-    if (interval >= 60 && interval % 60 === 0) {
-      return `每 ${interval / 60} 分钟扫描新增文件并自动整理`
-    }
-    return `每 ${interval} 秒扫描新增文件并自动整理`
-  }
-  const interval = source.watch_interval || 1800
-  if (interval >= 3600 && interval % 3600 === 0) {
-    return `每 ${interval / 3600} 小时扫描新增文件，仅监控不整理`
-  }
-  if (interval >= 60 && interval % 60 === 0) {
-    return `每 ${interval / 60} 分钟扫描新增文件，仅监控不整理`
-  }
-  return `每 ${interval} 秒扫描新增文件，仅监控不整理`
-}
-
-const getMediaTypeName = (mediaType) => {
-  const map = {
-    all: '全部',
-    movie: '电影',
-    tv: '剧集'
-  }
-  return map[mediaType] || '全部'
-}
-
-const getConflictPolicyName = (policy) => {
-  const map = {
-    skip: '跳过',
-    overwrite: '覆盖',
-    suffix: '追加序号'
-  }
-  return map[policy] || '跳过'
-}
-
-const getOperationModeName = (mode) => {
-  const map = {
-    move: '移动',
-    copy: '复制',
-    hardlink: '硬链接',
-    symlink: '软链接'
-  }
-  return map[mode] || '移动'
-}
-
-const getMetadataSourceName = (source) => ({ auto: '自动数据源', tmdb: 'TMDB', metatube: 'MetaTube' }[source] || '自动数据源')
-
-const getOrganizeDefaultsSummary = (source) => {
-  if (!source) return '未配置'
-  return `${getMediaTypeName(source.media_type)} / ${getMetadataSourceName(source.metadata_source)} / ${getConflictPolicyName(source.conflict_policy)} / ${getOperationModeName(source.operation_mode)}`
-}
-
-const cloud115FeatureStatus = computed(() => {
-  if (!form.value.watch_enabled) {
-    return {
-      type: 'info',
-      label: '未开启'
-    }
-  }
-  if (form.value.auto_organize) {
-    return {
-      type: 'success',
-      label: '自动整理中'
-    }
-  }
-  return {
-    type: 'warning',
-    label: '仅监控'
-  }
-})
 
 const localSourceCount = computed(() => mediaSources.value.filter(item => item.source_type === 'local').length)
 const cloudSourceCount = computed(() => mediaSources.value.filter(item => item.source_type === 'cloud115').length)
@@ -600,7 +204,7 @@ const handleRowAction = (key, row) => {
 }
 
 const columns = [
-  { title: 'ID', key: 'id', width: 60, align: 'center' },
+  { title: 'ID', key: 'id', width: 60, align: 'center', mobileHidden: true },
   { title: '名称', key: 'name', minWidth: 120 },
   {
     title: '类型',
@@ -780,34 +384,17 @@ const loadEmbyLibraries = async () => {
 }
 
 const handleAdd = () => {
-  dialogTitle.value = '新增媒体源'
-  resetForm()
-  dialogVisible.value = true
+  formDialog.value?.openCreate()
   loadEmbyLibraries()
 }
 
 const handleEdit = (row) => {
-  dialogTitle.value = '编辑媒体源'
-  form.value = {
-    id: row.id,
-    name: row.name || '',
-    source_type: row.source_type || 'local',
-    path: row.path || '',
-    cloud115_id: row.cloud115_id || null,
-    watch_path: row.watch_path || row.path || '',
-    organize_target_path: row.organize_target_path || '',
-    media_type: row.media_type || 'all',
-    metadata_source: row.metadata_source || 'auto',
-    conflict_policy: row.conflict_policy || 'skip',
-    operation_mode: row.operation_mode || 'move',
-    enabled: row.enabled !== false,
-    auto_organize: row.auto_organize || false,
-    watch_enabled: row.watch_enabled || false,
-    watch_interval: row.watch_interval || 1800,
-    emby_library_id: row.emby_library_id || ''
-  }
-  dialogVisible.value = true
+  formDialog.value?.openEdit(row)
   loadEmbyLibraries()
+}
+
+const handleSaved = () => {
+  fetchMediaSources()
 }
 
 const handleDelete = (row) => {
@@ -834,101 +421,7 @@ const handleDelete = (row) => {
   }).catch(() => {})
 }
 
-const handleSubmit = () => {
-  if (!formRef.value) return
-
-  formRef.value.validate(async (errors) => {
-    if (!errors) {
-      if (!form.value.watch_enabled) {
-        form.value.auto_organize = false
-      }
-      if (form.value.source_type === 'cloud115' && form.value.watch_enabled && !String(form.value.watch_path || '').trim()) {
-        message.error('请先填写监控目录')
-        submitLoading.value = false
-        return
-      }
-      submitLoading.value = true
-      try {
-        let response
-        if (form.value.id) {
-          response = await updateMediaSource(form.value.id, form.value)
-        } else {
-          response = await createMediaSource(form.value)
-        }
-        const savedSource = response?.data?.data?.data
-        if (form.value.enabled && form.value.watch_enabled && savedSource?.watch_running === false) {
-          message.warning('配置已保存，但监控未启动，请检查目录、账号或后端日志')
-        } else {
-          message.success(form.value.id ? '编辑成功' : '新增成功')
-        }
-        dialogVisible.value = false
-        fetchMediaSources()
-        resetForm()
-      } catch (error) {
-        console.error('[MediaSourceList] 提交媒体源失败:', error)
-        const errorMsg = error.response?.data?.error || error.message || (form.value.id ? '编辑失败' : '新增失败')
-        message.error(errorMsg)
-      } finally {
-        submitLoading.value = false
-      }
-    }
-  }).catch(() => {})
-}
-
-const resetForm = () => {
-  form.value = {
-    id: null,
-    name: '',
-    source_type: 'local',
-    path: '',
-    cloud115_id: null,
-    watch_path: '',
-    organize_target_path: '',
-    media_type: 'all',
-    metadata_source: 'auto',
-    conflict_policy: 'skip',
-    operation_mode: 'move',
-    enabled: true,
-    auto_organize: false,
-    watch_enabled: false,
-    watch_interval: 1800,
-    emby_library_id: ''
-  }
-  if (formRef.value) {
-    formRef.value.restoreValidation()
-  }
-}
-
-const handleSourceTypeChange = () => {
-  form.value.cloud115_id = null
-  form.value.path = ''
-  form.value.watch_path = ''
-  form.value.organize_target_path = ''
-  if (form.value.source_type !== 'cloud115') {
-    return
-  }
-  if (!form.value.watch_interval || form.value.watch_interval < 60) {
-    form.value.watch_interval = 1800
-  }
-  if (!['move', 'copy'].includes(form.value.operation_mode)) {
-    form.value.operation_mode = 'move'
-  }
-}
-
-const handleCloud115AccountChange = () => {
-  form.value.path = ''
-  form.value.watch_path = ''
-  form.value.organize_target_path = ''
-}
-
-const handleWatchEnabledChange = (enabled) => {
-  if (!enabled) {
-    form.value.auto_organize = false
-  }
-}
-
 onMounted(() => {
-  window.addEventListener('resize', handleResize)
   window.addEventListener('strm-outputs-changed', fetchStrmCounts)
   fetchMediaSources()
   fetchCloud115List()
@@ -936,11 +429,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
-  window.removeEventListener('resize', handleResize)
   window.removeEventListener('strm-outputs-changed', fetchStrmCounts)
-  if (resizeTimer) {
-    clearTimeout(resizeTimer)
-  }
 })
 
 </script>

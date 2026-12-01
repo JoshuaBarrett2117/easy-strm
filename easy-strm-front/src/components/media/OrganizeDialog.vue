@@ -140,7 +140,7 @@
 <script setup>
 import { visibleDelay } from '../../composables/usePolling'
 import { notifyTaskSubmitted } from '../../utils/ui/taskToast'
-import { computed, h, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import {
   NModal,
   NSpin,
@@ -151,11 +151,8 @@ import {
   NAlert,
   NDataTable,
   NButton,
-  NTag,
-  NIcon,
   useMessage
 } from 'naive-ui'
-import { CreateOutline } from '@vicons/ionicons5'
 import EmptyState from '../common/EmptyState.vue'
 import {
   executeOrganizeAsync,
@@ -167,6 +164,9 @@ import {
   getOrganizeCandidatesTaskStatus
 } from '../../utils/api/media'
 import TargetFolderPicker from '../resource/TargetFolderPicker.vue'
+import { candidateColumns, createPreviewColumns } from './organizeColumns'
+import { conflictPolicyOptions, mediaTypeOptions } from '../../utils/mediaSourceFormat'
+import { applyRenameOverride, getOverrideKey, mergeManualOverride, summarizePreview } from '../../utils/organizePreview'
 
 const CANDIDATE_POLL_INTERVAL_MS = 1000
 const CANDIDATE_POLL_TIMEOUT_MS = 120000
@@ -229,18 +229,6 @@ const form = ref({
 
 const manualCount = computed(() => Object.keys(manualOverrides.value).length)
 
-const mediaTypeOptions = [
-  { label: '全部', value: 'all' },
-  { label: '电影', value: 'movie' },
-  { label: '剧集', value: 'tv' }
-]
-
-const conflictPolicyOptions = [
-  { label: '跳过', value: 'skip' },
-  { label: '覆盖', value: 'overwrite' },
-  { label: '追加序号', value: 'suffix' }
-]
-
 const operationModeOptions = computed(() => [
   { label: '移动文件', value: 'move' },
   { label: '复制文件', value: 'copy' },
@@ -302,11 +290,6 @@ watch(visible, (value) => {
   }
 })
 
-const getOverrideKey = (row) => {
-  if (!row) return ''
-  return row.cloud_id || row.file_id || row.cloudID || row.fileID || row.id || ''
-}
-
 const previewRowKey = (row) => getOverrideKey(row) || row.file_name
 
 const buildManualItems = () => Object.values(manualOverrides.value)
@@ -329,25 +312,7 @@ const buildPayload = () => ({
 
 const findPreviewRowIndex = (key) => previewList.value.findIndex(item => getOverrideKey(item) === key)
 const recalculatePreviewSummary = () => {
-  const nextSummary = {
-    total: previewList.value.length,
-    conflicts: 0,
-    failed: 0,
-    processable: 0
-  }
-
-  previewList.value.forEach((item) => {
-    if (item.identify_error) {
-      nextSummary.failed += 1
-      return
-    }
-    if (item.conflict) {
-      nextSummary.conflicts += 1
-    }
-    nextSummary.processable += 1
-  })
-
-  summary.value = nextSummary
+  summary.value = summarizePreview(previewList.value)
 }
 
 const applyLocalManualOverrideToPreview = (key) => {
@@ -357,47 +322,11 @@ const applyLocalManualOverrideToPreview = (key) => {
 
   const override = manualOverrides.value[key]
   const baseRow = previewBaseList.value.find(item => getOverrideKey(item) === key) || previewList.value[index]
-  const nextRow = {
-    ...baseRow,
-    ...(override || {})
-  }
-
-  if (override) {
-    nextRow.identify_error = ''
-    nextRow.manual_override = true
-  } else {
-    nextRow.manual_override = false
-  }
-
-  previewList.value.splice(index, 1, nextRow)
+  previewList.value.splice(index, 1, mergeManualOverride(baseRow, override))
   recalculatePreviewSummary()
 }
 
-const applyLocalRenameOverrideToRow = (row) => {
-  const key = getOverrideKey(row)
-  const renameOverride = key ? renameOverrides.value[key] : null
-  if (!renameOverride?.new_name) {
-    return row
-  }
-
-  const nextRow = {
-    ...row,
-    new_name: renameOverride.new_name.trim()
-  }
-
-  if (nextRow.new_path) {
-    const separators = ['/', '\\']
-    let lastSep = -1
-    for (const separator of separators) {
-      lastSep = Math.max(lastSep, nextRow.new_path.lastIndexOf(separator))
-    }
-    nextRow.new_path = lastSep >= 0
-      ? `${nextRow.new_path.substring(0, lastSep + 1)}${nextRow.new_name}`
-      : nextRow.new_name
-  }
-
-  return nextRow
-}
+const applyLocalRenameOverrideToRow = (row) => applyRenameOverride(row, renameOverrides.value)
 
 const refreshSinglePreviewRow = async (key) => {
   if (!key || !props.currentSource?.id) return false
@@ -778,93 +707,14 @@ const open = async (fileIds, source) => {
   fetchPresets()
 }
 
-// 表格列定义(render 中读取的 ref 会被表格渲染副作用跟踪，自动响应更新)
-const previewColumns = [
-  { title: '原文件名', key: 'file_name', minWidth: 220 },
-  {
-    title: '识别结果',
-    key: 'title',
-    minWidth: 180,
-    render: (row) => h('div', { class: 'flex flex-wrap items-center gap-2' }, [
-      h('span', row.title || '-'),
-      row.manual_override
-        ? h(NTag, { type: 'warning', size: 'small' }, { default: () => '已手动修正' })
-		: null,
-	  row.ai_used
-		? h(NTag, { type: 'info', size: 'small' }, { default: () => 'AI辅助' })
-		: null
-    ])
-  },
-  {
-    title: '新文件名',
-    key: 'new_name',
-    minWidth: 220,
-    render: (row) => {
-      const key = getOverrideKey(row)
-      if (editingNewNameKey.value === key) {
-        return h(NInput, {
-          value: row.new_name,
-          size: 'small',
-          onUpdateValue: (value) => { row.new_name = value },
-          onBlur: () => handleConfirmEditNewName(row),
-          onKeyup: (event) => {
-            if (event.key === 'Enter') handleConfirmEditNewName(row)
-          }
-        })
-      }
-      return h('div', { class: 'group flex items-center gap-1' }, [
-        h('span', row.new_name),
-        h(NButton, {
-          size: 'tiny',
-          text: true,
-          type: 'primary',
-          'aria-label': '编辑新文件名',
-          class: 'shrink-0 opacity-0 transition-opacity group-hover:opacity-100',
-          onClick: () => handleStartEditNewName(row)
-        }, { icon: () => h(NIcon, { component: CreateOutline }) })
-      ])
-    }
-  },
-  { title: '目标路径', key: 'new_path', minWidth: 260, ellipsis: { tooltip: true } },
-  {
-    title: '状态',
-    key: 'status',
-    width: 140,
-    align: 'center',
-    render: (row) => {
-      if (updatingPreviewRowKey.value === getOverrideKey(row)) {
-        return h(NTag, { type: 'info', size: 'small' }, { default: () => '更新中' })
-      }
-      if (row.identify_error) {
-        return h(NTag, { type: 'error', size: 'small' }, { default: () => '识别失败' })
-      }
-      if (row.manual_override) {
-        return h(NTag, { type: 'warning', size: 'small' }, { default: () => '已修正' })
-      }
-      if (row.conflict) {
-        return h(NTag, { type: 'warning', size: 'small' }, { default: () => '存在冲突' })
-      }
-      return h(NTag, { type: 'success', size: 'small' }, { default: () => '可执行' })
-    }
-  },
-  {
-    title: '操作',
-    key: 'actions',
-    width: 120,
-    align: 'center',
-    render: (row) => h(NButton, {
-      size: 'small',
-      type: row.manual_override ? 'warning' : 'default',
-      loading: updatingPreviewRowKey.value === getOverrideKey(row),
-      onClick: () => emit('preview-identify', row)
-    }, { default: () => (row.manual_override ? '重新修正' : '手动识别') })
-  }
-]
-
-const candidateColumns = [
-  { title: '候选视频文件', key: 'file_name', minWidth: 240 },
-  { title: '源路径', key: 'file_path', minWidth: 320, ellipsis: { tooltip: true } }
-]
+const previewColumns = createPreviewColumns({
+  editingNewNameKey,
+  updatingPreviewRowKey,
+  getOverrideKey,
+  onStartEditNewName: handleStartEditNewName,
+  onConfirmEditNewName: handleConfirmEditNewName,
+  onIdentify: row => emit('preview-identify', row)
+})
 
 defineExpose({
   open,

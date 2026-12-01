@@ -132,8 +132,7 @@ import {
   FilmOutline,
   MusicalNotesOutline,
   ImageOutline,
-  DocumentOutline,
-  FolderOpenOutline
+  DocumentOutline
 } from '@vicons/ionicons5'
 import { getShareFiles } from '../../utils/api/resource'
 

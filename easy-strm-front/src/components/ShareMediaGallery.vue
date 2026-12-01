@@ -61,7 +61,7 @@
 
 <script setup>
 import { useRouter } from 'vue-router'
-import { h, reactive, ref, watch, onBeforeUnmount } from 'vue'
+import { h, ref, watch, onBeforeUnmount } from 'vue'
 import { NPagination, NButton, NModal, NInput, NInputNumber, NSelect, NSpace, NDataTable, NTag, useMessage } from 'naive-ui'
 import { getShareMedia, getShareFiles, searchTmdb, manualIdentifyShareMedia } from '../utils/api/media'
 import { createImageRetry } from '../utils/image-retry'

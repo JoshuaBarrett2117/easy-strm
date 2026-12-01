@@ -89,13 +89,22 @@
         <span class="ml-auto text-xs text-slate-400">共 {{ total }} 条</span>
       </div>
 
-      <div v-if="taskList.length > 0" class="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-100 dark:divide-white/5 dark:border-white/5">
+      <!-- 宽屏紧凑行；窄屏（<768px）每个任务一张卡片 -->
+      <div
+        v-if="taskList.length > 0"
+        :data-layout="isMobile ? 'cards' : 'rows'"
+        data-testid="task-list"
+        :class="isMobile ? 'space-y-3' : 'divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-100 dark:divide-white/5 dark:border-white/5'"
+      >
         <div
           v-for="task in taskList"
           :key="task.task_id"
           data-testid="task-row"
-          class="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2.5 text-sm hover:bg-slate-50 dark:hover:bg-white/5 md:flex-nowrap"
-          :class="isTaskActive(task) ? 'bg-amber-50/40 dark:bg-amber-500/5' : ''"
+          class="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm md:flex-nowrap"
+          :class="[
+            isMobile ? 'rounded-2xl border border-slate-200 bg-white p-3 shadow-sm dark:border-white/10 dark:bg-ink-900' : 'px-3 py-2.5 hover:bg-slate-50 dark:hover:bg-white/5',
+            isTaskActive(task) ? (isMobile ? 'border-amber-300 bg-amber-50/60 dark:border-amber-500/40 dark:bg-amber-500/5' : 'bg-amber-50/40 dark:bg-amber-500/5') : ''
+          ]"
         >
           <n-checkbox :checked="selectedSet.has(task.task_id)" @update:checked="checked => toggleSelection(task.task_id, checked)" />
           <n-tag size="small" :type="taskStatusTagType(effectiveTaskStatus(task))" class="shrink-0" data-testid="task-row-status">
@@ -131,7 +140,7 @@
               <span v-if="Number(task.failed_item_count) > 0 && !(Number(task.failed_files) > 0)" class="text-red-500">失败项 {{ task.failed_item_count }}</span>
             </div>
           </div>
-          <div class="w-36 shrink-0 text-xs text-slate-400">
+          <div class="shrink-0 text-xs text-slate-400" :class="isMobile ? 'flex flex-1 gap-3' : 'w-36'">
             <div>{{ task.create_time || '-' }}</div>
             <div data-testid="task-row-duration">{{ ['pending', 'queued'].includes(task.status) ? '等待中' : `耗时 ${taskDuration(task, now)}` }}</div>
           </div>
@@ -394,7 +403,8 @@ const selectedIds = ref([])
 // 抽屉宽度：桌面 42%，移动端占满；随窗口尺寸变化
 const viewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1280)
 const onResize = () => { viewportWidth.value = window.innerWidth }
-const drawerWidth = computed(() => (viewportWidth.value < 768 ? '100%' : '42%'))
+const isMobile = computed(() => viewportWidth.value < 768)
+const drawerWidth = computed(() => (isMobile.value ? '100%' : '42%'))
 
 const taskDetailTypeText = computed(() => {
   const type = taskDetailData.value?.task_type

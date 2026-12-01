@@ -63,12 +63,8 @@ import { ref, watch } from 'vue'
 import { NModal, NForm, NFormItem, NInput, NInputNumber, NSelect, NButton, useMessage } from 'naive-ui'
 import { assistMediaFilename } from '../../utils/api/ai'
 
-const props = defineProps({
-  form: {
-    type: Object,
-    required: true
-  }
-})
+// 表单对象由父组件持有（v-model:form），这里直接在同一对象上编辑，父组件随后读取结果。
+const form = defineModel('form', { type: Object, required: true })
 
 const emit = defineEmits(['apply', 'clear', 'search-tmdb'])
 
@@ -77,7 +73,7 @@ const message = useMessage()
 const aiLoading = ref(false)
 let requestGeneration = 0
 
-watch([visible, () => props.form.file_name], () => {
+watch([visible, () => form.value.file_name], () => {
   requestGeneration++
   aiLoading.value = false
 }, { flush: 'sync' })
@@ -89,49 +85,49 @@ const mediaTypeOptions = [
 ]
 
 const handleApply = () => {
-  if (!props.form.title?.trim()) {
+  if (!form.value.title?.trim()) {
     message.warning('请输入识别标题')
     return
   }
-  if (props.form.ai_suggested && !props.form.source_candidate_selected) {
+  if (form.value.ai_suggested && !form.value.source_candidate_selected) {
     message.warning('AI建议仅用于预填，请先从数据源选择并核验候选')
     return
   }
-  emit('apply', { ...props.form })
+  emit('apply', { ...form.value })
 }
 
 const handleClearOverride = () => {
-  emit('clear', props.form.override_key)
+  emit('clear', form.value.override_key)
 }
 
 const handleSearchTmdb = () => {
-  emit('search-tmdb', { ...props.form })
+  emit('search-tmdb', { ...form.value })
 }
 
 const handleAIParse = async () => {
   const generation = ++requestGeneration
-  const form = props.form
-  const before = JSON.stringify(form)
+  const target = form.value
+  const before = JSON.stringify(target)
   aiLoading.value = true
   try {
-    const response = await assistMediaFilename(form.file_name)
-    if (generation !== requestGeneration || !visible.value || props.form !== form) return
-    if (JSON.stringify(form) !== before) {
+    const response = await assistMediaFilename(target.file_name)
+    if (generation !== requestGeneration || !visible.value || form.value !== target) return
+    if (JSON.stringify(target) !== before) {
       message.info('表单已修改，本次AI建议未覆盖你的输入')
       return
     }
     const hint = response?.data?.data ?? response?.data ?? {}
-    props.form.title = hint.title || ''
-    props.form.original_title = hint.original_title || ''
-    props.form.year = hint.year || 0
-    if (form.media_type !== 'movie' && form.media_type !== 'tv' && ['movie', 'tv'].includes(hint.media_type)) form.media_type = hint.media_type
+    target.title = hint.title || ''
+    target.original_title = hint.original_title || ''
+    target.year = hint.year || 0
+    if (target.media_type !== 'movie' && target.media_type !== 'tv' && ['movie', 'tv'].includes(hint.media_type)) target.media_type = hint.media_type
     // 查询条件变化后清除旧身份，避免把AI建议与旧数据源ID混合提交。
-    props.form.tmdb_id = 0
-    props.form.metadata_source = ''
-    props.form.metadata_id = ''
-    props.form.metadata_provider = ''
-    form.ai_suggested = true
-    form.source_candidate_selected = false
+    target.tmdb_id = 0
+    target.metadata_source = ''
+    target.metadata_id = ''
+    target.metadata_provider = ''
+    target.ai_suggested = true
+    target.source_candidate_selected = false
     message.success('AI建议已预填，请继续从数据源选择候选')
   } catch (error) {
     if (generation !== requestGeneration || !visible.value) return

@@ -186,7 +186,7 @@
 
 <script setup>
 import { createPoller } from '../../composables/usePolling'
-import { ref, computed, watch, onUnmounted } from 'vue'
+import { ref, onUnmounted } from 'vue'
 import { NIcon, NButton, NProgress, NAlert } from 'naive-ui'
 import {
   TimerOutline,

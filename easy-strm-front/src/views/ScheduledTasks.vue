@@ -30,7 +30,7 @@
       /><n-button @click="search">查询</n-button><n-button @click="load">刷新</n-button></n-space
     >
     <n-alert v-if="error" type="error">{{ error }}</n-alert>
-    <n-data-table :columns="columns" :data="rows" :loading="loading" :scroll-x="1300" :row-key="(row) => row.id" />
+    <ResponsiveTable :columns="columns" :data="rows" :loading="loading" :scroll-x="1300" :row-key="(row) => row.id" />
     <n-pagination v-model:page="page" :page-size="20" :item-count="total" style="margin-top: 20px" />
     <n-modal
       v-model:show="showEdit"
@@ -79,7 +79,7 @@
         ><n-button @click="loadRuns">刷新记录</n-button><span>运行任务的进度与取消请进入任务中心。</span></n-space
       >
       <n-alert v-if="runsError" type="error">{{ runsError }}</n-alert>
-      <n-data-table :columns="runColumns" :data="runs" :loading="runsLoading" :scroll-x="850" />
+      <ResponsiveTable :columns="runColumns" :data="runs" :loading="runsLoading" :scroll-x="850" :row-key="(row) => row.task_id || row.id" />
       <n-pagination v-model:page="runPage" :page-size="20" :item-count="runTotal" style="margin-top: 16px" />
     </n-modal>
   </section>
@@ -89,12 +89,12 @@ import { notifyTaskSubmitted } from '../utils/ui/taskToast'
 import { computed, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import CronCleanupTargets from '../components/CronCleanupTargets.vue'
+import ResponsiveTable from '../components/common/ResponsiveTable.vue'
 import { parseSchedulePrefill } from '../utils/strmOutputs'
 import {
   NAlert,
   NButton,
   NCheckbox,
-  NDataTable,
   NForm,
   NFormItem,
   NInput,

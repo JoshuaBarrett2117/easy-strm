@@ -157,7 +157,7 @@
 
 <script setup>
 import { notifyTaskSubmitted } from '../../utils/ui/taskToast'
-import { ref, computed, watch, onUnmounted, nextTick } from 'vue'
+import { ref, computed, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   NSelect,

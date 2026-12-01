@@ -35,7 +35,6 @@
     <TmdbIdentifyDialog
       ref="tmdbDialogRef"
       v-model:visible="tmdbDialogVisible"
-      :select-mode="tmdbSelectMode"
       :current-file="currentIdentifyFile"
       :metadata-source="currentSource?.metadata_source || 'auto'"
       @select="handleTmdbSelect"
@@ -72,38 +71,18 @@
       </template>
     </n-modal>
 
-    <OrganizeDialog
-      ref="organizeDialogRef"
-      v-model:visible="organizeDialogVisible"
+    <OrganizeFlow
+      ref="organizeFlowRef"
       :current-source="currentSource"
       :current-path="fileBrowserRef?.currentPath || '/'"
-      :is-cloud115="isCloud115Source"
       :current-display-path="fileBrowserRef?.currentCloud115DisplayPath || '/'"
-      @execute-success="handleOrganizeSuccess"
-      @preview-identify="handleOrganizePreviewIdentify"
-    />
-
-    <ManualIdentifyDialog
-      v-model:visible="organizeIdentifyDialogVisible"
-      :form="organizeIdentifyForm"
-      @apply="handleApplyOrganizeIdentifyOverride"
-      @clear="handleClearOrganizeIdentifyOverride"
-      @search-tmdb="handleSearchTmdbForOrganizeEdit"
-    />
-
-    <OrganizeResultDialog
-      v-model:visible="organizeResultDialogVisible"
-      :summary="organizeExecuteSummary"
-      :result-list="organizeResultList"
-      :current-source="currentSource"
-      :executing="organizeExecuting"
-      @retry-failed="handleRetryFailedItems"
+      @organized="fileBrowserRef?.fetchFileList()"
     />
   </div>
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref } from 'vue'
 
 const emit = defineEmits(['strm'])
 import { NButton, NModal, NForm, NFormItem, NInput, useMessage } from 'naive-ui'
@@ -112,9 +91,8 @@ import FileBrowser from '../../components/media/FileBrowser.vue'
 import TmdbCandidatesDialog from '../../components/media/TmdbCandidatesDialog.vue'
 import TmdbIdentifyDialog from '../../components/media/TmdbIdentifyDialog.vue'
 import RenamePreviewDialog from '../../components/media/RenamePreviewDialog.vue'
-import OrganizeDialog from '../../components/media/OrganizeDialog.vue'
-import ManualIdentifyDialog from '../../components/media/ManualIdentifyDialog.vue'
-import OrganizeResultDialog from '../../components/media/OrganizeResultDialog.vue'
+import OrganizeFlow from '../../components/media/OrganizeFlow.vue'
+import { getFileType } from '../../components/media/fileBrowserColumns'
 import { showConfirmDialog } from '../../utils/ui/messageBox'
 
 import {
@@ -134,18 +112,13 @@ const message = useMessage()
 
 const fileBrowserRef = ref(null)
 const tmdbDialogRef = ref(null)
-const organizeDialogRef = ref(null)
+const organizeFlowRef = ref(null)
 
 const currentSource = ref(null)
-
-const isCloud115Source = computed(() => {
-  return currentSource.value?.source_type === 'cloud115'
-})
 
 const selectedFiles = ref([])
 
 const tmdbDialogVisible = ref(false)
-const tmdbSelectMode = ref('cache')
 const currentIdentifyFile = ref(null)
 
 const candidatesDialogVisible = ref(false)
@@ -165,30 +138,6 @@ const singleRenameForm = ref({
   new_name: ''
 })
 const singleRenameLoading = ref(false)
-
-const organizeDialogVisible = ref(false)
-const organizeResultDialogVisible = ref(false)
-const organizeExecuting = ref(false)
-const organizeResultList = ref([])
-const organizeExecuteSummary = ref(null)
-
-const organizeIdentifyDialogVisible = ref(false)
-const organizeIdentifyForm = ref({
-  file_id: '',
-  cloud_id: '',
-  file_name: '',
-  media_type: 'movie',
-  tmdb_id: 0,
-  title: '',
-  original_title: '',
-  year: 0,
-  season: 0,
-  episode: 0,
-  metadata_source: '',
-  metadata_id: '',
-  metadata_provider: '',
-  override_key: ''
-})
 
 const handleBrowseFiles = (source) => {
   currentSource.value = source
@@ -243,7 +192,6 @@ const handleIdentify = async (row) => {
 
 const openTmdbIdentifyDialog = (row) => {
   currentIdentifyFile.value = row
-  tmdbSelectMode.value = 'cache'
   tmdbDialogVisible.value = true
   const filename = (row.name || row.file_name || '').replace(/\.[^/.]+$/, '')
   tmdbDialogRef.value?.setKeyword(filename, 'movie')
@@ -267,9 +215,7 @@ const handleSelectCandidate = async (candidate) => {
     message.success('识别成功')
     candidatesDialogVisible.value = false
     fileBrowserRef.value?.fetchFileList()
-    if (organizeDialogVisible.value) {
-      organizeDialogRef.value?.handlePreview()
-    }
+    organizeFlowRef.value?.refreshPreviewIfOpen()
   } catch (error) {
     console.error('[MediaManager] 绑定识别结果失败:', error)
     const errorMsg = error.response?.data?.error || error.message || '识别失败'
@@ -282,27 +228,7 @@ const handleManualSearchFromCandidates = () => {
   openTmdbIdentifyDialog(currentIdentifyFile.value)
 }
 
-const handleTmdbSelect = async ({ item, mode, searchType, metadataSource }) => {
-  if (mode === 'organize') {
-    organizeIdentifyForm.value = {
-      ...organizeIdentifyForm.value,
-      source_candidate_selected: true,
-      media_type: searchType,
-      tmdb_id: item.tmdb_id || item.id || 0,
-      title: item.title || item.name || '',
-      original_title: item.original_title || '',
-      year: item.year || 0,
-      metadata_source: metadataSource || item.metadata_source || '',
-      metadata_id: item.metadata_id || '',
-      metadata_provider: item.metadata_provider || ''
-    }
-    tmdbDialogVisible.value = false
-    if (!organizeIdentifyDialogVisible.value) {
-      organizeIdentifyDialogVisible.value = true
-    }
-    return
-  }
-
+const handleTmdbSelect = async ({ item, searchType, metadataSource }) => {
   if (!currentIdentifyFile.value) return
 
   try {
@@ -320,9 +246,7 @@ const handleTmdbSelect = async ({ item, mode, searchType, metadataSource }) => {
     message.success('识别成功')
     tmdbDialogVisible.value = false
     fileBrowserRef.value?.fetchFileList()
-    if (organizeDialogVisible.value) {
-      organizeDialogRef.value?.handlePreview()
-    }
+    organizeFlowRef.value?.refreshPreviewIfOpen()
   } catch (error) {
     console.error('[MediaManager] 识别失败:', error)
     const errorMsg = error.response?.data?.error || error.message || '识别失败'
@@ -488,89 +412,12 @@ function handleOpenOrganize() {
   }
 
   const fileIds = selectedFiles.value.map(f => f.id)
-  organizeDialogRef.value?.open(fileIds, currentSource.value)
+  organizeFlowRef.value?.open(fileIds)
 }
 
 const handleSingleOrganize = (row) => {
   selectedFiles.value = [row]
   handleOpenOrganize()
-}
-
-const handleOrganizeSuccess = ({ async: asyncTask, summary, resultList }) => {
-  if (asyncTask) {
-    // 异步整理只提交任务，结果统一在任务中心追踪，避免打开空的同步结果弹窗。
-    fileBrowserRef.value?.fetchFileList()
-    return
-  }
-  organizeResultList.value = resultList
-  organizeExecuteSummary.value = summary
-  organizeResultDialogVisible.value = true
-  fileBrowserRef.value?.fetchFileList()
-}
-
-const handleOrganizePreviewIdentify = (row) => {
-  const key = organizeDialogRef.value?.getOverrideKey(row) || ''
-  const existing = key ? organizeDialogRef.value?.manualOverrides[key] : null
-  organizeIdentifyForm.value = {
-    file_id: row.file_id || row.id || '',
-    cloud_id: row.cloud_id || '',
-    file_name: row.file_name || row.name || '',
-    media_type: existing?.media_type || row.media_type || 'movie',
-    tmdb_id: existing?.tmdb_id || row.tmdb_id || 0,
-    title: existing?.title || row.title || '',
-    original_title: existing?.original_title || row.original_title || '',
-    year: existing?.year || row.year || 0,
-    season: existing?.season || row.season || 0,
-    episode: existing?.episode || row.episode || 0,
-    metadata_source: existing?.metadata_source || row.metadata_source || '',
-    metadata_id: existing?.metadata_id || row.metadata_id || '',
-    metadata_provider: existing?.metadata_provider || row.metadata_provider || '',
-    override_key: key
-  }
-  organizeIdentifyDialogVisible.value = true
-}
-
-const handleApplyOrganizeIdentifyOverride = async (form) => {
-  await organizeDialogRef.value?.applyManualOverride(form)
-  organizeIdentifyDialogVisible.value = false
-}
-
-const handleClearOrganizeIdentifyOverride = async (key) => {
-  await organizeDialogRef.value?.clearManualOverride(key)
-  organizeIdentifyDialogVisible.value = false
-}
-
-const handleSearchTmdbForOrganizeEdit = (form) => {
-  currentIdentifyFile.value = {
-    file_id: form.file_id,
-    cloud_id: form.cloud_id,
-    file_name: form.file_name
-  }
-  tmdbSelectMode.value = 'organize'
-  tmdbDialogVisible.value = true
-  const keyword = form.title || form.file_name.replace(/\.[^/.]+$/, '')
-  tmdbDialogRef.value?.setKeyword(keyword, form.media_type || 'movie')
-}
-
-const handleRetryFailedItems = async (failedItems) => {
-  const result = await organizeDialogRef.value?.retryFailedItems(failedItems)
-  if (result) {
-    const retryFileIds = new Set(result.resultList.map(r => r.file_id || r.cloud_id))
-    const mergedResults = organizeResultList.value.filter(
-      item => item.success || item.skipped || !retryFileIds.has(item.file_id || item.cloud_id)
-    )
-    mergedResults.push(...result.resultList)
-    organizeResultList.value = mergedResults
-
-    organizeExecuteSummary.value = {
-      total: mergedResults.length,
-      success: mergedResults.filter(r => r.success).length,
-      skipped: mergedResults.filter(r => r.skipped).length,
-      failed: mergedResults.filter(r => !r.success && !r.skipped).length
-    }
-
-    fileBrowserRef.value?.fetchFileList()
-  }
 }
 
 const handleScrapeFile = async (row) => {
@@ -692,17 +539,5 @@ const handleDeleteFile = (row) => {
       message.error(errorMsg)
     }
   }).catch(() => {})
-}
-
-const getFileType = (filename) => {
-  if (!filename) return 'other'
-  const ext = filename.split('.').pop()?.toLowerCase() || ''
-  const videoExts = ['mp4', 'mkv', 'avi', 'mov', 'wmv', 'flv', 'webm', 'm4v', 'rmvb', 'rm', 'ts', 'm2ts', 'mpg', 'mpeg']
-  const audioExts = ['mp3', 'flac', 'wav', 'aac', 'ogg', 'wma', 'm4a', 'ape', 'alac']
-  const docExts = ['txt', 'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'md', 'json', 'xml']
-  if (videoExts.includes(ext)) return 'video'
-  if (audioExts.includes(ext)) return 'audio'
-  if (docExts.includes(ext)) return 'document'
-  return 'other'
 }
 </script>
