@@ -48,7 +48,7 @@
           </n-list-item>
         </n-list>
         <n-alert v-if="selected" type="info">确认将当前文件关联到 {{ selected.title }} · {{ selected.year }} · {{ selected.media_type }} · ID {{ selected.tmdb_id || selected.metadata_id }}<span v-if="form.type==='tv'"> · 第 {{ form.season }} 季 · 集号 {{ form.episodes }}</span></n-alert>
-        <n-checkbox v-if="selected && form.type==='tv'" v-model:checked="applyToSeries" :disabled="saving">同步核对同一分享链接下同剧的其他季、集（只处理该剧目录内片名一致、季集可解析的待核对文件，不覆盖已识别或已手动核对的结果）</n-checkbox>
+        <n-checkbox v-if="selected && form.type==='tv'" v-model:checked="applyToSeries" :disabled="saving">同步核对同一分享链接下同剧的其他季、集（只处理该剧目录及其同名合集目录内、与本文件或作品同名且季集可解析的待核对文件，不覆盖已识别或已手动核对的结果）</n-checkbox>
         <n-button v-if="selected" type="primary" :loading="saving" @click="save(selected)">保存核对结果</n-button>
       </n-space>
     </n-modal>
@@ -111,7 +111,7 @@ const save = async candidate => {
   const episodes = form.type === 'tv' ? [...new Set(form.episodes.split(/[,，\s]+/).map(Number).filter(v => Number.isInteger(v) && v > 0))] : []
   if (form.type === 'tv' && (!Number.isInteger(form.season) || form.season < 0 || !episodes.length)) { message.error('电视剧必须填写有效的季号和集号'); return }
   saving.value = true
-  try { const response = await manualIdentifyShareMedia(target.value.id, { ...target.value, result: candidate, apply_to_series: form.type === 'tv' && applyToSeries.value, episodes: episodes.map(v => ({ season_number: form.season, episode_number: v })) }); const count = response.data?.data?.identified_count || 1; message.success(count > 1 ? `已核对 ${count} 个文件（含同剧其他季集 ${count - 1} 个）` : '已核对 1 个文件'); reviewShow.value = false; emit('changed'); await load() }
+  try { const response = await manualIdentifyShareMedia(target.value.id, { ...target.value, result: candidate, apply_to_series: form.type === 'tv' && applyToSeries.value, episodes: episodes.map(v => ({ season_number: form.season, episode_number: v })) }); const count = response.data?.data?.identified_count || 1; const synced = form.type === 'tv' && applyToSeries.value; message.success(count > 1 ? `已核对 ${count} 个文件（含同剧其他季集 ${count - 1} 个）` : (synced ? '已核对 1 个文件，未找到可同步的同剧其他季集' : '已核对 1 个文件')); reviewShow.value = false; emit('changed'); await load() }
   catch (error) { message.error(error.response?.data?.error || error.response?.data?.message || '保存核对结果失败') } finally { saving.value = false }
 }
 const columns = [

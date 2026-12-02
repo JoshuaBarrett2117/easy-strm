@@ -174,14 +174,99 @@ func withinManualSeriesRoot(root, fileName string) bool {
 	return parent == root || strings.HasPrefix(parent, root+"/")
 }
 
+// manualSeriesScope 在剧集根目录的基础上，向上合并名称含确认作品片名的合集目录（如「宫锁珠帘 合集」下的多个版本目录），
+// 最多两级；「G 开头」「电视剧」这类不含片名的目录不会被合并。
+func manualSeriesScope(root string, titles []string) string {
+	scope := root
+	for i := 0; i < 2; i++ {
+		if scope == "." || scope == "/" || scope == "" {
+			break
+		}
+		parent := path.Dir(scope)
+		if parent == "." || parent == "/" || parent == "" || !shareDirNamesTitle(path.Base(parent), titles) {
+			break
+		}
+		scope = parent
+	}
+	return scope
+}
+
+func shareDirNamesTitle(dir string, titles []string) bool {
+	name := canonicalShareTitle(dir)
+	for _, title := range titles {
+		if t := canonicalShareTitle(title); len([]rune(t)) >= 2 && strings.Contains(name, t) {
+			return true
+		}
+	}
+	return false
+}
+
+// shareTrailingEpisodeRE 兜底解析「片名 (10)」「片名-10」「片名 第10集」这类只带序号的文件名；只在用户已确认作品后的同剧同步中使用。
+var shareTrailingEpisodeRE = regexp.MustCompile(`^(.*?)[\s._-]*(?:[(（\[【]\s*(\d{1,3})\s*[)）\]】]|第\s*(\d{1,3})\s*[集话話]|[\s._-](\d{1,3})|[eE][pP]?(\d{1,3}))$`)
+
+func shareTrailingEpisode(fileName string) (string, int) {
+	base := path.Base(strings.ReplaceAll(fileName, "\\", "/"))
+	stem := strings.TrimSuffix(base, path.Ext(base))
+	m := shareTrailingEpisodeRE.FindStringSubmatch(strings.TrimSpace(stem))
+	if m == nil {
+		return "", 0
+	}
+	for _, v := range m[2:] {
+		if v != "" {
+			n := 0
+			fmt.Sscanf(v, "%d", &n)
+			return strings.TrimSpace(m[1]), n
+		}
+	}
+	return "", 0
+}
+
+var shareDirYearRE = regexp.MustCompile(`(?:^|[^0-9])((?:19[5-9]|20[0-3])[0-9])(?:[^0-9]|$)`)
+
+// shareDirYearConflicts 判断合集目录内其他版本目录标注的年份是否与确认作品明显不同（翻拍版），只用于剧集根目录之外的文件。
+func shareDirYearConflicts(relDir string, year int) bool {
+	if year <= 0 || relDir == "" || relDir == "." {
+		return false
+	}
+	found := false
+	for _, m := range shareDirYearRE.FindAllStringSubmatch(relDir, -1) {
+		y := 0
+		fmt.Sscanf(m[1], "%d", &y)
+		found = true
+		if y >= year-1 && y <= year+1 {
+			return false
+		}
+	}
+	return found
+}
+
 // buildManualSeriesBatch 以用户确认的作品为准，把同一分享链接下同剧的其他季、集一并核对。
-// 保守条件：只看该分享中仍待核对（failed/pending）的可用文件，已识别（自动或手动）的不覆盖；
-// 文件须位于目标剧集根目录（目标所在目录，或其季目录的上一级）之内；片名须与确认作品的标题或原名一致；
-// 季号≥1、集号≥1 可解析（特别篇/第 0 集不推断，留给手动核对）。
+// 规则（2026-12-02 放宽）：
+//   - 只看该分享中仍待核对（failed/pending）的可用文件，已识别（自动或手动）的不覆盖；
+//   - 范围：目标剧集根目录（目标所在目录，或其季目录的上一级），再向上合并名称含片名的合集目录（≤2 级）；
+//   - 同名：文件名解析出的片名与「确认作品的标题/原名」或「目标文件自身解析出的片名」一致（归一化后比较），
+//     后者覆盖拼音/英文发布名（如 HNTV.Gong.Suo.Zhu.Lian.E01 确认为「宫锁珠帘」后，同名的 E02… 一并核对）；
+//   - 剧集根目录之外（合集里的其他版本目录）若目录标注年份与作品年份相差 >1 年视为翻拍版，跳过；
+//   - 季号≥1、集号≥1：优先用解析结果；解析不到集号时兜底「片名 (10)」「片名-10」「片名 第10集」，季号取季目录或 1
+//     （目标不是第 1 季且没有季目录时不推断）；特别篇/第 0 集不推断。
 func (s *ShareRecordService) buildManualSeriesBatch(target domain.ShareMedia, episodes []domain.ShareEpisode, records []domain.ShareRecord) ([]domain.ShareMedia, error) {
 	root := manualSeriesRoot(target.FileName)
+	titles := []string{target.Result.Title, target.Result.OriginalTitle}
+	scope := manualSeriesScope(root, titles)
+	targetParsed := s.tmdb.parseFilenameForMediaType(shareEpisodeInput(context.Background(), target.FileName, "tv"), "tv")
+	names := map[string]bool{}
+	for _, title := range append(titles, targetParsed.Title) {
+		if t := canonicalShareTitle(title); t != "" {
+			names[t] = true
+		}
+	}
+	targetSeason := 0
+	if len(episodes) > 0 {
+		targetSeason = episodes[0].SeasonNumber
+	}
 	batch := []domain.ShareMedia{}
 	found := false
+	seen := map[int]bool{}
 	for _, record := range records {
 		if record.ID != target.ShareID {
 			continue
@@ -197,24 +282,28 @@ func (s *ShareRecordService) buildManualSeriesBatch(target domain.ShareMedia, ep
 				batch = append(batch, item)
 				continue
 			}
-			if item.Status != "" && item.Status != "failed" && item.Status != "pending" {
+			if seen[item.ID] || item.Status != "" && item.Status != "failed" && item.Status != "pending" {
 				continue
 			}
-			if !withinManualSeriesRoot(root, item.FileName) || isMaskedSharePath(item.FileName) {
+			if !withinManualSeriesRoot(scope, item.FileName) || isMaskedSharePath(item.FileName) {
 				continue
 			}
-			input := shareEpisodeInput(context.Background(), item.FileName, "tv")
-			parsed := s.tmdb.parseFilenameForMediaType(input, "tv")
-			// 用户已手动确认作品身份，这里只按「同剧根目录 + 片名一致 + 可解析季集」判断，
-			// 不再用文件名里的年份去否决：发布组写错年份（如 1883 标成 2018）会让整批静默跳过。
-			if parsed.Season <= 0 || parsed.Episode <= 0 || (canonicalShareTitle(parsed.Title) != canonicalShareTitle(target.Result.Title) && canonicalShareTitle(parsed.Title) != canonicalShareTitle(target.Result.OriginalTitle)) {
+			if !withinManualSeriesRoot(root, item.FileName) {
+				rel := strings.TrimPrefix(path.Dir(strings.ReplaceAll(item.FileName, "\\", "/")), scope)
+				if shareDirYearConflicts(rel, target.Result.Year) {
+					continue
+				}
+			}
+			season, episode, ok := s.manualSeriesEpisode(item.FileName, names, targetSeason)
+			if !ok {
 				continue
 			}
+			seen[item.ID] = true
 			item.Result = cloneShareWorkResult(target.Result)
 			item.Result.Filename = item.FileName
-			item.Result.SeasonNumber, item.Result.EpisodeNumber = parsed.Season, parsed.Episode
+			item.Result.SeasonNumber, item.Result.EpisodeNumber = season, episode
 			item.Result.Message = "同剧手动批量核对"
-			item.Episodes = []domain.ShareEpisode{{SeasonNumber: parsed.Season, EpisodeNumber: parsed.Episode}}
+			item.Episodes = []domain.ShareEpisode{{SeasonNumber: season, EpisodeNumber: episode}}
 			batch = append(batch, item)
 		}
 	}
@@ -222,6 +311,45 @@ func (s *ShareRecordService) buildManualSeriesBatch(target domain.ShareMedia, ep
 		return nil, fmt.Errorf("目标文件已更新或不在待核对队列，请刷新后重试")
 	}
 	return batch, nil
+}
+
+// manualSeriesEpisode 判断文件是否与确认作品同名，并给出季、集；不同名或季集不可靠时返回 false。
+func (s *ShareRecordService) manualSeriesEpisode(fileName string, names map[string]bool, targetSeason int) (int, int, bool) {
+	parsed := s.tmdb.parseFilenameForMediaType(shareEpisodeInput(context.Background(), fileName, "tv"), "tv")
+	// 用户已手动确认作品身份，这里不再用文件名里的年份去否决：发布组写错年份（如 1883 标成 2018）会让整批静默跳过。
+	if parsed.Season > 0 && parsed.Episode > 0 && names[canonicalShareTitle(parsed.Title)] {
+		return parsed.Season, parsed.Episode, true
+	}
+	if parsed.Episode > 0 {
+		return 0, 0, false
+	}
+	title, episode := shareTrailingEpisode(fileName)
+	if episode <= 0 || !names[canonicalShareTitle(title)] {
+		return 0, 0, false
+	}
+	season := parsed.Season
+	if season <= 0 {
+		season = shareSeasonFromDir(fileName)
+	}
+	if season <= 0 {
+		if targetSeason != 1 {
+			return 0, 0, false
+		}
+		season = 1
+	}
+	return season, episode, true
+}
+
+var shareSeasonNumberRE = regexp.MustCompile(`(?i)^(?:season[ ._-]*|s)(\d{1,3})$`)
+
+func shareSeasonFromDir(fileName string) int {
+	dir := strings.TrimSpace(path.Base(path.Dir(strings.ReplaceAll(fileName, "\\", "/"))))
+	if m := shareSeasonNumberRE.FindStringSubmatch(dir); m != nil {
+		n := 0
+		fmt.Sscanf(m[1], "%d", &n)
+		return n
+	}
+	return 0
 }
 
 func (s *ShareRecordService) identifyOne(ctx context.Context, m domain.ShareMedia, retry bool) (bool, error) {

@@ -46,6 +46,7 @@ describe('手动核对：同剧其他季集同步', () => {
     expect(payload.apply_to_series).toBe(true)
     expect(payload.episodes).toEqual([{ season_number: 1, episode_number: 1 }])
     expect(api.getShareReviewItems.mock.calls.length).toBeGreaterThan(loadsBefore)
+    expect(document.body.textContent).toContain('含同剧其他季集 4 个')
     wrapper.unmount()
   })
 
@@ -60,6 +61,19 @@ describe('手动核对：同剧其他季集同步', () => {
     document.body.querySelector('.n-checkbox').click(); await flushPromises()
     buttonByText('保存核对结果').click(); await flushPromises()
     expect(api.manualIdentifyShareMedia.mock.calls[0][1].apply_to_series).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('勾选同步但未找到同剧文件时明确提示', async () => {
+    api.manualIdentifyShareMedia.mockResolvedValue({ data: { data: { identified_count: 1 } } })
+    const Host = defineComponent({ render: () => h(NMessageProvider, null, { default: () => h(ShareReviewTab) }) })
+    const wrapper = mount(Host, { attachTo: document.body })
+    await flushPromises()
+    buttonByText('核对').click(); await flushPromises()
+    buttonByText('搜索 TMDB').click(); await flushPromises()
+    buttonByText('选择候选').click(); await flushPromises()
+    buttonByText('保存核对结果').click(); await flushPromises()
+    expect(document.body.textContent).toContain('未找到可同步的同剧其他季集')
     wrapper.unmount()
   })
 })
