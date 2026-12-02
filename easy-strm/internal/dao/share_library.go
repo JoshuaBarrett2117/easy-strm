@@ -207,7 +207,7 @@ func (d *ShareRecordDAO) UpdateMediaMetadata(ctx context.Context, m domain.Share
 	if err != nil {
 		return err
 	}
-	res, err := d.db.ExecContext(ctx, `UPDATE t_share_media SET title=$1,original_title=$2,media_year=NULLIF($3,0),poster_path=$4,result=$5,genre_ids=$6,country_codes=$7,rating=$8,version=version+1,updated_at=now() WHERE id=$9 AND version=$10`, m.Result.Title, m.Result.OriginalTitle, m.Result.Year, m.Result.PosterPath, raw, pq.Array(m.Result.GenreIDs), pq.Array(m.Result.Countries), m.Result.VoteAverage, m.ID, m.Version)
+	res, err := d.db.ExecContext(ctx, `UPDATE t_share_media SET title=$1,original_title=$2,media_year=NULLIF($3,0),poster_path=$4,result=$5,genre_ids=$6,country_codes=$7,rating=$8,version=version+1,updated_at=now() WHERE id=$9 AND version=$10`, m.Result.Title, m.Result.OriginalTitle, m.Result.Year, m.Result.PosterPath, raw, pq.Array(nonNilInts(m.Result.GenreIDs)), pq.Array(nonNilStrings(m.Result.Countries)), m.Result.VoteAverage, m.ID, m.Version)
 	if err != nil {
 		return err
 	}

@@ -5,6 +5,7 @@ import (
 	"easy-strm/internal/dao"
 	"easy-strm/internal/domain"
 	"easy-strm/internal/pkg/logger"
+	"errors"
 	"fmt"
 	"path"
 	"regexp"
@@ -90,13 +91,15 @@ func (s *ShareRecordService) ManualIdentifyWithCount(ctx context.Context, m doma
 		m.FileName = fresh.FileName
 		m.Result.Filename = fresh.FileName
 		if err := s.dao.Identify(ctx, m, "identified", m.Result, "", episodes...); err != nil {
-			return 0, err
+			logger.WithContext(ctx, "share_identify").Log(logger.WARN, "手动核对保存失败", logger.Fields{"share_id": m.ShareID, "media_id": m.ID, "tmdb_id": m.Result.TmdbID, "title": m.Result.Title}, err)
+			return 0, manualIdentifySaveError(err, 1)
 		}
 	} else {
 		if s.tmdb == nil || m.ShareID <= 0 {
 			return 0, fmt.Errorf("缺少剧集批量核对信息")
 		}
-		records, err := s.dao.ListManualBatchContext(ctx, m.ShareID)
+		prefix := manualSeriesQueryPrefix(m)
+		records, err := s.dao.ListManualBatchContext(ctx, m.ShareID, prefix)
 		if err != nil {
 			return 0, err
 		}
@@ -114,7 +117,7 @@ func (s *ShareRecordService) ManualIdentifyWithCount(ctx context.Context, m doma
 		}
 		defer release()
 		// 固定初次确认的候选集合，等待后读取版本；新出现的文件留给下一次核对。
-		records, err = s.dao.ListManualBatchContext(ctx, m.ShareID)
+		records, err = s.dao.ListManualBatchContext(ctx, m.ShareID, prefix)
 		if err != nil {
 			return 0, err
 		}
@@ -131,10 +134,11 @@ func (s *ShareRecordService) ManualIdentifyWithCount(ctx context.Context, m doma
 			}
 			batch[i].FileName = fresh.FileName
 		}
-		if err := s.dao.IdentifyBatch(ctx, batch); err != nil {
-			return 0, err
-		}
 		entry := logger.WithContext(ctx, "share_identify")
+		if err := s.dao.IdentifyBatch(ctx, batch); err != nil {
+			entry.Log(logger.WARN, "手动核对同剧批量保存失败，已整批回滚", logger.Fields{"share_id": m.ShareID, "media_id": m.ID, "tmdb_id": m.Result.TmdbID, "title": m.Result.Title, "batch": len(batch)}, err)
+			return 0, manualIdentifySaveError(err, len(batch))
+		}
 		seasons := map[int]bool{}
 		for _, item := range batch[1:] {
 			seasons[item.Episodes[0].SeasonNumber] = true
@@ -152,6 +156,36 @@ func (s *ShareRecordService) ManualIdentifyWithCount(ctx context.Context, m doma
 		s.tmdb.invalidateShareWork(ctx, m)
 	}
 	return 1, nil
+}
+
+// manualSeriesQueryPrefix 返回同剧批量核对的目录前缀（含结尾 /）；范围是整个分享根目录时返回空串表示不过滤。
+func manualSeriesQueryPrefix(m domain.ShareMedia) string {
+	if strings.Contains(m.FileName, "\\") || m.Result == nil {
+		return ""
+	}
+	scope := manualSeriesScope(manualSeriesRoot(m.FileName), []string{m.Result.Title, m.Result.OriginalTitle})
+	if scope == "" || scope == "." || scope == "/" {
+		return ""
+	}
+	return scope + "/"
+}
+
+// manualIdentifySaveError 把写库失败翻译成用户能看懂的提示；版本冲突保持原文，其余说明已回滚。
+func manualIdentifySaveError(err error, count int) error {
+	msg := err.Error()
+	if strings.Contains(msg, "请刷新后重试") {
+		if count > 1 {
+			return fmt.Errorf("同剧 %d 个文件中有文件在核对期间被更新或删除，本次未保存任何文件，请刷新后重试", count)
+		}
+		return err
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("保存核对结果超时或被取消，本次未保存任何文件，请稍后重试")
+	}
+	if count > 1 {
+		return fmt.Errorf("保存同剧 %d 个文件的核对结果失败，本次未保存任何文件：%w", count, err)
+	}
+	return fmt.Errorf("保存核对结果失败：%w", err)
 }
 
 // shareSeasonDirRE 识别季目录（Season 1 / S01 / 第一季 / Specials），用于把同剧根目录上提一级。

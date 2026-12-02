@@ -2,6 +2,7 @@ package dao
 
 import (
 	"context"
+	"database/sql/driver"
 	"easy-strm/internal/domain"
 	"errors"
 	"github.com/DATA-DOG/go-sqlmock"
@@ -35,5 +36,43 @@ func TestIdentifyBatchEpisodesAtomic(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+type emptyPGArray struct{}
+
+func (emptyPGArray) Match(v driver.Value) bool { return v == "{}" }
+
+// TMDB 没有类型/国家的作品（如「宫锁珠帘」genre_ids=[]），批量核对时克隆出的结果可能是 nil 切片；
+// 写库必须是空数组而不是 NULL（genre_ids/country_codes 为 NOT NULL），否则整批 409。
+func TestIdentifyBatchWritesEmptyArraysForNilGenres(t *testing.T) {
+	db, m, _ := sqlmock.New()
+	defer db.Close()
+	m.ExpectBegin()
+	m.ExpectExec("UPDATE t_share_media_file SET status").WillReturnResult(sqlmock.NewResult(0, 1))
+	m.ExpectQuery("SELECT media_id").WillReturnRows(sqlmock.NewRows([]string{"media_id"}).AddRow(nil))
+	any := sqlmock.AnyArg()
+	m.ExpectQuery("INSERT INTO t_share_media").WithArgs(any, any, any, any, any, any, any, any, any, any, any, emptyPGArray{}, emptyPGArray{}, any).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(11))
+	m.ExpectExec("UPDATE t_share_media_file SET media_id").WillReturnResult(sqlmock.NewResult(0, 1))
+	m.ExpectExec("DELETE FROM t_share_media_file_episode").WillReturnResult(sqlmock.NewResult(0, 0))
+	m.ExpectExec("INSERT INTO t_share_media_file_episode").WillReturnResult(sqlmock.NewResult(0, 1))
+	m.ExpectCommit()
+	r := &domain.TmdbIdentifyResult{Success: true, Title: "宫锁珠帘", MediaType: "tv", TmdbID: 215026}
+	err := NewShareRecordDAO(db).IdentifyBatch(context.Background(), []domain.ShareMedia{{ID: 7, Version: 2, Result: r, Episodes: []domain.ShareEpisode{{SeasonNumber: 1, EpisodeNumber: 2}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = m.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestListManualBatchContextFiltersByDirPrefix(t *testing.T) {
+	db, m, _ := sqlmock.New()
+	defer db.Close()
+	m.ExpectQuery(`left\(f.file_name, char_length\(\$2\)\)=\$2`).WithArgs(37, "剧集/宫锁珠帘  合集/").WillReturnRows(sqlmock.NewRows([]string{"id", "media_type", "fid", "file_name", "metadata_source", "status", "result", "version"}).AddRow(37, "tv", 1, "剧集/宫锁珠帘  合集/a/E01.ts", "", "failed", nil, 2))
+	records, err := NewShareRecordDAO(db).ListManualBatchContext(context.Background(), 37, "剧集/宫锁珠帘  合集/")
+	if err != nil || len(records) != 1 || len(records[0].Media) != 1 {
+		t.Fatalf("records=%+v err=%v", records, err)
 	}
 }

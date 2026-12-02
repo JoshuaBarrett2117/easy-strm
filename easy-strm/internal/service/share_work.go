@@ -342,8 +342,13 @@ func (s *TmdbService) enrichShareWork(ctx context.Context, value *dao.ShareWorkI
 
 func cloneShareWorkResult(result *domain.TmdbIdentifyResult) *domain.TmdbIdentifyResult {
 	copied := *result
-	copied.GenreIDs = append([]int(nil), result.GenreIDs...)
-	copied.Countries = append([]string(nil), result.Countries...)
+	// 保留「空但非 nil」：append(nil, 空...) 会得到 nil，序列化成 null 并让 NOT NULL 数组列写入失败。
+	if result.GenreIDs != nil {
+		copied.GenreIDs = append(make([]int, 0, len(result.GenreIDs)), result.GenreIDs...)
+	}
+	if result.Countries != nil {
+		copied.Countries = append(make([]string, 0, len(result.Countries)), result.Countries...)
+	}
 	copied.QueryBeforeAI = append([]string(nil), result.QueryBeforeAI...)
 	copied.QueryAfterAI = append([]string(nil), result.QueryAfterAI...)
 	copied.AIHint = cloneRecognitionHint(result.AIHint)

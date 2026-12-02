@@ -317,7 +317,7 @@ func identifyShareMediaTx(ctx context.Context, tx *sql.Tx, m domain.ShareMedia, 
 		 ON CONFLICT(metadata_source,metadata_provider,media_type,external_id) DO UPDATE SET
 		 tmdb_id=COALESCE(EXCLUDED.tmdb_id,t_share_media.tmdb_id),title=EXCLUDED.title,original_title=EXCLUDED.original_title,
 		 media_year=COALESCE(EXCLUDED.media_year,t_share_media.media_year),poster_path=EXCLUDED.poster_path,result=EXCLUDED.result,
-		 work_key=EXCLUDED.work_key,genre_ids=EXCLUDED.genre_ids,country_codes=EXCLUDED.country_codes,rating=EXCLUDED.rating,updated_at=now() RETURNING id`, source, provider, externalID, r.MediaType, r.TmdbID, r.Title, r.OriginalTitle, r.Year, r.PosterPath, b, workKey, pq.Array(r.GenreIDs), pq.Array(r.Countries), r.VoteAverage).Scan(&mediaID.Int64)
+		 work_key=EXCLUDED.work_key,genre_ids=EXCLUDED.genre_ids,country_codes=EXCLUDED.country_codes,rating=EXCLUDED.rating,updated_at=now() RETURNING id`, source, provider, externalID, r.MediaType, r.TmdbID, r.Title, r.OriginalTitle, r.Year, r.PosterPath, b, workKey, pq.Array(nonNilInts(r.GenreIDs)), pq.Array(nonNilStrings(r.Countries)), r.VoteAverage).Scan(&mediaID.Int64)
 		if err == nil {
 			_, err = tx.ExecContext(ctx, "UPDATE t_share_media_file SET media_id=$1,metadata_source=$2 WHERE id=$3", mediaID.Int64, source, m.ID)
 		}
@@ -417,4 +417,13 @@ func insertShareEpisodes(ctx context.Context, tx *sql.Tx, fileID int, episodes [
 		}
 	}
 	return nil
+}
+
+// nonNilInts（及 task_history_dao 的 nonNilStrings）把空切片统一成空数组写库：genre_ids/country_codes 是 NOT NULL，
+// nil 经 pq.Array 会变成 NULL（如 TMDB 没有类型的作品「宫锁珠帘」批量核对时整批失败）。
+func nonNilInts(v []int) []int {
+	if v == nil {
+		return []int{}
+	}
+	return v
 }

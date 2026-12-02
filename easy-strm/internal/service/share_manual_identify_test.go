@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"easy-strm/internal/domain"
+	"errors"
+	"strings"
 	"testing"
 )
 
@@ -142,5 +144,51 @@ func TestShareTrailingEpisode(t *testing.T) {
 	}
 	if shareDirYearConflicts("/宫锁珠帘  79.52g  2012.1080P.37集全", 2012) || !shareDirYearConflicts("/宫锁珠帘 1998版", 2012) || shareDirYearConflicts("/宫锁珠帘  36集  11.5g", 2012) {
 		t.Fatal("year conflict")
+	}
+}
+
+// 作品没有类型（genre_ids=[]）时，同剧同步出的每个文件结果仍是空数组而不是 nil（nil 写库会触发 NOT NULL 失败，整批 409）。
+func TestManualSeriesBatchKeepsEmptyGenreArrays(t *testing.T) {
+	s := &ShareRecordService{tmdb: NewTmdbService("fixture", nil)}
+	dir := "电视剧/宫锁珠帘  合集/宫锁珠帘  36集/"
+	target := domain.ShareMedia{ID: 1, ShareID: 37, Version: 2, FileName: dir + "HNTV.Gong.Suo.Zhu.Lian.E35.ts", Result: &domain.TmdbIdentifyResult{Success: true, TmdbID: 215026, Title: "宫锁珠帘", Year: 2012, MediaType: "tv", GenreIDs: []int{}, Countries: []string{"CN"}}}
+	records := []domain.ShareRecord{{ID: 37, Media: []domain.ShareMedia{
+		{ID: 1, Version: 2, FileName: target.FileName, Status: "failed"},
+		{ID: 2, Version: 2, FileName: dir + "HNTV.Gong.Suo.Zhu.Lian.E01.ts", Status: "failed"},
+	}}}
+	items, err := s.buildManualSeriesBatch(target, []domain.ShareEpisode{{SeasonNumber: 1, EpisodeNumber: 35}}, records)
+	if err != nil || len(items) != 2 {
+		t.Fatalf("items=%+v err=%v", items, err)
+	}
+	if items[1].Result.GenreIDs == nil || items[1].Result.Countries == nil || len(items[1].Result.Countries) != 1 {
+		t.Fatalf("clone lost arrays: %+v", items[1].Result)
+	}
+	if c := cloneShareWorkResult(&domain.TmdbIdentifyResult{}); c.GenreIDs != nil || c.Countries != nil {
+		t.Fatalf("nil should stay nil: %+v", c)
+	}
+}
+
+func TestManualSeriesQueryPrefix(t *testing.T) {
+	r := &domain.TmdbIdentifyResult{Title: "宫锁珠帘", MediaType: "tv"}
+	m := domain.ShareMedia{FileName: "合集/G  开头/宫锁珠帘  合集/宫锁珠帘、宫2  36集/HNTV.Gong.Suo.Zhu.Lian.E35.ts", Result: r}
+	if got := manualSeriesQueryPrefix(m); got != "合集/G  开头/宫锁珠帘  合集/" {
+		t.Fatalf("prefix=%q", got)
+	}
+	m.FileName = "E01.mkv"
+	if got := manualSeriesQueryPrefix(m); got != "" {
+		t.Fatalf("root prefix=%q", got)
+	}
+	m.FileName = "剧集/Show/Season 1/Show.S01E01.mkv"
+	if got := manualSeriesQueryPrefix(m); got != "剧集/Show/" {
+		t.Fatalf("season prefix=%q", got)
+	}
+}
+
+func TestManualIdentifySaveErrorIsReadable(t *testing.T) {
+	if got := manualIdentifySaveError(errors.New("媒体已更新或删除，请刷新后重试"), 106).Error(); !strings.Contains(got, "106") || !strings.Contains(got, "未保存任何文件") {
+		t.Fatal(got)
+	}
+	if got := manualIdentifySaveError(errors.New(`pq: null value in column "genre_ids"`), 106).Error(); !strings.Contains(got, "本次未保存任何文件") {
+		t.Fatal(got)
 	}
 }
