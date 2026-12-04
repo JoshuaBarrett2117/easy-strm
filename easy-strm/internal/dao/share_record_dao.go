@@ -283,6 +283,17 @@ func (d *ShareRecordDAO) IdentifyBatch(ctx context.Context, media []domain.Share
 	return tx.Commit()
 }
 
+// shareMediaUpsertSQL 按外部身份 upsert 作品主行。
+// work_key 一旦写入就不再改写：历史数据（v33 迁移 jsonb::text）是带空格的 JSON，Go 生成的是紧凑 JSON，
+// 两者表示同一身份；若冲突时用新值覆盖，整部作品的 work_key 会翻转，所有 selection / 导出登记的键随之失配，
+// 导出时同一路径被判为“输出路径归属冲突”。冲突目标就是身份本身，因此保留已有 work_key；新行仍用 Go 编码。
+const shareMediaUpsertSQL = `INSERT INTO t_share_media(metadata_source,metadata_provider,external_id,media_type,tmdb_id,title,original_title,media_year,poster_path,result,work_key,genre_ids,country_codes,rating)
+		 VALUES($1,$2,$3,$4,NULLIF($5,0),$6,$7,NULLIF($8,0),$9,$10,$11,$12,$13,$14)
+		 ON CONFLICT(metadata_source,metadata_provider,media_type,external_id) DO UPDATE SET
+		 tmdb_id=COALESCE(EXCLUDED.tmdb_id,t_share_media.tmdb_id),title=EXCLUDED.title,original_title=EXCLUDED.original_title,
+		 media_year=COALESCE(EXCLUDED.media_year,t_share_media.media_year),poster_path=EXCLUDED.poster_path,result=EXCLUDED.result,
+		 work_key=COALESCE(NULLIF(t_share_media.work_key,''),EXCLUDED.work_key),genre_ids=EXCLUDED.genre_ids,country_codes=EXCLUDED.country_codes,rating=EXCLUDED.rating,updated_at=now() RETURNING id`
+
 func identifyShareMediaTx(ctx context.Context, tx *sql.Tx, m domain.ShareMedia, status string, r *domain.TmdbIdentifyResult, msg string, episodes []domain.ShareEpisode) error {
 	b, marshalErr := json.Marshal(r)
 	if marshalErr != nil {
@@ -312,12 +323,7 @@ func identifyShareMediaTx(ctx context.Context, tx *sql.Tx, m domain.ShareMedia, 
 		if r.MediaType == "tv" && len(episodes) == 0 {
 			return fmt.Errorf("缺少季集信息")
 		}
-		err = tx.QueryRowContext(ctx, `INSERT INTO t_share_media(metadata_source,metadata_provider,external_id,media_type,tmdb_id,title,original_title,media_year,poster_path,result,work_key,genre_ids,country_codes,rating)
-		 VALUES($1,$2,$3,$4,NULLIF($5,0),$6,$7,NULLIF($8,0),$9,$10,$11,$12,$13,$14)
-		 ON CONFLICT(metadata_source,metadata_provider,media_type,external_id) DO UPDATE SET
-		 tmdb_id=COALESCE(EXCLUDED.tmdb_id,t_share_media.tmdb_id),title=EXCLUDED.title,original_title=EXCLUDED.original_title,
-		 media_year=COALESCE(EXCLUDED.media_year,t_share_media.media_year),poster_path=EXCLUDED.poster_path,result=EXCLUDED.result,
-		 work_key=EXCLUDED.work_key,genre_ids=EXCLUDED.genre_ids,country_codes=EXCLUDED.country_codes,rating=EXCLUDED.rating,updated_at=now() RETURNING id`, source, provider, externalID, r.MediaType, r.TmdbID, r.Title, r.OriginalTitle, r.Year, r.PosterPath, b, workKey, pq.Array(nonNilInts(r.GenreIDs)), pq.Array(nonNilStrings(r.Countries)), r.VoteAverage).Scan(&mediaID.Int64)
+		err = tx.QueryRowContext(ctx, shareMediaUpsertSQL, source, provider, externalID, r.MediaType, r.TmdbID, r.Title, r.OriginalTitle, r.Year, r.PosterPath, b, workKey, pq.Array(nonNilInts(r.GenreIDs)), pq.Array(nonNilStrings(r.Countries)), r.VoteAverage).Scan(&mediaID.Int64)
 		if err == nil {
 			_, err = tx.ExecContext(ctx, "UPDATE t_share_media_file SET media_id=$1,metadata_source=$2 WHERE id=$3", mediaID.Int64, source, m.ID)
 		}
