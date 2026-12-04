@@ -320,6 +320,13 @@ func (e *shareRecognitionEvidence) recordIfCollecting(q ShareMediaQuery, candida
 	}
 }
 
+// recordMatchesIfCollecting 在收集证据时记录完整匹配。
+func (e *shareRecognitionEvidence) recordMatchesIfCollecting(q ShareMediaQuery, candidates []domain.TmdbSearchResult, aliases map[string][]string) {
+	if e != nil {
+		e.recordMatches(q, candidates, aliases)
+	}
+}
+
 func (e *shareRecognitionEvidence) record(q ShareMediaQuery, candidates []domain.TmdbSearchResult) {
 	seen := map[string]bool{}
 	for _, c := range e.candidates {

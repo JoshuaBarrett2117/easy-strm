@@ -314,13 +314,7 @@ func directTitleMatches(q ShareMediaQuery, candidates []domain.TmdbSearchResult)
 
 // hasUnverifiableDirectMatches 主标题与年份同时吻合的作品不止一个，且无法用已核验证据区分。
 func hasUnverifiableDirectMatches(q ShareMediaQuery, direct []domain.TmdbSearchResult) bool {
-	identities := map[string]bool{}
-	for _, candidate := range direct {
-		if shareCandidateYearMatches(q, candidate) {
-			identities[shareCandidateIdentity(candidate)] = true
-		}
-	}
-	return len(identities) > 1 && selectVerifiedShareCandidate(q, direct) == nil
+	return countDirectShareMatches(q, direct) > 1 && selectVerifiedShareCandidate(q, direct) == nil
 }
 
 // relevantShareTVCandidates 返回标题、别名或具名季能对上的候选，以及按身份缓存的官方别名。
