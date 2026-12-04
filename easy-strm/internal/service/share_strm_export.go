@@ -47,121 +47,209 @@ type shareExportRecoveryContext struct{}
 type shareReconciliationCompletionContext struct{}
 
 // export 仅以本地t_share_media及关联分享记录生成STRM，不访问115分享或元数据网络接口。
+// 流程：准备选择 → 打开恢复检查点 → 记录任务元数据 → 获取输出锁 → 读取分类与冲突
+// → 逐来源导出 → 补写 115 剩余 STRM → 全量导出时对账。
 func (s *ShareStrmService) export(ctx context.Context, cfg domain.ShareStrmSettings, q domain.ShareLibraryQuery, id string) (exportErr error) {
 	ctx = logger.WithTaskID(ctx, id)
+	defer logShareExportLifecycle(ctx)(&exportErr)
+	cfg.DedupeExport = true
+
+	ctx, err := s.prepareExportSelections(ctx, q)
+	if err != nil {
+		return err
+	}
+	completion, scheduled := ctx.Value(shareReconciliationCompletionContext{}).(func(context.Context) error)
+	checkpoint, err := s.openExportCheckpoint(ctx, scheduled)
+	if err != nil {
+		return err
+	}
+	if err := s.recordExportStart(ctx, id, cfg, q); err != nil {
+		return err
+	}
+	ctx, output, releaseOutput, err := s.acquireExportOutput(ctx, cfg, q, id)
+	if err != nil {
+		return err
+	}
+	defer releaseOutput()
+	if checkpoint.dao != nil && output != nil {
+		checkpoint.dao = checkpoint.dao.ForOutputConnection(output.Store.Conn)
+		ctx = context.WithValue(ctx, shareExportRecoveryContext{}, checkpoint.dao)
+	}
+	cats, err := s.loadExportCategories(ctx)
+	if err != nil {
+		return err
+	}
+	conflicts, total, err := s.loadExportConflicts(ctx, q)
+	if err != nil {
+		return err
+	}
+
+	progress := &shareExportProgress{service: s, taskID: id, cfg: cfg, query: q, output: output, total: total}
+	defer func() { exportErr = errors.Join(exportErr, progress.flush(ctx)) }()
+	seen := map[string]bool{}
+	if err := s.exportLocalSources(ctx, cfg, q, id, cats, seen, conflicts, progress); err != nil {
+		return err
+	}
+	remaining := s.exportRemainingStrm115(ctx, cfg, q, cats, seen)
+	progress.written += remaining.Written
+	if remaining.Err != nil {
+		return remaining.Err
+	}
+	if progress.failed > 0 {
+		return fmt.Errorf("导出结束：已写入%d个STRM文件，%d个本地记录失败，详情见任务记录", progress.written, progress.failed)
+	}
+	if err := progress.flush(ctx); err != nil {
+		return err
+	}
+	if output == nil || !isFullShareStrmQuery(q) {
+		return nil
+	}
+	return s.reconcileFullExport(ctx, id, output, checkpoint, scheduled, completion)
+}
+
+// logShareExportLifecycle 记录导出开始，并返回在结束时按结果记录完成日志的函数。
+func logShareExportLifecycle(ctx context.Context) func(*error) {
 	logEntry := logger.WithContext(ctx, "share_export")
 	origin := "scheduled"
 	if logger.RequestID(ctx) != "" {
 		origin = "http"
 	}
 	logEntry.Log(logger.INFO, "分享 STRM 导出开始", logger.Fields{"event": "export_start", "origin": origin}, nil)
-	defer func() {
+	return func(exportErr *error) {
 		level, message := logger.INFO, "分享 STRM 导出完成"
-		if exportErr != nil {
+		if *exportErr != nil {
 			level, message = logger.ERROR, "分享 STRM 导出未完成"
 		}
-		logEntry.Log(level, message, logger.Fields{"event": "export_complete"}, exportErr)
-	}()
-	cfg.DedupeExport = true
-	if selections, ok := s.store.(shareSelectionExportStore); ok {
-		if checked, _ := ctx.Value(shareSelectionSchemaCheckedContext{}).(bool); !checked {
-			if err := s.preparationStage(ctx, "selection-schema", func(ctx context.Context, _ sharePreparationReport) error {
-				return selections.CheckSelectionSchema(ctx)
-			}); err != nil {
-				return err
-			}
-		}
-		ctx = context.WithValue(ctx, shareSelectionSchemaCheckedContext{}, true)
-		if len(q.FileIDs) > 0 {
-			if err := s.preparationStage(ctx, "selection-work-discovery", func(ctx context.Context, report sharePreparationReport) error {
-				prepared := map[string]bool{}
-				for index, sourceID := range q.FileIDs {
-					if err := ctx.Err(); err != nil {
-						return err
-					}
-					source, err := selections.GetStrmSource(ctx, sourceID)
-					if err != nil {
-						return err
-					}
-					if !prepared[source.WorkKey] {
-						if err := s.prepareSelectionWork(ctx, selections, source.WorkKey); err != nil {
-							return err
-						}
-						prepared[source.WorkKey] = true
-					}
-					report(index+1, len(q.FileIDs))
-				}
-				return nil
-			}); err != nil {
-				return err
-			}
-		} else if q.WorkKey != "" {
-			if err := s.prepareSelectionWork(ctx, selections, q.WorkKey); err != nil {
-				return err
-			}
-		} else {
-			if isFullShareStrmQuery(q) {
-				if err := s.prepareSelectionWork(ctx, selections, ""); err != nil {
-					return err
-				}
-			} else if err := s.preparationStage(ctx, "selection-sync", func(ctx context.Context, _ sharePreparationReport) error {
-				return selections.SyncSelections(ctx, "")
-			}); err != nil {
-				return err
-			} else if err := s.preparationStage(ctx, "selection-directory-preflight", func(ctx context.Context, _ sharePreparationReport) error {
-				return s.preflightStrm115Scope(ctx, q)
-			}); err != nil {
-				return err
-			}
-		}
+		logEntry.Log(level, message, logger.Fields{"event": "export_complete"}, *exportErr)
 	}
-	completion, scheduled := ctx.Value(shareReconciliationCompletionContext{}).(func(context.Context) error)
-	var recovery *dao.ShareExportCheckpointDAO
-	var recoveryRevision int64
-	if s.exportDB != nil {
-		candidate := dao.NewShareExportCheckpointDAO(s.exportDB)
-		if err := s.preparationStage(ctx, "checkpoint-schema", func(ctx context.Context, _ sharePreparationReport) error {
-			return candidate.CheckSchema(ctx)
-		}); err == nil {
-			revisionErr := s.preparationStage(ctx, "checkpoint-revision", func(ctx context.Context, _ sharePreparationReport) error {
-				var readErr error
-				recoveryRevision, readErr = candidate.RecoveryRevision(ctx)
-				return readErr
-			})
-			if revisionErr != nil {
-				return revisionErr
-			}
-			recovery = candidate
-		} else if scheduled || !errors.Is(err, dao.ErrShareExportSchemaMissing) {
-			return err
-		}
+}
+
+// prepareExportSelections 在选择存储可用时，按查询范围同步/准备作品选择。
+func (s *ShareStrmService) prepareExportSelections(ctx context.Context, q domain.ShareLibraryQuery) (context.Context, error) {
+	selections, ok := s.store.(shareSelectionExportStore)
+	if !ok {
+		return ctx, nil
 	}
-	if s.tasks != nil {
-		if err := s.preparationStage(ctx, "task-metadata", func(ctx context.Context, _ sharePreparationReport) error {
-			return s.updateExportMetadata(ctx, id, map[string]interface{}{"share_export": true, "export_query": q, "output_path": cfg.OutputPath})
+	if checked, _ := ctx.Value(shareSelectionSchemaCheckedContext{}).(bool); !checked {
+		if err := s.preparationStage(ctx, "selection-schema", func(ctx context.Context, _ sharePreparationReport) error {
+			return selections.CheckSelectionSchema(ctx)
 		}); err != nil {
-			return err
+			return ctx, err
 		}
 	}
+	ctx = context.WithValue(ctx, shareSelectionSchemaCheckedContext{}, true)
+	switch {
+	case len(q.FileIDs) > 0:
+		return ctx, s.preparationStage(ctx, "selection-work-discovery", func(ctx context.Context, report sharePreparationReport) error {
+			return s.prepareSelectionWorksForFiles(ctx, selections, q.FileIDs, report)
+		})
+	case q.WorkKey != "":
+		return ctx, s.prepareSelectionWork(ctx, selections, q.WorkKey)
+	case isFullShareStrmQuery(q):
+		return ctx, s.prepareSelectionWork(ctx, selections, "")
+	default:
+		return ctx, s.syncSelectionsAndPreflight(ctx, selections, q)
+	}
+}
+
+// prepareSelectionWorksForFiles 为选中文件涉及的每个作品各准备一次选择。
+func (s *ShareStrmService) prepareSelectionWorksForFiles(ctx context.Context, selections shareSelectionExportStore, fileIDs []int, report sharePreparationReport) error {
+	prepared := map[string]bool{}
+	for index, sourceID := range fileIDs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		source, err := selections.GetStrmSource(ctx, sourceID)
+		if err != nil {
+			return err
+		}
+		if !prepared[source.WorkKey] {
+			if err := s.prepareSelectionWork(ctx, selections, source.WorkKey); err != nil {
+				return err
+			}
+			prepared[source.WorkKey] = true
+		}
+		report(index+1, len(fileIDs))
+	}
+	return nil
+}
+
+func (s *ShareStrmService) syncSelectionsAndPreflight(ctx context.Context, selections shareSelectionExportStore, q domain.ShareLibraryQuery) error {
+	if err := s.preparationStage(ctx, "selection-sync", func(ctx context.Context, _ sharePreparationReport) error {
+		return selections.SyncSelections(ctx, "")
+	}); err != nil {
+		return err
+	}
+	return s.preparationStage(ctx, "selection-directory-preflight", func(ctx context.Context, _ sharePreparationReport) error {
+		return s.preflightStrm115Scope(ctx, q)
+	})
+}
+
+// shareExportCheckpoint 是导出恢复检查点及其读取时的修订号。
+type shareExportCheckpoint struct {
+	dao      *dao.ShareExportCheckpointDAO
+	revision int64
+}
+
+// openExportCheckpoint 打开恢复检查点；手动导出在旧库缺少检查点表时降级为无检查点。
+func (s *ShareStrmService) openExportCheckpoint(ctx context.Context, scheduled bool) (shareExportCheckpoint, error) {
+	if s.exportDB == nil {
+		return shareExportCheckpoint{}, nil
+	}
+	candidate := dao.NewShareExportCheckpointDAO(s.exportDB)
+	schemaErr := s.preparationStage(ctx, "checkpoint-schema", func(ctx context.Context, _ sharePreparationReport) error {
+		return candidate.CheckSchema(ctx)
+	})
+	if schemaErr != nil {
+		if scheduled || !errors.Is(schemaErr, dao.ErrShareExportSchemaMissing) {
+			return shareExportCheckpoint{}, schemaErr
+		}
+		return shareExportCheckpoint{}, nil
+	}
+	checkpoint := shareExportCheckpoint{dao: candidate}
+	err := s.preparationStage(ctx, "checkpoint-revision", func(ctx context.Context, _ sharePreparationReport) error {
+		var readErr error
+		checkpoint.revision, readErr = candidate.RecoveryRevision(ctx)
+		return readErr
+	})
+	if err != nil {
+		return shareExportCheckpoint{}, err
+	}
+	return checkpoint, nil
+}
+
+func (s *ShareStrmService) recordExportStart(ctx context.Context, id string, cfg domain.ShareStrmSettings, q domain.ShareLibraryQuery) error {
+	if s.tasks == nil {
+		return nil
+	}
+	return s.preparationStage(ctx, "task-metadata", func(ctx context.Context, _ sharePreparationReport) error {
+		return s.updateExportMetadata(ctx, id, map[string]interface{}{"share_export": true, "export_query": q, "output_path": cfg.OutputPath})
+	})
+}
+
+// acquireExportOutput 复用上下文中已有的输出锁，或为本次导出等待并获取新的输出锁。
+// 返回的 release 只释放本函数获取的锁。
+func (s *ShareStrmService) acquireExportOutput(ctx context.Context, cfg domain.ShareStrmSettings, q domain.ShareLibraryQuery, id string) (context.Context, *StrmOutput, func(), error) {
+	noop := func() {}
 	output, _ := ctx.Value(shareExportOutputContext{}).(*StrmOutput)
-	if s.exportDB != nil && output == nil {
-		if err := s.preparationStage(ctx, "output-lock", func(ctx context.Context, _ sharePreparationReport) error {
-			var lockErr error
-			output, lockErr = waitStrmOutput(ctx, s.exportDB, cfg.OutputPath, "share:default", id, nil, isFullShareStrmQuery(q))
-			return lockErr
-		}); err != nil {
-			if output != nil && output.Store != nil {
-				output.Store.Close()
-			}
-			return err
+	if s.exportDB == nil || output != nil {
+		return ctx, output, noop, nil
+	}
+	err := s.preparationStage(ctx, "output-lock", func(ctx context.Context, _ sharePreparationReport) error {
+		var lockErr error
+		output, lockErr = waitStrmOutput(ctx, s.exportDB, cfg.OutputPath, "share:default", id, nil, isFullShareStrmQuery(q))
+		return lockErr
+	})
+	if err != nil {
+		if output != nil && output.Store != nil {
+			output.Store.Close()
 		}
-		defer output.Store.Close()
-		ctx = context.WithValue(ctx, shareExportOutputContext{}, output)
+		return ctx, nil, noop, err
 	}
-	if recovery != nil && output != nil {
-		recovery = recovery.ForOutputConnection(output.Store.Conn)
-		ctx = context.WithValue(ctx, shareExportRecoveryContext{}, recovery)
-	}
+	return context.WithValue(ctx, shareExportOutputContext{}, output), output, func() { output.Store.Close() }, nil
+}
+
+func (s *ShareStrmService) loadExportCategories(ctx context.Context) ([]*domain.MediaCategory, error) {
 	var cats []*domain.MediaCategory
 	err := s.preparationStage(ctx, "categories", func(ctx context.Context, _ sharePreparationReport) error {
 		var readErr error
@@ -172,119 +260,134 @@ func (s *ShareStrmService) export(ctx context.Context, cfg domain.ShareStrmSetti
 		}
 		return readErr
 	})
-	if err != nil {
-		return err
-	}
+	return cats, err
+}
+
+func (s *ShareStrmService) loadExportConflicts(ctx context.Context, q domain.ShareLibraryQuery) (map[string]*shareStrmConflict, int, error) {
 	var conflicts map[string]*shareStrmConflict
 	var total int
-	err = s.preparationStage(ctx, "conflicts", func(ctx context.Context, _ sharePreparationReport) error {
+	err := s.preparationStage(ctx, "conflicts", func(ctx context.Context, _ sharePreparationReport) error {
 		var collectErr error
 		conflicts, total, collectErr = s.collectShareStrmConflicts(ctx, q)
 		return collectErr
 	})
-	if err != nil {
-		return err
-	}
-	after, processed, written, failed, skipped, skippedDedupe := 0, 0, 0, 0, 0, 0
-	pending := 0
-	sourceErrors := []string{}
-	flushProgress := func() error {
-		if pending == 0 || s.tasks == nil {
-			return nil
-		}
-		pending = 0
-		persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		progressErr := s.tasks.UpdateProgressContext(persistCtx, id, max(total, processed), processed, processed-failed-skipped, failed)
-		metadata := map[string]interface{}{"exported_files": written, "written": written, "written_unit": shareStrmWrittenUnit, "skipped_sources": skipped, "skipped_dedupe": skippedDedupe, "skipped_dedupe_unit": shareStrmSkippedDedupeUnit, "output_path": cfg.OutputPath, "errors": sourceErrors, "conflict_policy": shareStrmConflictPolicy, "share_export": true, "export_query": q}
-		if output != nil {
-			metadata["added"] = output.Added
-			metadata["updated"] = output.Updated
-			metadata["skipped"] = output.Skipped
-			metadata["conflicts"] = output.Conflicts
-			metadata["exported_files"] = output.Added + output.Updated
-		}
-		return errors.Join(progressErr, s.updateExportMetadata(persistCtx, id, metadata))
-	}
-	defer func() {
-		exportErr = errors.Join(exportErr, flushProgress())
-	}()
-	seen := map[string]bool{}
-	for {
+	return conflicts, total, err
+}
+
+// exportLocalSources 分页遍历本地来源逐个导出，每处理一批持久化一次进度。
+func (s *ShareStrmService) exportLocalSources(ctx context.Context, cfg domain.ShareStrmSettings, q domain.ShareLibraryQuery, id string, cats []*domain.MediaCategory, seen map[string]bool, conflicts map[string]*shareStrmConflict, progress *shareExportProgress) error {
+	for after := 0; ; {
 		rows, err := s.store.StrmSources(ctx, q, after)
 		if err != nil {
 			return err
 		}
 		if len(rows) == 0 {
-			break
+			return nil
 		}
 		for _, source := range rows {
-			if err = ctx.Err(); err != nil {
+			if err := s.checkExportCancelled(ctx, id); err != nil {
 				return err
 			}
-			if s.tasks != nil && s.tasks.IsCancelled(id) {
-				return context.Canceled
-			}
 			after = source.ID
-			processed++
-			result := s.exportLocalStrm(ctx, cfg, source, cats, seen, conflicts)
-			written += result.Written
-			skippedDedupe += result.SkippedDedupe
-			sourceErr := result.Err
-			if errors.Is(sourceErr, ErrShareUnitSkipped) || errors.Is(sourceErr, sql.ErrNoRows) {
-				skipped++
-			} else if sourceErr != nil {
-				failed++
-				if len(sourceErrors) < 100 {
-					sourceErrors = append(sourceErrors, fmt.Sprintf("来源%d：%v", source.ID, sourceErr))
-				}
-			}
-			pending++
-			if pending >= shareStrmProgressBatchSize {
-				if err = flushProgress(); err != nil {
+			progress.record(source.ID, s.exportLocalStrm(ctx, cfg, source, cats, seen, conflicts))
+			if progress.pending >= shareStrmProgressBatchSize {
+				if err := progress.flush(ctx); err != nil {
 					return err
 				}
 			}
 		}
 	}
-	{
-		remaining := s.exportRemainingStrm115(ctx, cfg, q, cats, seen)
-		written += remaining.Written
-		if remaining.Err != nil {
-			return remaining.Err
-		}
-	}
-	if failed > 0 {
-		return fmt.Errorf("导出结束：已写入%d个STRM文件，%d个本地记录失败，详情见任务记录", written, failed)
-	}
-	if err = flushProgress(); err != nil {
+}
+
+// checkExportCancelled 在上下文取消或任务被用户取消时返回错误。
+func (s *ShareStrmService) checkExportCancelled(ctx context.Context, id string) error {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	q.Page = 0
-	q.PageSize = 0
-	q.Sort = ""
-	q.Direction = ""
-	q.Available = false
-	if output != nil && isFullShareStrmQuery(q) {
-		if scheduled {
-			if err = ctx.Err(); err != nil {
-				return err
-			}
-			if s.tasks != nil && s.tasks.IsCancelled(id) {
-				return context.Canceled
-			}
-		}
-		if _, err = output.Reconcile(ctx); err != nil {
-			return err
-		}
-		if scheduled {
-			return completion(ctx)
-		}
-		if recovery != nil {
-			return recovery.MarkLegacyReconciled(ctx, recoveryRevision)
-		}
+	if s.tasks != nil && s.tasks.IsCancelled(id) {
+		return context.Canceled
 	}
 	return nil
+}
+
+// reconcileFullExport 全量导出后清理输出目录中不再属于本次导出的文件。
+func (s *ShareStrmService) reconcileFullExport(ctx context.Context, id string, output *StrmOutput, checkpoint shareExportCheckpoint, scheduled bool, completion func(context.Context) error) error {
+	if scheduled {
+		if err := s.checkExportCancelled(ctx, id); err != nil {
+			return err
+		}
+	}
+	if _, err := output.Reconcile(ctx); err != nil {
+		return err
+	}
+	if scheduled {
+		return completion(ctx)
+	}
+	if checkpoint.dao != nil {
+		return checkpoint.dao.MarkLegacyReconciled(ctx, checkpoint.revision)
+	}
+	return nil
+}
+
+// shareExportProgress 汇总导出计数并按批次持久化到任务记录。
+type shareExportProgress struct {
+	service *ShareStrmService
+	taskID  string
+	cfg     domain.ShareStrmSettings
+	query   domain.ShareLibraryQuery
+	output  *StrmOutput
+
+	total, processed, written, failed, skipped, skippedDedupe int
+	pending                                                   int
+	sourceErrors                                              []string
+}
+
+const maxRecordedShareExportErrors = 100
+
+func (p *shareExportProgress) record(sourceID int, result strmExportResult) {
+	p.processed++
+	p.pending++
+	p.written += result.Written
+	p.skippedDedupe += result.SkippedDedupe
+	switch {
+	case errors.Is(result.Err, ErrShareUnitSkipped) || errors.Is(result.Err, sql.ErrNoRows):
+		p.skipped++
+	case result.Err != nil:
+		p.failed++
+		if len(p.sourceErrors) < maxRecordedShareExportErrors {
+			p.sourceErrors = append(p.sourceErrors, fmt.Sprintf("来源%d：%v", sourceID, result.Err))
+		}
+	}
+}
+
+// flush 持久化尚未保存的进度；即使导出已被取消也在独立超时内完成写入。
+func (p *shareExportProgress) flush(ctx context.Context) error {
+	if p.pending == 0 || p.service.tasks == nil {
+		return nil
+	}
+	p.pending = 0
+	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	succeeded := p.processed - p.failed - p.skipped
+	progressErr := p.service.tasks.UpdateProgressContext(persistCtx, p.taskID, max(p.total, p.processed), p.processed, succeeded, p.failed)
+	return errors.Join(progressErr, p.service.updateExportMetadata(persistCtx, p.taskID, p.metadata()))
+}
+
+func (p *shareExportProgress) metadata() map[string]interface{} {
+	metadata := map[string]interface{}{
+		"exported_files": p.written, "written": p.written, "written_unit": shareStrmWrittenUnit,
+		"skipped_sources": p.skipped, "skipped_dedupe": p.skippedDedupe, "skipped_dedupe_unit": shareStrmSkippedDedupeUnit,
+		"output_path": p.cfg.OutputPath, "errors": p.sourceErrors, "conflict_policy": shareStrmConflictPolicy,
+		"share_export": true, "export_query": p.query,
+	}
+	if p.output != nil {
+		metadata["added"] = p.output.Added
+		metadata["updated"] = p.output.Updated
+		metadata["skipped"] = p.output.Skipped
+		metadata["conflicts"] = p.output.Conflicts
+		metadata["exported_files"] = p.output.Added + p.output.Updated
+	}
+	return metadata
 }
 
 func isFullShareStrmQuery(q domain.ShareLibraryQuery) bool {
