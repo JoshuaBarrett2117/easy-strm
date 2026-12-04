@@ -128,7 +128,7 @@ func callMCPRoute(ctx context.Context, engine http.Handler, route gin.RouteInfo,
 		return nil, fmt.Errorf("invalid arguments: %w", err)
 	}
 	if original, ok := ctx.Value(mcpHTTPRequestKey{}).(*http.Request); ok {
-		request.Header.Set("X-API-Key", extractMCPAPIKey(original.Header.Get("X-API-Key"), original.Header.Get("Authorization")))
+		request.Header.Set("X-API-Key", extractAPIKey(original.Header.Get("X-API-Key"), original.Header.Get("Authorization")))
 		request.Header.Set("User-Agent", original.UserAgent())
 		request.RemoteAddr = original.RemoteAddr
 		request.Host = original.Host

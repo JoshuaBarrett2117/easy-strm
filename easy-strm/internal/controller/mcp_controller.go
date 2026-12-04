@@ -42,7 +42,7 @@ func mcpError(id interface{}, code int, msg string) gin.H {
 
 // HandleMCP 处理 MCP Streamable HTTP 的 JSON 请求（单请求/单响应模式）。
 func (c *MCPController) HandleMCP(ctx *gin.Context) {
-	key := extractMCPAPIKey(ctx.GetHeader("X-API-Key"), ctx.GetHeader("Authorization"))
+	key := extractAPIKey(ctx.GetHeader("X-API-Key"), ctx.GetHeader("Authorization"))
 	if c.api == nil {
 		ctx.JSON(http.StatusServiceUnavailable, gin.H{"error": "mcp authentication is not configured"})
 		return
@@ -75,8 +75,8 @@ func (c *MCPController) HandleMCP(ctx *gin.Context) {
 	}
 }
 
-// extractMCPAPIKey 支持 X-API-Key 和兼容性的 Authorization: ApiKey 头。
-func extractMCPAPIKey(xAPIKey, authorization string) string {
+// extractAPIKey 从 X-API-Key 或 "Authorization: ApiKey <key>" 中取出 API Key；MCP 与 REST 认证共用。
+func extractAPIKey(xAPIKey, authorization string) string {
 	if strings.TrimSpace(xAPIKey) != "" {
 		return strings.TrimSpace(xAPIKey)
 	}
