@@ -147,93 +147,10 @@ func (c *Client) GetExportDirectoryTreeStatus(exportId string, cookie string) (*
 	}
 	pkglogger.Debug("Received directory tree status response: status=%d", resp.StatusCode)
 
-	var rawResult struct {
-		State   bool        `json:"state"`
-		Error   string      `json:"error"`
-		ErrNo   int         `json:"errNo"`
-		Errno   int         `json:"errno"`
-		Code    int         `json:"code"`
-		Message string      `json:"message"`
-		Data    interface{} `json:"data"`
-	}
-	if err := json.Unmarshal(body, &rawResult); err != nil {
+	result, err := decodeExportDirStatus(body)
+	if err != nil {
 		pkglogger.Error("Failed to unmarshal directory tree response: error_type=%T", err)
-		return nil, fmt.Errorf("unmarshal response failed: error_type=%T", err)
-	}
-
-	result := &ExportDirStatusResponse{
-		State:   rawResult.State,
-		Error:   rawResult.Error,
-		ErrNo:   rawResult.ErrNo,
-		Errno:   rawResult.Errno,
-		Code:    rawResult.Code,
-		Message: rawResult.Message,
-	}
-
-	switch v := rawResult.Data.(type) {
-	case []interface{}:
-		for _, item := range v {
-			if itemMap, ok := item.(map[string]interface{}); ok {
-				data := ExportDirStatusData{}
-				if exportID, ok := itemMap["export_id"].(string); ok {
-					data.ExportID = exportID
-				}
-				if pickCode, ok := itemMap["pick_code"].(string); ok {
-					data.PickCode = pickCode
-				}
-				if status, ok := itemMap["status"].(float64); ok {
-					data.Status = int(status)
-				} else if status, ok := itemMap["status"].(bool); ok {
-					if status {
-						data.Status = 2
-					} else {
-						data.Status = 0
-					}
-				} else if rawResult.State && data.PickCode != "" {
-					data.Status = 2
-				}
-				if fileName, ok := itemMap["file_name"].(string); ok {
-					data.FileName = fileName
-				}
-				if progress, ok := itemMap["progress"].(float64); ok {
-					data.Progress = int(progress)
-				}
-				if fileID, ok := itemMap["file_id"].(string); ok {
-					data.FileID = fileID
-				}
-				result.Data = append(result.Data, data)
-			}
-		}
-	case map[string]interface{}:
-		data := ExportDirStatusData{}
-		if exportID, ok := v["export_id"].(string); ok {
-			data.ExportID = exportID
-		}
-		if pickCode, ok := v["pick_code"].(string); ok {
-			data.PickCode = pickCode
-		}
-		if status, ok := v["status"].(float64); ok {
-			data.Status = int(status)
-		} else if status, ok := v["status"].(bool); ok {
-			if status {
-				data.Status = 2
-			} else {
-				data.Status = 0
-			}
-		} else if rawResult.State && data.PickCode != "" {
-			// 如果 data 中没有 status 字段，但是外层的 state 为 true，且有 pick_code，说明已经处理完成
-			data.Status = 2
-		}
-		if fileName, ok := v["file_name"].(string); ok {
-			data.FileName = fileName
-		}
-		if progress, ok := v["progress"].(float64); ok {
-			data.Progress = int(progress)
-		}
-		if fileID, ok := v["file_id"].(string); ok {
-			data.FileID = fileID
-		}
-		result.Data = append(result.Data, data)
+		return nil, err
 	}
 
 	data := result.GetFirstData()
@@ -243,6 +160,65 @@ func (c *Client) GetExportDirectoryTreeStatus(exportId string, cookie string) (*
 		pkglogger.Info("Export directory tree status response with state: %v, no data yet", result.State)
 	}
 	return result, nil
+}
+
+// decodeExportDirStatus 解析导出状态响应；data 既可能是对象也可能是数组。
+func decodeExportDirStatus(body []byte) (*ExportDirStatusResponse, error) {
+	var raw struct {
+		ExportDirStatusResponse
+		Data interface{} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return nil, fmt.Errorf("unmarshal response failed: error_type=%T", err)
+	}
+	result := raw.ExportDirStatusResponse
+	result.Data = nil
+	switch v := raw.Data.(type) {
+	case []interface{}:
+		for _, item := range v {
+			if fields, ok := item.(map[string]interface{}); ok {
+				result.Data = append(result.Data, parseExportDirStatusItem(fields, result.State))
+			}
+		}
+	case map[string]interface{}:
+		result.Data = append(result.Data, parseExportDirStatusItem(v, result.State))
+	}
+	return &result, nil
+}
+
+// exportDirStatusDone 是导出完成的状态码。
+const exportDirStatusDone = 2
+
+// parseExportDirStatusItem 解析单条导出状态。status 可能是数字或布尔；缺失时若外层 state 为 true
+// 且已有 pick_code，说明已经处理完成。
+func parseExportDirStatusItem(fields map[string]interface{}, state bool) ExportDirStatusData {
+	data := ExportDirStatusData{
+		ExportID: stringValue(fields, "export_id"),
+		PickCode: stringValue(fields, "pick_code"),
+		FileName: stringValue(fields, "file_name"),
+		FileID:   stringValue(fields, "file_id"),
+	}
+	if progress, ok := fields["progress"].(float64); ok {
+		data.Progress = int(progress)
+	}
+	switch status := fields["status"].(type) {
+	case float64:
+		data.Status = int(status)
+	case bool:
+		if status {
+			data.Status = exportDirStatusDone
+		}
+	default:
+		if state && data.PickCode != "" {
+			data.Status = exportDirStatusDone
+		}
+	}
+	return data
+}
+
+func stringValue(fields map[string]interface{}, key string) string {
+	value, _ := fields[key].(string)
+	return value
 }
 
 type DirectoryNode struct {
