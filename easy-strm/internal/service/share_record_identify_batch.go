@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"sync"
 	"time"
 )
 
@@ -184,40 +183,16 @@ func identifyWorkerCount(settings ShareTaskSettings, items int) int {
 	if workers < 1 {
 		workers = settings.IdentifyWorkers
 	}
-	return max(1, min(workers, items))
+	return boundedWorkerCount(workers, items)
 }
 
-// identifyConcurrently 以固定数量的工作协程识别媒体；取消后不再派发新任务，结果通道在全部协程退出后关闭。
+// identifyConcurrently 以固定数量的工作协程识别媒体；取消后不再派发新任务。
 func (s *ShareRecordService) identifyConcurrently(ctx context.Context, taskID string, items []domain.ShareMedia, workers int, retry bool) <-chan shareIdentifyOutcome {
-	jobs := make(chan domain.ShareMedia)
-	results := make(chan shareIdentifyOutcome, len(items))
-	var wg sync.WaitGroup
-	for i := 0; i < workers; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for media := range jobs {
-				if ctx.Err() != nil || s.tasks.IsCancelledContext(ctx, taskID) {
-					continue
-				}
-				ok, err := s.identifyOne(ctx, media, retry)
-				results <- shareIdentifyOutcome{media: media, ok: ok, err: err}
-			}
-		}()
-	}
-	go func() {
-		defer close(results)
-		defer wg.Wait()
-		defer close(jobs)
-		for _, media := range items {
-			select {
-			case jobs <- media:
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
-	return results
+	skip := func() bool { return s.tasks.IsCancelledContext(ctx, taskID) }
+	return runBoundedWorkers(ctx, items, workers, skip, func(media domain.ShareMedia) shareIdentifyOutcome {
+		ok, err := s.identifyOne(ctx, media, retry)
+		return shareIdentifyOutcome{media: media, ok: ok, err: err}
+	})
 }
 
 // batchIdentifyProgress 汇总批量识别计数，并把进度与步骤状态写入任务中心。

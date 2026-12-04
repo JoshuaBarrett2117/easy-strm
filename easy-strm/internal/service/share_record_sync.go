@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -73,6 +72,7 @@ func (s *ShareRecordService) StartRecordSync(ctx context.Context, recordID int) 
 }
 
 // StartBatchSync 创建分享文件同步任务，不同分享共用并发预算，同一分享串行扫描。
+// 同一组分享（忽略顺序与重复）已有活动任务时复用该任务。
 func (s *ShareRecordService) StartBatchSync(ctx context.Context, recordIDs []int) (string, error) {
 	if len(recordIDs) == 0 {
 		return "", fmt.Errorf("请至少选择一个分享")
@@ -80,19 +80,10 @@ func (s *ShareRecordService) StartBatchSync(ctx context.Context, recordIDs []int
 	if s.tasks == nil {
 		return "", fmt.Errorf("任务服务未初始化")
 	}
-	// 规范化集合，让单条、批量、乱序及重复 ID 的同一请求复用活动任务。
-	recordIDs = append([]int(nil), recordIDs...)
-	sort.Ints(recordIDs)
-	unique := recordIDs[:0]
-	for _, id := range recordIDs {
-		if id <= 0 {
-			return "", fmt.Errorf("分享ID无效")
-		}
-		if len(unique) == 0 || unique[len(unique)-1] != id {
-			unique = append(unique, id)
-		}
+	recordIDs, err := normalizeShareIDs(recordIDs)
+	if err != nil {
+		return "", err
 	}
-	recordIDs = unique
 	key := "sync:" + fmt.Sprint(recordIDs)
 	settings, err := s.GetTaskSettings()
 	if err != nil {
@@ -114,93 +105,118 @@ func (s *ShareRecordService) StartBatchSync(ctx context.Context, recordIDs []int
 	_ = s.tasks.UpdateMetadataContext(batchCtx, taskID, map[string]interface{}{"record_ids": recordIDs, "phase": "准备同步"})
 	go func() {
 		defer s.Coordinator().finishRequest(key, taskID)
-		taskCtx, cancel := newShareTaskContext(batchCtx, settings.TimeoutMinutes)
-		defer cancel()
-		defer s.tasks.RemoveCancel(taskID)
-		s.tasks.RegisterCancel(taskID, cancel)
-		_ = s.tasks.UpdateStatusContext(taskCtx, taskID, "running")
-		success, failed, files, skipped := 0, 0, 0, 0
-		syncedRecordIDs := make([]int, 0, len(recordIDs))
-		processedRecordIDs := make([]int, 0, len(recordIDs))
-		type syncResult struct {
-			id, count, masked int
-			err               error
-		}
-		jobs := make(chan int)
-		results := make(chan syncResult, len(recordIDs))
-		var wg sync.WaitGroup
-		workers := settings.SyncWorkers
-		if workers > len(recordIDs) {
-			workers = len(recordIDs)
-		}
-		if workers < 1 {
-			workers = 1
-		}
-		for i := 0; i < workers; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for id := range jobs {
-					if taskCtx.Err() != nil || s.tasks.IsCancelledContext(taskCtx, taskID) {
-						continue
-					}
-					count, masked, err := s.SyncShareFiles(taskCtx, id)
-					results <- syncResult{id: id, count: count, masked: masked, err: err}
-				}
-			}()
-		}
-		go func() {
-			defer close(results)
-			defer wg.Wait()
-			for _, id := range recordIDs {
-				select {
-				case jobs <- id:
-				case <-taskCtx.Done():
-					close(jobs)
-					return
-				}
-			}
-			close(jobs)
-		}()
-		processed := 0
-		for result := range results {
-			processed++
-			recordID := result.id
-			processedRecordIDs = append(processedRecordIDs, recordID)
-			_ = s.tasks.UpdateMetadataContext(taskCtx, taskID, map[string]interface{}{"phase": "同步分享文件", "current_share_id": recordID, "current_index": processed, "total_shares": len(recordIDs), "worker_count": workers})
-			if len(recordIDs) == 1 {
-				_ = s.tasks.UpdateMetadataContext(taskCtx, taskID, map[string]interface{}{"share_id": recordID, "file_count": result.count, "masked_directories": result.masked})
-			}
-			if errors.Is(result.err, ErrShareUnitSkipped) || errors.Is(result.err, sql.ErrNoRows) {
-				skipped++
-			} else if result.err != nil {
-				logger.WithContext(taskCtx, "share_sync").Log(logger.ERROR, "分享同步失败", logger.Fields{"share_id": recordID}, result.err)
-				if len(recordIDs) == 1 {
-					_ = s.tasks.SetErrorContext(taskCtx, taskID, result.err.Error())
-					return
-				}
-				failed++
-			} else {
-				success++
-				files += result.count
-				syncedRecordIDs = append(syncedRecordIDs, recordID)
-			}
-			_ = s.tasks.UpdateProgressContext(taskCtx, taskID, len(recordIDs), processed, success, failed)
-			_ = s.tasks.UpdateMetadataContext(taskCtx, taskID, map[string]interface{}{"phase": "同步分享文件", "current_share_id": recordID, "current_index": processed, "total_shares": len(recordIDs), "worker_count": workers, "record_ids": recordIDs, "processed_share_ids": processedRecordIDs, "synced_share_ids": syncedRecordIDs})
-		}
-		if taskCtx.Err() != nil {
-			s.finishShareTaskContext(taskCtx, taskID, taskCtx.Err(), settings.TimeoutMinutes)
-			return
-		}
-		sort.Ints(syncedRecordIDs)
-		_ = s.tasks.UpdateMetadataContext(taskCtx, taskID, map[string]interface{}{"phase": "同步完成", "total_shares": len(recordIDs), "synced_shares": success, "synced_share_ids": syncedRecordIDs, "failed_shares": failed, "skipped": skipped, "file_count": files})
-		if failed > 0 {
-			_ = s.tasks.SetErrorContext(taskCtx, taskID, fmt.Sprintf("同步完成，但有 %d 个分享失败", failed))
-			return
-		}
-		_ = s.tasks.UpdateStatusContext(taskCtx, taskID, "completed")
+		s.runBatchSync(batchCtx, taskID, recordIDs, settings)
 	}()
 	return taskID, nil
+}
+
+// normalizeShareIDs 排序去重，让单条、批量、乱序及重复 ID 的同一请求复用活动任务。
+func normalizeShareIDs(recordIDs []int) ([]int, error) {
+	sorted := append([]int(nil), recordIDs...)
+	sort.Ints(sorted)
+	unique := sorted[:0]
+	for _, id := range sorted {
+		if id <= 0 {
+			return nil, fmt.Errorf("分享ID无效")
+		}
+		if len(unique) == 0 || unique[len(unique)-1] != id {
+			unique = append(unique, id)
+		}
+	}
+	return unique, nil
+}
+
+// shareSyncOutcome 是单个分享的同步结果。
+type shareSyncOutcome struct {
+	id, count, masked int
+	err               error
+}
+
+func (s *ShareRecordService) runBatchSync(batchCtx context.Context, taskID string, recordIDs []int, settings ShareTaskSettings) {
+	ctx, cancel := newShareTaskContext(batchCtx, settings.TimeoutMinutes)
+	defer cancel()
+	defer s.tasks.RemoveCancel(taskID)
+	s.tasks.RegisterCancel(taskID, cancel)
+	_ = s.tasks.UpdateStatusContext(ctx, taskID, "running")
+
+	workers := boundedWorkerCount(settings.SyncWorkers, len(recordIDs))
+	progress := &batchSyncProgress{tasks: s.tasks, taskID: taskID, recordIDs: recordIDs, workers: workers,
+		synced: make([]int, 0, len(recordIDs)), processedIDs: make([]int, 0, len(recordIDs))}
+	skip := func() bool { return s.tasks.IsCancelledContext(ctx, taskID) }
+	outcomes := runBoundedWorkers(ctx, recordIDs, workers, skip, func(id int) shareSyncOutcome {
+		count, masked, err := s.SyncShareFiles(ctx, id)
+		return shareSyncOutcome{id: id, count: count, masked: masked, err: err}
+	})
+	for outcome := range outcomes {
+		if stop := progress.record(ctx, outcome); stop {
+			return
+		}
+	}
+	if ctx.Err() != nil {
+		s.finishShareTaskContext(ctx, taskID, ctx.Err(), settings.TimeoutMinutes)
+		return
+	}
+	progress.finish(ctx)
+}
+
+// batchSyncProgress 汇总批量同步计数，并把每个分享的进度写入任务中心。
+type batchSyncProgress struct {
+	tasks                           *TaskService
+	taskID                          string
+	recordIDs                       []int
+	workers                         int
+	processed                       int
+	success, failed, files, skipped int
+	synced, processedIDs            []int
+}
+
+// record 记录一个分享的结果；单分享任务失败时直接标记任务失败并返回 stop=true。
+func (p *batchSyncProgress) record(ctx context.Context, outcome shareSyncOutcome) (stop bool) {
+	p.processed++
+	p.processedIDs = append(p.processedIDs, outcome.id)
+	single := len(p.recordIDs) == 1
+	_ = p.tasks.UpdateMetadataContext(ctx, p.taskID, p.currentMetadata(outcome.id, nil))
+	if single {
+		_ = p.tasks.UpdateMetadataContext(ctx, p.taskID, map[string]interface{}{"share_id": outcome.id, "file_count": outcome.count, "masked_directories": outcome.masked})
+	}
+	switch {
+	case errors.Is(outcome.err, ErrShareUnitSkipped) || errors.Is(outcome.err, sql.ErrNoRows):
+		p.skipped++
+	case outcome.err != nil:
+		logger.WithContext(ctx, "share_sync").Log(logger.ERROR, "分享同步失败", logger.Fields{"share_id": outcome.id}, outcome.err)
+		if single {
+			_ = p.tasks.SetErrorContext(ctx, p.taskID, outcome.err.Error())
+			return true
+		}
+		p.failed++
+	default:
+		p.success++
+		p.files += outcome.count
+		p.synced = append(p.synced, outcome.id)
+	}
+	_ = p.tasks.UpdateProgressContext(ctx, p.taskID, len(p.recordIDs), p.processed, p.success, p.failed)
+	_ = p.tasks.UpdateMetadataContext(ctx, p.taskID, p.currentMetadata(outcome.id, map[string]interface{}{
+		"record_ids": p.recordIDs, "processed_share_ids": p.processedIDs, "synced_share_ids": p.synced,
+	}))
+	return false
+}
+
+func (p *batchSyncProgress) currentMetadata(shareID int, extra map[string]interface{}) map[string]interface{} {
+	metadata := map[string]interface{}{"phase": "同步分享文件", "current_share_id": shareID, "current_index": p.processed, "total_shares": len(p.recordIDs), "worker_count": p.workers}
+	for key, value := range extra {
+		metadata[key] = value
+	}
+	return metadata
+}
+
+func (p *batchSyncProgress) finish(ctx context.Context) {
+	sort.Ints(p.synced)
+	_ = p.tasks.UpdateMetadataContext(ctx, p.taskID, map[string]interface{}{"phase": "同步完成", "total_shares": len(p.recordIDs), "synced_shares": p.success, "synced_share_ids": p.synced, "failed_shares": p.failed, "skipped": p.skipped, "file_count": p.files})
+	if p.failed > 0 {
+		_ = p.tasks.SetErrorContext(ctx, p.taskID, fmt.Sprintf("同步完成，但有 %d 个分享失败", p.failed))
+		return
+	}
+	_ = p.tasks.UpdateStatusContext(ctx, p.taskID, "completed")
 }
 
 // RetryBatchSyncTaskContext 重新派发同步任务时保留 HTTP 入口标识，仍只继续未完成分享。
