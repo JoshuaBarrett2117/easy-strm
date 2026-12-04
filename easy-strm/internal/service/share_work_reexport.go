@@ -262,108 +262,189 @@ func (runner *shareWorkReexportRunner) cancelled(ctx context.Context, id string)
 	return nil
 }
 
+// reexportMetadata 在锁定全部相关分享、文件、映射与路径后，校验选择与磁盘文件均未变化，再原子改写元数据。
 func (runner *shareWorkReexportRunner) reexportMetadata(ctx context.Context, request domain.ShareWorkReexportRequest, id string, store shareWorkReexportStore, fingerprint string, prepared [][]domain.ShareWorkReexportSelection, sources map[string]domain.ShareStrmSource, output *StrmOutput) error {
-	targets := []dao.WorkReexportTarget{}
-	snapshots := []workReexportFile{}
-	resources := []shareResource{}
-	shares := []int{}
-	for _, values := range prepared {
-		for _, value := range values {
-			source := sources[value.Selection.ItemKey]
-			filename, err := NormalizeStrmOutputPath(filepath.Join(output.Root, value.Selection.RelativePath))
-			if err != nil || !output.contains(filename) {
-				return errors.Join(err, dao.ErrShareExportChanged)
-			}
-			file, err := readWorkReexportFile(filename)
-			if err != nil {
-				return err
-			}
-			targets = append(targets, dao.WorkReexportTarget{Selection: value.Selection, Source: source, URLMappingID: file.mapping})
-			snapshots = append(snapshots, file)
-			entry, err := domain.BuildShareStrmEntry(source)
-			if err != nil {
-				return err
-			}
-			shares = append(shares, source.ShareID)
-			resources = append(resources, shareResource{key: shareKey(source.ShareID)}, shareResource{key: fmt.Sprintf("share-config:%d", source.ShareID)}, shareResource{key: fileKey(source.ID), exclusive: true}, shareResource{key: "mapping-code:" + entry.ShareCode}, shareResource{key: "mapping:" + entry.ID, exclusive: true}, shareResource{key: "mapping:" + file.mapping, exclusive: true}, shareResource{key: "identity:" + value.Selection.ItemKey, exclusive: true}, shareResource{key: "path:" + filename, exclusive: true})
-		}
+	job := &workReexportMetadataJob{runner: runner, request: request, id: id, store: store, fingerprint: fingerprint, prepared: prepared, sources: sources}
+	plan, err := job.plan(output)
+	if err != nil {
+		return err
 	}
-	release, err := runner.exporter.Coordinator().acquire(ctx, shares, resources...)
+	release, err := runner.exporter.Coordinator().acquire(ctx, plan.shares, plan.resources...)
 	if err != nil {
 		return err
 	}
 	defer release()
-	for _, snapshot := range snapshots {
-		unlock, err := output.Store.LockPath(ctx, snapshot.path)
-		if err != nil {
-			return err
-		}
-		defer unlock()
+	unlock, err := lockWorkReexportPaths(ctx, output, plan.snapshots)
+	defer unlock()
+	if err != nil {
+		return err
 	}
-	guard := func(ctx context.Context) error {
-		if err := runner.cancelled(ctx, id); err != nil {
-			return err
-		}
-		latest, err := runner.input(ctx, request)
-		if err != nil {
-			return err
-		}
-		current, err := shareExportFingerprint(latest)
-		if err != nil || current != fingerprint {
-			return errors.Join(err, dao.ErrShareExportChanged)
-		}
-		for workIndex, expectedWork := range prepared {
-			values, err := store.WorkReexportSelections(ctx, request.WorkKeys[workIndex])
-			if err != nil {
-				return err
-			}
-			if len(values) != len(expectedWork) {
-				return dao.ErrShareExportChanged
-			}
-			for index, value := range values {
-				value.Selection.ExportedRevision = expectedWork[index].Selection.ExportedRevision
-				if !reflect.DeepEqual(value, expectedWork[index]) {
-					return dao.ErrShareExportChanged
-				}
-				fresh, err := store.GetStrmSource(ctx, value.SourceID)
-				if err != nil {
-					return err
-				}
-				if !reflect.DeepEqual(fresh, sources[value.Selection.ItemKey]) {
-					return dao.ErrShareExportChanged
-				}
-			}
-		}
-		return nil
-	}
-	if err := guard(ctx); err != nil {
+	if err := job.ensureSelectionsUnchanged(ctx); err != nil {
 		return err
 	}
 	verify := func(ctx context.Context, receipts []dao.WorkReexportReceipt) error {
-		if err := guard(ctx); err != nil {
+		if err := job.ensureSelectionsUnchanged(ctx); err != nil {
 			return err
 		}
-		for index, receipt := range receipts {
-			file, err := readWorkReexportFile(snapshots[index].path)
-			if err != nil {
-				return err
-			}
-			if !os.SameFile(file.info, snapshots[index].info) || !file.info.ModTime().Equal(snapshots[index].info.ModTime()) || file.info.Mode() != snapshots[index].info.Mode() || !bytes.Equal(file.content, snapshots[index].content) || receipt.State.Path != file.path || receipt.State.Content != fmt.Sprintf("%x", sha256.Sum256(append([]byte(file.path+"\x00"), file.content...))) {
-				return fmt.Errorf("文件与旧 state 凭证不一致 export_key=%q：%w", receipt.State.Key, dao.ErrShareExportChanged)
-			}
-			if !sameWorkReexportFile(receipt.Mapping, receipt.Entry) || !sameWorkReexportFile(receipt.URLMapping, receipt.Entry) || receipt.URLMapping.ID != file.mapping {
-				return fmt.Errorf("旧 URL / mapping 与选中候选不是同一分享文件 export_key=%q：%w", receipt.State.Key, dao.ErrShareExportChanged)
-			}
-		}
-		return nil
+		return verifyWorkReexportReceipts(receipts, plan.snapshots)
 	}
-	if err = output.Store.WorkReexportMetadata(ctx, output.Root, request.WorkKeys, request.ExpectedConfigRevision, id, targets, verify); err != nil {
+	if err := output.Store.WorkReexportMetadata(ctx, output.Root, request.WorkKeys, request.ExpectedConfigRevision, id, plan.targets, verify); err != nil {
 		return err
 	}
-	for _, target := range targets {
+	for _, target := range plan.targets {
 		output.Seen[target.Selection.ItemKey] = true
 	}
 	return nil
+}
+
+// workReexportMetadataJob 承载一次元数据重导所需的请求、预期选择与来源快照。
+type workReexportMetadataJob struct {
+	runner      *shareWorkReexportRunner
+	request     domain.ShareWorkReexportRequest
+	id          string
+	store       shareWorkReexportStore
+	fingerprint string
+	prepared    [][]domain.ShareWorkReexportSelection
+	sources     map[string]domain.ShareStrmSource
+}
+
+// workReexportPlan 是重导目标、磁盘文件快照及需要协调的锁。
+type workReexportPlan struct {
+	targets   []dao.WorkReexportTarget
+	snapshots []workReexportFile
+	resources []shareResource
+	shares    []int
+}
+
+func (job *workReexportMetadataJob) plan(output *StrmOutput) (workReexportPlan, error) {
+	plan := workReexportPlan{targets: []dao.WorkReexportTarget{}, snapshots: []workReexportFile{}, resources: []shareResource{}, shares: []int{}}
+	for _, values := range job.prepared {
+		for _, value := range values {
+			source := job.sources[value.Selection.ItemKey]
+			filename, err := NormalizeStrmOutputPath(filepath.Join(output.Root, value.Selection.RelativePath))
+			if err != nil || !output.contains(filename) {
+				return plan, errors.Join(err, dao.ErrShareExportChanged)
+			}
+			file, err := readWorkReexportFile(filename)
+			if err != nil {
+				return plan, err
+			}
+			plan.targets = append(plan.targets, dao.WorkReexportTarget{Selection: value.Selection, Source: source, URLMappingID: file.mapping})
+			plan.snapshots = append(plan.snapshots, file)
+			entry, err := domain.BuildShareStrmEntry(source)
+			if err != nil {
+				return plan, err
+			}
+			plan.shares = append(plan.shares, source.ShareID)
+			plan.resources = append(plan.resources, workReexportLockResources(source, entry, file, value.Selection.ItemKey, filename)...)
+		}
+	}
+	return plan, nil
+}
+
+func workReexportLockResources(source domain.ShareStrmSource, entry domain.ShareStrmEntry, file workReexportFile, itemKey, filename string) []shareResource {
+	return []shareResource{
+		{key: shareKey(source.ShareID)},
+		{key: fmt.Sprintf("share-config:%d", source.ShareID)},
+		{key: fileKey(source.ID), exclusive: true},
+		{key: "mapping-code:" + entry.ShareCode},
+		{key: "mapping:" + entry.ID, exclusive: true},
+		{key: "mapping:" + file.mapping, exclusive: true},
+		{key: "identity:" + itemKey, exclusive: true},
+		{key: "path:" + filename, exclusive: true},
+	}
+}
+
+// lockWorkReexportPaths 依次锁定各文件路径；返回的 unlock 总是可调用，释放已获得的全部路径锁。
+func lockWorkReexportPaths(ctx context.Context, output *StrmOutput, snapshots []workReexportFile) (func(), error) {
+	unlocks := []func(){}
+	unlockAll := func() {
+		for index := len(unlocks) - 1; index >= 0; index-- {
+			unlocks[index]()
+		}
+	}
+	for _, snapshot := range snapshots {
+		unlock, err := output.Store.LockPath(ctx, snapshot.path)
+		if err != nil {
+			return unlockAll, err
+		}
+		unlocks = append(unlocks, unlock)
+	}
+	return unlockAll, nil
+}
+
+// ensureSelectionsUnchanged 确认任务未取消、导出配置指纹未变，且每个作品的选择与来源仍与预期完全一致。
+func (job *workReexportMetadataJob) ensureSelectionsUnchanged(ctx context.Context) error {
+	if err := job.runner.cancelled(ctx, job.id); err != nil {
+		return err
+	}
+	latest, err := job.runner.input(ctx, job.request)
+	if err != nil {
+		return err
+	}
+	current, err := shareExportFingerprint(latest)
+	if err != nil || current != job.fingerprint {
+		return errors.Join(err, dao.ErrShareExportChanged)
+	}
+	for workIndex, expected := range job.prepared {
+		if err := job.ensureWorkUnchanged(ctx, job.request.WorkKeys[workIndex], expected); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (job *workReexportMetadataJob) ensureWorkUnchanged(ctx context.Context, workKey string, expected []domain.ShareWorkReexportSelection) error {
+	values, err := job.store.WorkReexportSelections(ctx, workKey)
+	if err != nil {
+		return err
+	}
+	if len(values) != len(expected) {
+		return dao.ErrShareExportChanged
+	}
+	for index, value := range values {
+		value.Selection.ExportedRevision = expected[index].Selection.ExportedRevision
+		if !reflect.DeepEqual(value, expected[index]) {
+			return dao.ErrShareExportChanged
+		}
+		fresh, err := job.store.GetStrmSource(ctx, value.SourceID)
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(fresh, job.sources[value.Selection.ItemKey]) {
+			return dao.ErrShareExportChanged
+		}
+	}
+	return nil
+}
+
+// verifyWorkReexportReceipts 确认磁盘文件与旧 state 凭证一致，且旧 URL、mapping 指向同一分享文件。
+func verifyWorkReexportReceipts(receipts []dao.WorkReexportReceipt, snapshots []workReexportFile) error {
+	for index, receipt := range receipts {
+		file, err := readWorkReexportFile(snapshots[index].path)
+		if err != nil {
+			return err
+		}
+		if !file.unchangedSince(snapshots[index]) || !receiptMatchesFile(receipt, file) {
+			return fmt.Errorf("文件与旧 state 凭证不一致 export_key=%q：%w", receipt.State.Key, dao.ErrShareExportChanged)
+		}
+		if !sameWorkReexportFile(receipt.Mapping, receipt.Entry) || !sameWorkReexportFile(receipt.URLMapping, receipt.Entry) || receipt.URLMapping.ID != file.mapping {
+			return fmt.Errorf("旧 URL / mapping 与选中候选不是同一分享文件 export_key=%q：%w", receipt.State.Key, dao.ErrShareExportChanged)
+		}
+	}
+	return nil
+}
+
+// unchangedSince 判断文件身份、修改时间、权限与内容均与快照一致。
+func (file workReexportFile) unchangedSince(snapshot workReexportFile) bool {
+	return os.SameFile(file.info, snapshot.info) && file.info.ModTime().Equal(snapshot.info.ModTime()) &&
+		file.info.Mode() == snapshot.info.Mode() && bytes.Equal(file.content, snapshot.content)
+}
+
+// receiptMatchesFile 判断 state 凭证记录的路径与内容摘要与当前文件一致。
+func receiptMatchesFile(receipt dao.WorkReexportReceipt, file workReexportFile) bool {
+	digest := fmt.Sprintf("%x", sha256.Sum256(append([]byte(file.path+"\x00"), file.content...)))
+	return receipt.State.Path == file.path && receipt.State.Content == digest
 }
 
 type workReexportFile struct {
