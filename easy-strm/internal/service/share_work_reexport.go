@@ -184,64 +184,100 @@ func (runner *shareWorkReexportRunner) run(ctx context.Context, request domain.S
 			result.GlobalInvalidAfter = &after
 		}
 	}()
-	prepared := make([][]domain.ShareWorkReexportSelection, len(request.WorkKeys))
-	entries := []domain.ShareStrmEntry{}
-	selections := []domain.ShareSelection{}
-	sources := map[string]domain.ShareStrmSource{}
-	paths := map[string]bool{}
+	selected, err := runner.collectSelections(ctx, store, request, id, &result)
+	if err != nil {
+		return result, err
+	}
+	if err = counts.WorkReexportPreflight(ctx, output.Root, request.WorkKeys, selected.entries, selected.selections); err != nil {
+		return result, err
+	}
+	setWorkStatus(&result, "running", nil)
+	if err = persist(ctx); err != nil {
+		return result, err
+	}
+	if err = runner.reexportMetadata(ctx, request, id, store, fingerprint, selected.prepared, selected.sources, output); err != nil {
+		setWorkStatus(&result, "failed", err)
+		return result, err
+	}
+	recordCompletedWorks(&result, selected.prepared)
+	return result, runner.cancelled(ctx, id)
+}
+
+// reexportSelections 是按作品读取并校验后的选择、来源及其播放条目。
+type reexportSelections struct {
+	prepared   [][]domain.ShareWorkReexportSelection
+	entries    []domain.ShareStrmEntry
+	selections []domain.ShareSelection
+	sources    map[string]domain.ShareStrmSource
+	paths      map[string]bool
+}
+
+// collectSelections 读取每个作品的选择行并逐行校验；超出上限、无选择或路径冲突时拒绝，禁止回退扫描。
+func (runner *shareWorkReexportRunner) collectSelections(ctx context.Context, store shareWorkReexportStore, request domain.ShareWorkReexportRequest, id string, result *domain.ShareWorkReexportResult) (reexportSelections, error) {
+	selected := reexportSelections{
+		prepared: make([][]domain.ShareWorkReexportSelection, len(request.WorkKeys)),
+		entries:  []domain.ShareStrmEntry{}, selections: []domain.ShareSelection{},
+		sources: map[string]domain.ShareStrmSource{}, paths: map[string]bool{},
+	}
 	for index, work := range request.WorkKeys {
-		if err = runner.cancelled(ctx, id); err != nil {
-			return result, err
+		if err := runner.cancelled(ctx, id); err != nil {
+			return selected, err
 		}
-		values, readErr := store.WorkReexportSelections(ctx, work)
-		if readErr != nil {
-			return result, readErr
+		values, err := store.WorkReexportSelections(ctx, work)
+		if err != nil {
+			return selected, err
 		}
 		result.Works = append(result.Works, domain.ShareWorkReexportWorkResult{WorkKey: work, SelectionRows: len(values), Status: "pending"})
 		result.SelectionRows += len(values)
 		if len(values) == 0 || result.SelectionRows > domain.ShareWorkReexportMaxSelections {
-			return result, fmt.Errorf("作品 %s 无选择行或请求超过 %d 行上限，禁止回退扫描", work, domain.ShareWorkReexportMaxSelections)
+			return selected, fmt.Errorf("作品 %s 无选择行或请求超过 %d 行上限，禁止回退扫描", work, domain.ShareWorkReexportMaxSelections)
 		}
 		for _, value := range values {
-			if value.Selection.SourceKind == "strm115" {
-				return result, domain.ErrStrm115MetadataUnsupported
+			if err := selected.add(ctx, store, work, value); err != nil {
+				return selected, err
 			}
-			source, sourceErr := store.GetStrmSource(ctx, value.SourceID)
-			if sourceErr != nil {
-				return result, sourceErr
-			}
-			if err = validateWorkReexportSelection(work, value, source); err != nil {
-				return result, err
-			}
-			entry, entryErr := domain.BuildShareStrmEntry(source)
-			if entryErr != nil {
-				return result, entryErr
-			}
-			entries = append(entries, entry)
-			selections = append(selections, value.Selection)
-			if paths[value.Selection.RelativePath] {
-				return result, fmt.Errorf("请求中多个选择共享同一稳定路径，禁止覆盖")
-			}
-			paths[value.Selection.RelativePath] = true
-			sources[value.Selection.ItemKey] = source
 		}
-		prepared[index] = values
+		selected.prepared[index] = values
 	}
-	if err = counts.WorkReexportPreflight(ctx, output.Root, request.WorkKeys, entries, selections); err != nil {
-		return result, err
+	return selected, nil
+}
+
+func (selected *reexportSelections) add(ctx context.Context, store shareWorkReexportStore, work string, value domain.ShareWorkReexportSelection) error {
+	if value.Selection.SourceKind == "strm115" {
+		return domain.ErrStrm115MetadataUnsupported
 	}
+	source, err := store.GetStrmSource(ctx, value.SourceID)
+	if err != nil {
+		return err
+	}
+	if err := validateWorkReexportSelection(work, value, source); err != nil {
+		return err
+	}
+	entry, err := domain.BuildShareStrmEntry(source)
+	if err != nil {
+		return err
+	}
+	selected.entries = append(selected.entries, entry)
+	selected.selections = append(selected.selections, value.Selection)
+	if selected.paths[value.Selection.RelativePath] {
+		return fmt.Errorf("请求中多个选择共享同一稳定路径，禁止覆盖")
+	}
+	selected.paths[value.Selection.RelativePath] = true
+	selected.sources[value.Selection.ItemKey] = source
+	return nil
+}
+
+// setWorkStatus 把全部作品置为同一状态；err 非空时同时记录错误。
+func setWorkStatus(result *domain.ShareWorkReexportResult, status string, err error) {
 	for index := range result.Works {
-		result.Works[index].Status = "running"
-	}
-	if err = persist(ctx); err != nil {
-		return result, err
-	}
-	if err = runner.reexportMetadata(ctx, request, id, store, fingerprint, prepared, sources, output); err != nil {
-		for index := range result.Works {
-			result.Works[index].Status, result.Works[index].Error = "failed", err.Error()
+		result.Works[index].Status = status
+		if err != nil {
+			result.Works[index].Error = err.Error()
 		}
-		return result, err
 	}
+}
+
+func recordCompletedWorks(result *domain.ShareWorkReexportResult, prepared [][]domain.ShareWorkReexportSelection) {
 	for index, values := range prepared {
 		workResult := &result.Works[index]
 		workResult.Status, workResult.ProcessedRows = "completed", len(values)
@@ -249,7 +285,6 @@ func (runner *shareWorkReexportRunner) run(ctx context.Context, request domain.S
 		result.ProcessedWorks = append(result.ProcessedWorks, workResult.WorkKey)
 		result.ProcessedWorkCount++
 	}
-	return result, runner.cancelled(ctx, id)
 }
 
 func (runner *shareWorkReexportRunner) cancelled(ctx context.Context, id string) error {
