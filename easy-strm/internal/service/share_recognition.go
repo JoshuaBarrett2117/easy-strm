@@ -457,107 +457,140 @@ func (s *TmdbService) identifyShareWithAssistUncached(ctx context.Context, filen
 		result.Message = "集合目录不是单部媒体，已跳过"
 		return result, nil
 	}
-	if forcedType == "movie" || forcedType == "tv" {
+	if isExplicitMediaType(forcedType) {
 		q.MediaType = forcedType
 	}
-	if q.TmdbID > 0 && (q.MediaType == "tv" || q.MediaType == "movie") {
-		var detail map[string]interface{}
-		var err error
-		if q.MediaType == "tv" {
-			detail, err = s.shareTVDetail(ctx, q.TmdbID)
-		} else {
-			detail, err = s.getMovieDetailContext(ctx, q.TmdbID)
-		}
-		if err != nil {
-			return nil, err
-		}
-		id, _ := detail["id"].(float64)
-		if int(id) != q.TmdbID {
-			return nil, fmt.Errorf("TMDB详情ID与文件名标记不一致")
-		}
-		titleKey, originalKey, dateKey := "title", "original_title", "release_date"
-		if q.MediaType == "tv" {
-			titleKey, originalKey, dateKey = "name", "original_name", "first_air_date"
-		}
-		result.Title, _ = detail[titleKey].(string)
-		if result.Title == "" {
-			return nil, fmt.Errorf("TMDB详情缺少标题")
-		}
-		result.OriginalTitle, _ = detail[originalKey].(string)
-		date, _ := detail[dateKey].(string)
-		result.Year = shareDateYear(date)
-		poster, _ := detail["poster_path"].(string)
-		result.PosterPath = s.getImageURL(poster)
-		result.TmdbID = q.TmdbID
-		result.MediaType = q.MediaType
-		result.MetadataSource = "tmdb"
-		result.Success = true
-		result.RecognitionMethod = "source"
-		result.Message = "通过文件名中的TMDB ID获取详情"
-		return result, nil
-	}
-	usedAI := false
-	aiScene := ""
-	aiMessage := ""
-	assist := func(scene string) {
-		if s.aiRecognition == nil || usedAI {
-			return
-		}
-		hint, called, err := s.aiRecognition.Assist(ctx, filename, scene)
-		usedAI = usedAI || called
-		if called {
-			aiScene = scene
-		}
-		if err != nil {
-			aiMessage = "；ai_request_failed：" + err.Error()
-			return
-		}
-		if hint != nil {
-			result.QueryBeforeAI = append([]string(nil), q.Titles...)
-			result.AIHint = cloneRecognitionHint(hint)
-			q.Titles = appendImportCandidate(q.Titles, hint.Title)
-			q.Titles = appendImportCandidate(q.Titles, hint.OriginalTitle)
-			result.QueryAfterAI = append([]string(nil), q.Titles...)
-			if q.SeasonYear == 0 && (q.Year == 0 || q.YearFromDirectory && q.YearSource != "work_directory" || q.YearSource == "season_directory") && hint.Year > 0 {
-				q.Year = hint.Year
-				q.YearSource = "ai"
-				q.YearFromDirectory = false
-			}
-			if q.MediaType == "unknown" && forcedType != "movie" && forcedType != "tv" {
-				q.MediaType = hint.MediaType
-			}
-		}
+	if q.TmdbID > 0 && isExplicitMediaType(q.MediaType) {
+		return s.identifyByMarkedTmdbID(ctx, q, result)
 	}
 	// 先完成规则、双类型检索和官方别名核验，成功时不触发AI。
 	best, err := s.searchShareQuery(ctx, q, source)
 	if err != nil {
 		return nil, err
 	}
-	if best == nil && !usedAI {
-		// 场景配置仍然生效，但统一在常规识别失败后触发，单次最多请求一次。
-		if q.Complex {
-			assist("complex_title")
-		}
-		if q.MediaType == "unknown" {
-			assist("uncertain_type")
-		}
-		assist("no_match")
-		if usedAI && aiMessage == "" {
-			best, err = s.searchShareQuery(ctx, q, source)
-			if err != nil {
-				return nil, err
-			}
+	ai := &shareAIAssist{service: s, filename: filename, forcedType: forcedType}
+	if best == nil {
+		if best, err = s.retryWithAIAssist(ctx, &q, result, ai, source); err != nil {
+			return nil, err
 		}
 	}
+	result.AIUsed, result.AIScene = ai.used, ai.scene
 	if best == nil {
 		result.MediaType = q.MediaType
 		result.Candidates = q.Evidence.candidates
-		result.Message = q.Evidence.reason() + aiMessage
-		result.AIUsed = usedAI
-		result.AIScene = aiScene
+		result.Message = q.Evidence.reason() + ai.failure
 		result.FailureReason = result.Message
 		return result, nil
 	}
+	applyMatchedShareResult(result, best, ai.used)
+	return result, nil
+}
+
+func isExplicitMediaType(mediaType string) bool {
+	return mediaType == "movie" || mediaType == "tv"
+}
+
+// identifyByMarkedTmdbID 文件名带 TMDB ID 时直接读取详情，并核对详情 ID 与标记一致。
+func (s *TmdbService) identifyByMarkedTmdbID(ctx context.Context, q ShareMediaQuery, result *domain.TmdbIdentifyResult) (*domain.TmdbIdentifyResult, error) {
+	var detail map[string]interface{}
+	var err error
+	if q.MediaType == "tv" {
+		detail, err = s.shareTVDetail(ctx, q.TmdbID)
+	} else {
+		detail, err = s.getMovieDetailContext(ctx, q.TmdbID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if id, _ := detail["id"].(float64); int(id) != q.TmdbID {
+		return nil, fmt.Errorf("TMDB详情ID与文件名标记不一致")
+	}
+	fields := titleFieldsFor(q.MediaType)
+	result.Title = stringField(detail, fields.title)
+	if result.Title == "" {
+		return nil, fmt.Errorf("TMDB详情缺少标题")
+	}
+	result.OriginalTitle = stringField(detail, fields.originalTitle)
+	result.Year = shareDateYear(stringField(detail, releaseDateField(q.MediaType)))
+	result.PosterPath = s.getImageURL(stringField(detail, "poster_path"))
+	result.TmdbID = q.TmdbID
+	result.MediaType = q.MediaType
+	result.MetadataSource = "tmdb"
+	result.Success = true
+	result.RecognitionMethod = "source"
+	result.Message = "通过文件名中的TMDB ID获取详情"
+	return result, nil
+}
+
+func releaseDateField(mediaType string) string {
+	if mediaType == tmdbMediaTypeTV {
+		return "first_air_date"
+	}
+	return "release_date"
+}
+
+// retryWithAIAssist 常规识别失败后按场景请求 AI（场景配置仍然生效，单次最多请求一次），获得提示后重新检索。
+func (s *TmdbService) retryWithAIAssist(ctx context.Context, q *ShareMediaQuery, result *domain.TmdbIdentifyResult, ai *shareAIAssist, source string) (*domain.TmdbSearchResult, error) {
+	if q.Complex {
+		ai.assist(ctx, "complex_title", q, result)
+	}
+	if q.MediaType == "unknown" {
+		ai.assist(ctx, "uncertain_type", q, result)
+	}
+	ai.assist(ctx, "no_match", q, result)
+	if !ai.used || ai.failure != "" {
+		return nil, nil
+	}
+	return s.searchShareQuery(ctx, *q, source)
+}
+
+// shareAIAssist 记录一次识别中 AI 辅助的调用情况：最多真正调用一次。
+type shareAIAssist struct {
+	service    *TmdbService
+	filename   string
+	forcedType string
+	used       bool
+	scene      string
+	failure    string
+}
+
+func (a *shareAIAssist) assist(ctx context.Context, scene string, q *ShareMediaQuery, result *domain.TmdbIdentifyResult) {
+	if a.service.aiRecognition == nil || a.used {
+		return
+	}
+	hint, called, err := a.service.aiRecognition.Assist(ctx, a.filename, scene)
+	if called {
+		a.used, a.scene = true, scene
+	}
+	if err != nil {
+		a.failure = "；ai_request_failed：" + err.Error()
+		return
+	}
+	if hint == nil {
+		return
+	}
+	result.QueryBeforeAI = append([]string(nil), q.Titles...)
+	result.AIHint = cloneRecognitionHint(hint)
+	q.Titles = appendImportCandidate(q.Titles, hint.Title)
+	q.Titles = appendImportCandidate(q.Titles, hint.OriginalTitle)
+	result.QueryAfterAI = append([]string(nil), q.Titles...)
+	if hint.Year > 0 && aiYearReplaceable(*q) {
+		q.Year, q.YearSource, q.YearFromDirectory = hint.Year, "ai", false
+	}
+	if q.MediaType == "unknown" && !isExplicitMediaType(a.forcedType) {
+		q.MediaType = hint.MediaType
+	}
+}
+
+// aiYearReplaceable 只有在没有可信年份时才采用 AI 年份：无年份、来自非作品目录或来自季目录，且没有季年份。
+func aiYearReplaceable(q ShareMediaQuery) bool {
+	if q.SeasonYear != 0 {
+		return false
+	}
+	return q.Year == 0 || q.YearFromDirectory && q.YearSource != "work_directory" || q.YearSource == "season_directory"
+}
+
+func applyMatchedShareResult(result *domain.TmdbIdentifyResult, best *domain.TmdbSearchResult, usedAI bool) {
 	result.Success = true
 	result.MediaType = best.MediaType
 	result.TmdbID = best.TmdbID
@@ -570,11 +603,8 @@ func (s *TmdbService) identifyShareWithAssistUncached(ctx context.Context, filen
 	result.MetadataProvider = best.MetadataProvider
 	result.Message = "标题和年份核验通过"
 	result.RecognitionMethod = "source"
-	result.AIUsed = usedAI
-	result.AIScene = aiScene
 	if usedAI {
 		result.Message += "（AI辅助）"
 		result.RecognitionMethod = "ai"
 	}
-	return result, nil
 }
