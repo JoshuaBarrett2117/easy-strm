@@ -1,0 +1,675 @@
+[
+  {
+    "input": "🔗 【115】大包：动漫 394部 14T\r\n[https://115cdn.com/s/test1?password=0000#](https://115cdn.com/s/test1?password=0000#)",
+    "preview": {
+      "records": [
+        {
+          "share_code": "test1",
+          "name": "动漫 394部 14T",
+          "url": "https://115.com/s/test1",
+          "password": "0000",
+          "names": [
+            "动漫 394部 14T"
+          ],
+          "passwords": [
+            "0000"
+          ],
+          "lines": [
+            2
+          ],
+          "warnings": []
+        }
+      ],
+      "duplicates": 0,
+      "ignored": []
+    }
+  },
+  {
+    "input": "整理好的圆盘 2.24PB：[https://115.com/s/test2?password=abcd#](https://115.com/s/test2?password=abcd#)",
+    "preview": {
+      "records": [
+        {
+          "share_code": "test2",
+          "name": "整理好的圆盘 2.24PB",
+          "url": "https://115.com/s/test2",
+          "password": "abcd",
+          "names": [
+            "整理好的圆盘 2.24PB"
+          ],
+          "passwords": [
+            "abcd"
+          ],
+          "lines": [
+            1
+          ],
+          "warnings": []
+        }
+      ],
+      "duplicates": 0,
+      "ignored": []
+    }
+  },
+  {
+    "input": "https://115.com/s/test3\n演唱会原盘 820T 永久有效\n访问码：5089\n复制这段内容，可在115App中直接打开！",
+    "preview": {
+      "records": [
+        {
+          "share_code": "test3",
+          "name": "演唱会原盘 820T 永久有效",
+          "url": "https://115.com/s/test3",
+          "password": "5089",
+          "names": [
+            "演唱会原盘 820T 永久有效"
+          ],
+          "passwords": [
+            "5089"
+          ],
+          "lines": [
+            1
+          ],
+          "warnings": []
+        }
+      ],
+      "duplicates": 0,
+      "ignored": []
+    }
+  },
+  {
+    "input": "/share.115.com/test4\n纪录片 21T\n访问码：n9f5",
+    "preview": {
+      "records": [
+        {
+          "share_code": "test4",
+          "name": "纪录片 21T",
+          "url": "https://115.com/s/test4",
+          "password": "n9f5",
+          "names": [
+            "纪录片 21T"
+          ],
+          "passwords": [
+            "n9f5"
+          ],
+          "lines": [
+            1
+          ],
+          "warnings": []
+        }
+      ],
+      "duplicates": 0,
+      "ignored": []
+    }
+  },
+  {
+    "input": "经典台剧 [https://115.com/s/test5#](https://115.com/s/test5#) faf5 4T 有效",
+    "preview": {
+      "records": [
+        {
+          "share_code": "test5",
+          "name": "经典台剧",
+          "url": "https://115.com/s/test5",
+          "password": "faf5",
+          "names": [
+            "经典台剧"
+          ],
+          "passwords": [
+            "faf5"
+          ],
+          "lines": [
+            1
+          ],
+          "warnings": []
+        }
+      ],
+      "duplicates": 0,
+      "ignored": []
+    }
+  },
+  {
+    "input": "https://115cdn.com/s/test6?password=9527#\n2025年电影更新至9月 6.6T\nhttps://115.com/u/promo",
+    "preview": {
+      "records": [
+        {
+          "share_code": "test6",
+          "name": "2025年电影更新至9月 6.6T",
+          "url": "https://115.com/s/test6",
+          "password": "9527",
+          "names": [
+            "2025年电影更新至9月 6.6T"
+          ],
+          "passwords": [
+            "9527"
+          ],
+          "lines": [
+            1
+          ],
+          "warnings": []
+        }
+      ],
+      "duplicates": 0,
+      "ignored": [
+        "第3行：https://115.com/u/promo"
+      ]
+    }
+  },
+  {
+    "input": "音乐 [https://115.com/s/test7?password=8888\u0026#](https://115.com/s/test7?password=8888\\\u0026#)\\",
+    "preview": {
+      "records": [
+        {
+          "share_code": "test7",
+          "name": "音乐",
+          "url": "https://115.com/s/test7",
+          "password": "8888",
+          "names": [
+            "音乐"
+          ],
+          "passwords": [
+            "8888"
+          ],
+          "lines": [
+            1
+          ],
+          "warnings": []
+        }
+      ],
+      "duplicates": 0,
+      "ignored": []
+    }
+  },
+  {
+    "input": "[周星驰] [原盘电影集 国粤语] https://share.115.com/test8?password=gd41#",
+    "preview": {
+      "records": [
+        {
+          "share_code": "test8",
+          "name": "[周星驰] [原盘电影集 国粤语]",
+          "url": "https://115.com/s/test8",
+          "password": "gd41",
+          "names": [
+            "[周星驰] [原盘电影集 国粤语]"
+          ],
+          "passwords": [
+            "gd41"
+          ],
+          "lines": [
+            1
+          ],
+          "warnings": []
+        }
+      ],
+      "duplicates": 0,
+      "ignored": []
+    }
+  },
+  {
+    "input": "[电影合集](https://115.com/s/test9) 密码：1111",
+    "preview": {
+      "records": [
+        {
+          "share_code": "test9",
+          "name": "电影合集",
+          "url": "https://115.com/s/test9",
+          "password": "1111",
+          "names": [
+            "电影合集"
+          ],
+          "passwords": [
+            "1111"
+          ],
+          "lines": [
+            1
+          ],
+          "warnings": []
+        }
+      ],
+      "duplicates": 0,
+      "ignored": []
+    }
+  },
+  {
+    "input": "宣传，全球顶级封装\n列表：\n电影一\nhttps://115.com/s/one?password=1111\n电影二\nhttps://115cdn.com/s/two?password=2222\n\nhttps://115.com/s/three\n电影三\n访问码：3333\n复制这段内容，可直接打开！\nhttps://115.com/s/four\n电影四\n访问码：4444\n复制这段内容，可直接打开！\n\n不同名称 https://share.115.com/one?password=9999\n电影二 https://115.com/s/two?password=2222#\nhttps://115.com/u/promotional\nhttps://115.com/s/unknown",
+    "preview": {
+      "records": [
+        {
+          "share_code": "one",
+          "name": "电影一",
+          "url": "https://115.com/s/one",
+          "password": "1111",
+          "names": [
+            "电影一",
+            "不同名称"
+          ],
+          "passwords": [
+            "1111",
+            "9999"
+          ],
+          "lines": [
+            4,
+            17
+          ],
+          "warnings": [
+            "同一分享有多个名称，请选择或修改",
+            "访问码冲突，请核对"
+          ]
+        },
+        {
+          "share_code": "two",
+          "name": "电影二",
+          "url": "https://115.com/s/two",
+          "password": "2222",
+          "names": [
+            "电影二"
+          ],
+          "passwords": [
+            "2222"
+          ],
+          "lines": [
+            6,
+            18
+          ],
+          "warnings": []
+        },
+        {
+          "share_code": "three",
+          "name": "电影三",
+          "url": "https://115.com/s/three",
+          "password": "3333",
+          "names": [
+            "电影三"
+          ],
+          "passwords": [
+            "3333"
+          ],
+          "lines": [
+            8
+          ],
+          "warnings": []
+        },
+        {
+          "share_code": "four",
+          "name": "电影四",
+          "url": "https://115.com/s/four",
+          "password": "4444",
+          "names": [
+            "电影四"
+          ],
+          "passwords": [
+            "4444"
+          ],
+          "lines": [
+            12
+          ],
+          "warnings": []
+        },
+        {
+          "share_code": "unknown",
+          "name": "",
+          "url": "https://115.com/s/unknown",
+          "password": "",
+          "names": [],
+          "passwords": [],
+          "lines": [
+            20
+          ],
+          "warnings": [
+            "未确定名称，请补充"
+          ]
+        }
+      ],
+      "duplicates": 2,
+      "ignored": [
+        "第1行：宣传，全球顶级封装",
+        "第2行：列表：",
+        "第19行：https://115.com/u/promotional"
+      ]
+    }
+  },
+  {
+    "input": "https://115.com/s/a https://115.com/s/b",
+    "preview": {
+      "records": [
+        {
+          "share_code": "a",
+          "name": "",
+          "url": "https://115.com/s/a",
+          "password": "",
+          "names": [],
+          "passwords": [],
+          "lines": [
+            1
+          ],
+          "warnings": [
+            "未确定名称，请补充"
+          ]
+        },
+        {
+          "share_code": "b",
+          "name": "",
+          "url": "https://115.com/s/b",
+          "password": "",
+          "names": [],
+          "passwords": [],
+          "lines": [
+            1
+          ],
+          "warnings": [
+            "未确定名称，请补充"
+          ]
+        }
+      ],
+      "duplicates": 0,
+      "ignored": []
+    }
+  },
+  {
+    "input": "电影 https://115.com/s/a?password=1111 密码：2222",
+    "preview": {
+      "records": [
+        {
+          "share_code": "a",
+          "name": "电影",
+          "url": "https://115.com/s/a",
+          "password": "1111",
+          "names": [
+            "电影"
+          ],
+          "passwords": [
+            "1111",
+            "2222"
+          ],
+          "lines": [
+            1
+          ],
+          "warnings": [
+            "访问码冲突，请核对"
+          ]
+        }
+      ],
+      "duplicates": 0,
+      "ignored": []
+    }
+  },
+  {
+    "input": "电影一 https://115.com/s/first 密码：1111\n电影二\nhttps://115.com/s/second\n电影三\n访问码：3333\n复制这段内容，可直接打开！\n电影四\nhttps://115.com/s/fourth",
+    "preview": {
+      "records": [
+        {
+          "share_code": "first",
+          "name": "电影一",
+          "url": "https://115.com/s/first",
+          "password": "1111",
+          "names": [
+            "电影一"
+          ],
+          "passwords": [
+            "1111"
+          ],
+          "lines": [
+            1
+          ],
+          "warnings": []
+        },
+        {
+          "share_code": "second",
+          "name": "电影三",
+          "url": "https://115.com/s/second",
+          "password": "3333",
+          "names": [
+            "电影三",
+            "电影二"
+          ],
+          "passwords": [
+            "3333"
+          ],
+          "lines": [
+            3
+          ],
+          "warnings": [
+            "链接前后均有名称，请核对原文",
+            "同一分享有多个名称，请选择或修改"
+          ]
+        },
+        {
+          "share_code": "fourth",
+          "name": "电影四",
+          "url": "https://115.com/s/fourth",
+          "password": "",
+          "names": [
+            "电影四"
+          ],
+          "passwords": [],
+          "lines": [
+            8
+          ],
+          "warnings": []
+        }
+      ],
+      "duplicates": 0,
+      "ignored": []
+    }
+  },
+  {
+    "input": "电影一 https://115.com/s/first 密码：1111\n电影二\nhttps://115.com/s/second",
+    "preview": {
+      "records": [
+        {
+          "share_code": "first",
+          "name": "电影一",
+          "url": "https://115.com/s/first",
+          "password": "1111",
+          "names": [
+            "电影一"
+          ],
+          "passwords": [
+            "1111"
+          ],
+          "lines": [
+            1
+          ],
+          "warnings": []
+        },
+        {
+          "share_code": "second",
+          "name": "电影二",
+          "url": "https://115.com/s/second",
+          "password": "",
+          "names": [
+            "电影二"
+          ],
+          "passwords": [],
+          "lines": [
+            3
+          ],
+          "warnings": []
+        }
+      ],
+      "duplicates": 0,
+      "ignored": []
+    }
+  },
+  {
+    "input": "https://115.com/s/x1\n夹在中间的标题\nhttps://115.com/s/x2",
+    "preview": {
+      "records": [
+        {
+          "share_code": "x1",
+          "name": "",
+          "url": "https://115.com/s/x1",
+          "password": "",
+          "names": [],
+          "passwords": [],
+          "lines": [
+            1
+          ],
+          "warnings": [
+            "相邻标题归属不明确，请核对原文",
+            "未确定名称，请补充"
+          ]
+        },
+        {
+          "share_code": "x2",
+          "name": "夹在中间的标题",
+          "url": "https://115.com/s/x2",
+          "password": "",
+          "names": [
+            "夹在中间的标题"
+          ],
+          "passwords": [],
+          "lines": [
+            3
+          ],
+          "warnings": [
+            "相邻标题归属不明确，请核对原文"
+          ]
+        }
+      ],
+      "duplicates": 0,
+      "ignored": []
+    }
+  },
+  {
+    "input": "前置标题\nhttps://115.com/s/y1\n后置标题",
+    "preview": {
+      "records": [
+        {
+          "share_code": "y1",
+          "name": "前置标题",
+          "url": "https://115.com/s/y1",
+          "password": "",
+          "names": [
+            "前置标题"
+          ],
+          "passwords": [],
+          "lines": [
+            2
+          ],
+          "warnings": []
+        }
+      ],
+      "duplicates": 0,
+      "ignored": [
+        "第3行：后置标题"
+      ]
+    }
+  },
+  {
+    "input": "同行名称 https://115.com/s/z1\n前面一行\n",
+    "preview": {
+      "records": [
+        {
+          "share_code": "z1",
+          "name": "同行名称",
+          "url": "https://115.com/s/z1",
+          "password": "",
+          "names": [
+            "同行名称"
+          ],
+          "passwords": [],
+          "lines": [
+            1
+          ],
+          "warnings": []
+        }
+      ],
+      "duplicates": 0,
+      "ignored": [
+        "第2行：前面一行"
+      ]
+    }
+  },
+  {
+    "input": "标题A\n同行B https://115.com/s/w1",
+    "preview": {
+      "records": [
+        {
+          "share_code": "w1",
+          "name": "同行B",
+          "url": "https://115.com/s/w1",
+          "password": "",
+          "names": [
+            "同行B",
+            "标题A"
+          ],
+          "passwords": [],
+          "lines": [
+            2
+          ],
+          "warnings": [
+            "链接前后均有名称，请核对原文",
+            "同一分享有多个名称，请选择或修改"
+          ]
+        }
+      ],
+      "duplicates": 0,
+      "ignored": []
+    }
+  },
+  {
+    "input": "https://115.com/s/v1，。；\n有效\n永久有效",
+    "preview": {
+      "records": [
+        {
+          "share_code": "v1",
+          "name": "，。；",
+          "url": "https://115.com/s/v1",
+          "password": "",
+          "names": [
+            "，。；"
+          ],
+          "passwords": [],
+          "lines": [
+            1
+          ],
+          "warnings": []
+        }
+      ],
+      "duplicates": 0,
+      "ignored": [
+        "第2行：有效",
+        "第3行：永久有效"
+      ]
+    }
+  },
+  {
+    "input": "",
+    "preview": {
+      "records": [],
+      "duplicates": 0,
+      "ignored": []
+    },
+    "error": "请输入分享内容"
+  },
+  {
+    "input": "普通文案",
+    "preview": {
+      "records": [],
+      "duplicates": 0,
+      "ignored": [
+        "第1行：普通文案"
+      ]
+    },
+    "error": "未识别到115分享链接"
+  },
+  {
+    "input": "https://evil115.com/s/abc",
+    "preview": {
+      "records": [],
+      "duplicates": 0,
+      "ignored": [
+        "第1行：https://evil115.com/s/abc"
+      ]
+    },
+    "error": "未识别到115分享链接"
+  },
+  {
+    "input": "https://example.com/115.com/s/abc",
+    "preview": {
+      "records": [],
+      "duplicates": 0,
+      "ignored": [
+        "第1行：https://example.com/115.com/s/abc"
+      ]
+    },
+    "error": "未识别到115分享链接"
+  }
+]

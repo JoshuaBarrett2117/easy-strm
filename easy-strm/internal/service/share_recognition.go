@@ -141,12 +141,7 @@ func cleanShareTitles(name string) ([]string, int) {
 func AnalyzeShareFilename(filename string) ShareMediaQuery {
 	filename = contextualShareTVInput(filename, "")
 	segments := strings.Split(strings.ReplaceAll(filename, "\\", "/"), "/")
-	name := segments[len(segments)-1]
-	ext := strings.ToLower(path.Ext(name))
-	switch ext {
-	case ".iso", ".mkv", ".mp4", ".m2ts", ".ts", ".avi":
-		name = strings.TrimSuffix(name, path.Ext(name))
-	}
+	name := trimShareMediaExt(segments[len(segments)-1])
 	q := ShareMediaQuery{Titles: []string{}, MediaType: "unknown", Complex: strings.ContainsAny(name, "[]【】") || len([]rune(name)) > 80, Container: shareContainerName(name)}
 	if q.Container {
 		return q
@@ -160,61 +155,103 @@ func AnalyzeShareFilename(filename string) ShareMediaQuery {
 		q.Titles, q.Year = cleanShareTitles(title)
 		q.MediaType = "tv"
 	}
-	for i := len(segments) - 1; i >= 0 && i >= len(segments)-3; i-- {
-		if shareSeriesRE.MatchString(segments[i]) {
-			q.MediaType = "tv"
-		}
+	if hasShareSeriesAncestor(segments) {
+		q.MediaType = "tv"
 	}
 	// 剧集分碟以及Season目录优先使用最近的剧集目录名称和首播年份。
 	if q.MediaType == "tv" && (shareDiscRE.MatchString(name) || shareSeriesRE.MatchString(name)) && len(segments) > 1 {
-		for i := len(segments) - 2; i >= 0 && i >= len(segments)-3; i-- {
-			if shareContainerName(segments[i]) {
-				continue
-			}
-			titles, year := cleanShareTitles(segments[i])
-			if len(titles) > 0 {
-				q.Titles = titles
-				if year > 0 {
-					q.Year = year
-					q.YearFromDirectory = true
-					q.YearSource = "season_directory"
-					if _, isSeason := shareContextSeason(segments[i]); !isSeason && !shareDiscRE.MatchString(segments[i]) {
-						q.YearSource = "work_directory"
-					}
-					if fileYear > 0 && fileYear != year {
-						q.SeasonYear = fileYear
-					}
-				}
-				break
-			}
-		}
+		applyNearestSeriesDirectory(&q, segments, fileYear)
 	}
 	// 季目录年份可能只是该季首播年份；向上查找带年份的作品目录作为整剧年份。
 	if q.MediaType == "tv" && q.YearSource == "season_directory" {
-		for i := len(segments) - 3; i >= 0; i-- {
-			titles, year := cleanShareTitles(segments[i])
-			matches := false
-			for _, title := range titles {
-				for _, queryTitle := range q.Titles {
-					matches = matches || canonicalShareTitle(title) == canonicalShareTitle(queryTitle)
-				}
-			}
-			if year > 0 && matches {
-				if year != q.Year {
-					q.SeasonYear = q.Year
-					q.Year = year
-				}
-				q.YearFromDirectory = true
-				q.YearSource = "work_directory"
-				break
-			}
-		}
+		applyWorkDirectoryYear(&q, segments)
 	}
 	if q.Year > 0 && q.YearSource == "" {
 		q.YearSource = "filename"
 	}
 	applyShareYearEvidence(&q, filename)
 	return q
+}
+
+// shareMediaExts 是识别前需去掉的媒体扩展名。
+var shareMediaExts = map[string]bool{".iso": true, ".mkv": true, ".mp4": true, ".m2ts": true, ".ts": true, ".avi": true}
+
+func trimShareMediaExt(name string) string {
+	if shareMediaExts[strings.ToLower(path.Ext(name))] {
+		return strings.TrimSuffix(name, path.Ext(name))
+	}
+	return name
+}
+
+// hasShareSeriesAncestor 判断文件本身或最近两级目录是否为剧集/季目录。
+func hasShareSeriesAncestor(segments []string) bool {
+	for i := len(segments) - 1; i >= 0 && i >= len(segments)-3; i-- {
+		if shareSeriesRE.MatchString(segments[i]) {
+			return true
+		}
+	}
+	return false
+}
+
+// applyNearestSeriesDirectory 采用最近一个非合集目录的标题；目录带年份时记录年份来源，
+// 文件名年份不同则视为该季年份。
+func applyNearestSeriesDirectory(q *ShareMediaQuery, segments []string, fileYear int) {
+	for i := len(segments) - 2; i >= 0 && i >= len(segments)-3; i-- {
+		if shareContainerName(segments[i]) {
+			continue
+		}
+		titles, year := cleanShareTitles(segments[i])
+		if len(titles) == 0 {
+			continue
+		}
+		q.Titles = titles
+		if year > 0 {
+			q.Year = year
+			q.YearFromDirectory = true
+			q.YearSource = directoryYearSource(segments[i])
+			if fileYear > 0 && fileYear != year {
+				q.SeasonYear = fileYear
+			}
+		}
+		return
+	}
+}
+
+// directoryYearSource 季目录或分碟目录的年份视为季年份，其余视为作品年份。
+func directoryYearSource(segment string) string {
+	if _, isSeason := shareContextSeason(segment); isSeason || shareDiscRE.MatchString(segment) {
+		return "season_directory"
+	}
+	return "work_directory"
+}
+
+// applyWorkDirectoryYear 向上查找与查询标题相同且带年份的作品目录，用其年份作为整剧年份。
+func applyWorkDirectoryYear(q *ShareMediaQuery, segments []string) {
+	for i := len(segments) - 3; i >= 0; i-- {
+		titles, year := cleanShareTitles(segments[i])
+		if year <= 0 || !sameCanonicalTitle(titles, q.Titles) {
+			continue
+		}
+		if year != q.Year {
+			q.SeasonYear = q.Year
+			q.Year = year
+		}
+		q.YearFromDirectory = true
+		q.YearSource = "work_directory"
+		return
+	}
+}
+
+// sameCanonicalTitle 判断两组标题中是否存在规范化后相同的一对。
+func sameCanonicalTitle(titles, others []string) bool {
+	for _, title := range titles {
+		for _, other := range others {
+			if canonicalShareTitle(title) == canonicalShareTitle(other) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // SetAIRecognitionService 在装配阶段注入AI辅助服务。
@@ -228,103 +265,156 @@ func selectVerifiedShareCandidate(q ShareMediaQuery, candidates []domain.TmdbSea
 	return selectShareEvidenceCandidate(q, candidates, nil)
 }
 
+// searchShareQuery 按元数据来源检索候选并核验身份。auto 先查 TMDB，未命中时在允许的情况下回退 MetaTube 电影。
 func (s *TmdbService) searchShareQuery(ctx context.Context, q ShareMediaQuery, source string) (*domain.TmdbSearchResult, error) {
 	source = normalizeMetadataSourcePolicy(source)
 	if source == domain.MetadataSourceAuto {
-		best, err := s.searchShareQuery(ctx, q, domain.MetadataSourceTMDB)
-		if err != nil || best != nil {
-			return best, err
-		}
-		if q.MediaType == "tv" || !s.adultContentEnabled || !s.metatubeDefaultEnabled || !s.MetaTubeEnabled() {
-			return nil, nil
-		}
-		movieQuery := q
-		movieQuery.MediaType = "movie"
-		return s.searchShareQuery(ctx, movieQuery, domain.MetadataSourceMetaTube)
+		return s.searchShareQueryAuto(ctx, q)
 	}
+	candidates, err := s.collectShareSearchCandidates(ctx, q, source)
+	if err != nil {
+		return nil, err
+	}
+	if q.MediaType == "tv" {
+		return s.selectShareTVCandidate(ctx, q, candidates)
+	}
+	best, err := s.selectShareMovieCandidate(ctx, q, candidates)
+	if err != nil || best != nil {
+		return best, err
+	}
+	// 电影年份过滤可能漏掉跨地区上映条目；无年份重查仍保留原年份核验约束。
+	if q.Year > 0 && !shareYearSearchExpanded(ctx) {
+		return s.searchShareQuery(context.WithValue(ctx, shareExpandedYearKey{}, true), q, source)
+	}
+	return nil, nil
+}
+
+func (s *TmdbService) searchShareQueryAuto(ctx context.Context, q ShareMediaQuery) (*domain.TmdbSearchResult, error) {
+	best, err := s.searchShareQuery(ctx, q, domain.MetadataSourceTMDB)
+	if err != nil || best != nil {
+		return best, err
+	}
+	if q.MediaType == "tv" || !s.metaTubeFallbackAllowed() {
+		return nil, nil
+	}
+	movieQuery := q
+	movieQuery.MediaType = "movie"
+	return s.searchShareQuery(ctx, movieQuery, domain.MetadataSourceMetaTube)
+}
+
+func (s *TmdbService) metaTubeFallbackAllowed() bool {
+	return s.adultContentEnabled && s.metatubeDefaultEnabled && s.MetaTubeEnabled()
+}
+
+// shareSearchKinds 返回需要检索的媒体类型；类型未知时电影与剧集都查。
+func shareSearchKinds(mediaType string) []string {
+	if mediaType == "unknown" {
+		return []string{"movie", "tv"}
+	}
+	return []string{mediaType}
+}
+
+// collectShareSearchCandidates 对每个不重复标题、每种媒体类型检索一次，并按完整身份去重。
+func (s *TmdbService) collectShareSearchCandidates(ctx context.Context, q ShareMediaQuery, source string) ([]domain.TmdbSearchResult, error) {
 	candidates := []domain.TmdbSearchResult{}
 	seenCandidates := map[string]bool{}
 	seenQueries := map[string]bool{}
-	types := []string{q.MediaType}
-	if q.MediaType == "unknown" {
-		types = []string{"movie", "tv"}
-	}
 	for _, title := range q.Titles {
 		queryKey := strings.ToLower(strings.TrimSpace(title))
 		if seenQueries[queryKey] {
 			continue
 		}
 		seenQueries[queryKey] = true
-		for _, kind := range types {
+		for _, kind := range shareSearchKinds(q.MediaType) {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			var found []domain.TmdbSearchResult
-			var err error
-			searchYear := q.Year
-			if shareYearSearchExpanded(ctx) {
-				searchYear = 0
-			}
-			if kind == "tv" {
-				found, err = s.searchTVContext(ctx, title, 0)
-			} else if source == domain.MetadataSourceTMDB {
-				found, err = s.searchMovieTMDBContext(ctx, title, searchYear)
-			} else {
-				if !s.adultContentEnabled || !s.MetaTubeEnabled() {
-					return nil, fmt.Errorf("成人内容识别或MetaTube未启用")
-				}
-				found, err = s.searchMetaTubeContext(ctx, title, searchYear)
-			}
+			found, err := s.searchShareTitle(ctx, title, kind, source, q.Year)
 			if err != nil {
 				return nil, err
 			}
-			for i := range found {
-				found[i].MediaType = kind
-			}
 			for _, candidate := range found {
-				key := fmt.Sprintf("%s:%s:%s:%s:%d:%d:%s:%s", candidate.MetadataSource, candidate.MetadataProvider, candidate.MetadataID, candidate.MediaType, candidate.TmdbID, candidate.Year, candidate.Title, candidate.OriginalTitle)
-				if !seenCandidates[key] {
+				candidate.MediaType = kind
+				if key := shareSearchCandidateKey(candidate); !seenCandidates[key] {
 					seenCandidates[key] = true
 					candidates = append(candidates, candidate)
 				}
 			}
-
 		}
 	}
-	if q.MediaType == "tv" {
-		return s.selectShareTVCandidate(ctx, q, candidates)
+	return candidates, nil
+}
+
+// searchShareTitle 按媒体类型与来源检索单个标题；扩展年份重查时不带年份过滤。
+func (s *TmdbService) searchShareTitle(ctx context.Context, title, kind, source string, year int) ([]domain.TmdbSearchResult, error) {
+	if shareYearSearchExpanded(ctx) {
+		year = 0
 	}
-	var err error
-	q, err = s.enrichShareYearEvidence(ctx, q, candidates)
+	switch {
+	case kind == "tv":
+		return s.searchTVContext(ctx, title, 0)
+	case source == domain.MetadataSourceTMDB:
+		return s.searchMovieTMDBContext(ctx, title, year)
+	case !s.adultContentEnabled || !s.MetaTubeEnabled():
+		return nil, fmt.Errorf("成人内容识别或MetaTube未启用")
+	default:
+		return s.searchMetaTubeContext(ctx, title, year)
+	}
+}
+
+func shareSearchCandidateKey(c domain.TmdbSearchResult) string {
+	return fmt.Sprintf("%s:%s:%s:%s:%d:%d:%s:%s", c.MetadataSource, c.MetadataProvider, c.MetadataID, c.MediaType, c.TmdbID, c.Year, c.Title, c.OriginalTitle)
+}
+
+// selectShareMovieCandidate 依次尝试：已核验候选 → 具名季 → 官方别名核验 → 别名具名季；仍无结果时记录歧义证据。
+func (s *TmdbService) selectShareMovieCandidate(ctx context.Context, q ShareMediaQuery, candidates []domain.TmdbSearchResult) (*domain.TmdbSearchResult, error) {
+	q, err := s.enrichShareYearEvidence(ctx, q, candidates)
 	if err != nil {
 		return nil, err
 	}
-	if q.Evidence != nil {
-		q.Evidence.record(q, candidates)
-	}
+	q.Evidence.recordIfCollecting(q, candidates)
 	// 不因宽泛英文名引入的同名条目而丢弃同时匹配中文名和原名的候选。
 	if best := selectVerifiedShareCandidate(q, candidates); best != nil && q.SeasonYear == 0 {
 		return best, nil
 	}
 	// 已有多个完整同名匹配时保留歧义，不靠额外别名请求猜测身份。
-	directMatches := map[string]bool{}
-	for _, candidate := range candidates {
-		if shareCandidateYearMatches(q, candidate) && shareCandidateTitleScore(q, candidate, nil) > 0 {
-			directMatches[shareCandidateIdentity(candidate)] = true
-		}
-	}
-	if len(directMatches) > 1 {
-		if q.Evidence != nil {
-			q.Evidence.recordMatches(q, candidates, nil)
-		}
+	if countDirectShareMatches(q, candidates) > 1 {
+		q.Evidence.recordMatchesIfCollecting(q, candidates, nil)
 		return nil, nil
 	}
 	if best, err := s.selectShareSeasonCandidate(ctx, q, candidates, nil); err != nil || best != nil {
 		return best, err
 	}
+	aliases, err := s.shareCandidateAliases(ctx, q, candidates)
+	if err != nil {
+		return nil, err
+	}
+	if best := selectShareEvidenceCandidate(q, candidates, aliases); best != nil && q.SeasonYear == 0 {
+		return best, nil
+	}
+	if best, err := s.selectShareSeasonCandidate(ctx, q, candidates, aliases); err != nil || best != nil {
+		return best, err
+	}
+	q.Evidence.recordMatchesIfCollecting(q, candidates, aliases)
+	return nil, nil
+}
+
+// countDirectShareMatches 统计主标题与年份同时吻合的不同作品数。
+func countDirectShareMatches(q ShareMediaQuery, candidates []domain.TmdbSearchResult) int {
+	identities := map[string]bool{}
+	for _, candidate := range candidates {
+		if shareCandidateYearMatches(q, candidate) && shareCandidateTitleScore(q, candidate, nil) > 0 {
+			identities[shareCandidateIdentity(candidate)] = true
+		}
+	}
+	return len(identities)
+}
+
+// shareCandidateAliases 为可核验的 TMDB 候选拉取官方别名（MetaTube、第三方条目与年份不符的电影除外）。
+func (s *TmdbService) shareCandidateAliases(ctx context.Context, q ShareMediaQuery, candidates []domain.TmdbSearchResult) (map[string][]string, error) {
 	aliases := map[string][]string{}
 	for _, candidate := range candidates {
-		if candidate.MetadataSource == domain.MetadataSourceMetaTube || candidate.MetadataProvider != "" || candidate.TmdbID <= 0 || candidate.MediaType != "tv" && !shareCandidateYearMatches(q, candidate) {
+		if !aliasLookupEligible(q, candidate) {
 			continue
 		}
 		key := shareCandidateIdentity(candidate)
@@ -337,21 +427,14 @@ func (s *TmdbService) searchShareQuery(ctx context.Context, q ShareMediaQuery, s
 		}
 		aliases[key] = names
 	}
-	if best := selectShareEvidenceCandidate(q, candidates, aliases); best != nil && q.SeasonYear == 0 {
-		return best, nil
-	}
-	if best, err := s.selectShareSeasonCandidate(ctx, q, candidates, aliases); err != nil || best != nil {
-		return best, err
-	}
-	if q.Evidence != nil {
-		q.Evidence.recordMatches(q, candidates, aliases)
-	}
-	// 电影年份过滤可能漏掉跨地区上映条目；无年份重查仍保留原年份核验约束。
-	if q.Year > 0 && q.MediaType != "tv" && !shareYearSearchExpanded(ctx) {
-		return s.searchShareQuery(context.WithValue(ctx, shareExpandedYearKey{}, true), q, source)
-	}
+	return aliases, nil
+}
 
-	return nil, nil
+func aliasLookupEligible(q ShareMediaQuery, c domain.TmdbSearchResult) bool {
+	if c.MetadataSource == domain.MetadataSourceMetaTube || c.MetadataProvider != "" || c.TmdbID <= 0 {
+		return false
+	}
+	return c.MediaType == "tv" || shareCandidateYearMatches(q, c)
 }
 
 // IdentifyShareFile 使用单条媒体的清洗查询，绕过旧文件匹配缓存，不回退到合集目录。
@@ -375,82 +458,20 @@ func (s *TmdbService) identifyShareWithAssistUncached(ctx context.Context, filen
 		result.Message = "集合目录不是单部媒体，已跳过"
 		return result, nil
 	}
-	if forcedType == "movie" || forcedType == "tv" {
+	if isExplicitMediaType(forcedType) {
 		q.MediaType = forcedType
 	}
-	var tmdbIDDetail map[string]interface{}
-	if q.TmdbID > 0 && (q.MediaType == "tv" || q.MediaType == "movie") {
-		var err error
-		if q.MediaType == "tv" {
-			tmdbIDDetail, err = s.shareTVDetail(ctx, q.TmdbID)
-		} else {
-			tmdbIDDetail, err = s.getMovieDetailContext(ctx, q.TmdbID)
-		}
-		if err != nil && isTmdbNotFound(err) {
+	if q.TmdbID > 0 && isExplicitMediaType(q.MediaType) {
+		detail, err := s.markedTmdbDetail(ctx, q)
+		switch {
+		case isTmdbNotFound(err):
 			// 文件名里的 [tmdbid=] 已失效（条目被 TMDB 删除/合并或类型不符），回退为正常片名检索与核验。
 			logger.WithContext(ctx, "share_identify").Log(logger.DEBUG, "文件名 TMDB ID 不存在，回退片名检索", logger.Fields{"file": filename, "tmdb_id": q.TmdbID, "media_type": q.MediaType}, nil)
 			q.TmdbID = 0
-		} else if err != nil {
+		case err != nil:
 			return nil, err
-		}
-	}
-	if q.TmdbID > 0 && (q.MediaType == "tv" || q.MediaType == "movie") {
-		detail := tmdbIDDetail
-		id, _ := detail["id"].(float64)
-		if int(id) != q.TmdbID {
-			return nil, fmt.Errorf("TMDB详情ID与文件名标记不一致")
-		}
-		titleKey, originalKey, dateKey := "title", "original_title", "release_date"
-		if q.MediaType == "tv" {
-			titleKey, originalKey, dateKey = "name", "original_name", "first_air_date"
-		}
-		result.Title, _ = detail[titleKey].(string)
-		if result.Title == "" {
-			return nil, fmt.Errorf("TMDB详情缺少标题")
-		}
-		result.OriginalTitle, _ = detail[originalKey].(string)
-		date, _ := detail[dateKey].(string)
-		result.Year = shareDateYear(date)
-		poster, _ := detail["poster_path"].(string)
-		result.PosterPath = s.getImageURL(poster)
-		result.TmdbID = q.TmdbID
-		result.MediaType = q.MediaType
-		result.MetadataSource = "tmdb"
-		result.Success = true
-		result.RecognitionMethod = "source"
-		result.Message = "通过文件名中的TMDB ID获取详情"
-		return result, nil
-	}
-	usedAI := false
-	aiScene := ""
-	aiMessage := ""
-	assist := func(scene string) {
-		if s.aiRecognition == nil || usedAI {
-			return
-		}
-		hint, called, err := s.aiRecognition.Assist(ctx, filename, scene)
-		usedAI = usedAI || called
-		if called {
-			aiScene = scene
-		}
-		if err != nil {
-			aiMessage = "；ai_request_failed：" + err.Error()
-			return
-		}
-		if hint != nil {
-			result.QueryBeforeAI = append([]string(nil), q.Titles...)
-			result.AIHint = cloneRecognitionHint(hint)
-			q.Titles = appendImportCandidate(q.Titles, hint.Title)
-			q.Titles = appendImportCandidate(q.Titles, hint.OriginalTitle)
-			result.QueryAfterAI = append([]string(nil), q.Titles...)
-			if q.SeasonYear == 0 && (q.Year == 0 || q.YearFromDirectory && q.YearSource != "work_directory" || q.YearSource == "season_directory") && hint.Year > 0 {
-				q.Year = hint.Year
-				q.YearSource = "ai"
-				q.YearFromDirectory = false
-			}
-			if q.MediaType == "unknown" && forcedType != "movie" && forcedType != "tv" {
-				q.MediaType = hint.MediaType
-			}
+		default:
+			return s.identifyByMarkedTmdbID(q, detail, result)
 		}
 	}
 	// 先完成规则、双类型检索和官方别名核验，成功时不触发AI。
@@ -458,31 +479,127 @@ func (s *TmdbService) identifyShareWithAssistUncached(ctx context.Context, filen
 	if err != nil {
 		return nil, err
 	}
-	if best == nil && !usedAI {
-		// 场景配置仍然生效，但统一在常规识别失败后触发，单次最多请求一次。
-		if q.Complex {
-			assist("complex_title")
-		}
-		if q.MediaType == "unknown" {
-			assist("uncertain_type")
-		}
-		assist("no_match")
-		if usedAI && aiMessage == "" {
-			best, err = s.searchShareQuery(ctx, q, source)
-			if err != nil {
-				return nil, err
-			}
+	ai := &shareAIAssist{service: s, filename: filename, forcedType: forcedType}
+	if best == nil {
+		if best, err = s.retryWithAIAssist(ctx, &q, result, ai, source); err != nil {
+			return nil, err
 		}
 	}
+	result.AIUsed, result.AIScene = ai.used, ai.scene
 	if best == nil {
 		result.MediaType = q.MediaType
 		result.Candidates = q.Evidence.candidates
-		result.Message = q.Evidence.reason() + aiMessage
-		result.AIUsed = usedAI
-		result.AIScene = aiScene
+		result.Message = q.Evidence.reason() + ai.failure
 		result.FailureReason = result.Message
 		return result, nil
 	}
+	applyMatchedShareResult(result, best, ai.used)
+	return result, nil
+}
+
+func isExplicitMediaType(mediaType string) bool {
+	return mediaType == "movie" || mediaType == "tv"
+}
+
+// markedTmdbDetail 读取文件名中标记的 TMDB ID 对应的电影或剧集详情。
+func (s *TmdbService) markedTmdbDetail(ctx context.Context, q ShareMediaQuery) (map[string]interface{}, error) {
+	if q.MediaType == "tv" {
+		return s.shareTVDetail(ctx, q.TmdbID)
+	}
+	return s.getMovieDetailContext(ctx, q.TmdbID)
+}
+
+// identifyByMarkedTmdbID 用文件名标记的 TMDB ID 详情生成识别结果，并核对详情 ID 与标记一致。
+func (s *TmdbService) identifyByMarkedTmdbID(q ShareMediaQuery, detail map[string]interface{}, result *domain.TmdbIdentifyResult) (*domain.TmdbIdentifyResult, error) {
+	if id, _ := detail["id"].(float64); int(id) != q.TmdbID {
+		return nil, fmt.Errorf("TMDB详情ID与文件名标记不一致")
+	}
+	fields := titleFieldsFor(q.MediaType)
+	result.Title = stringField(detail, fields.title)
+	if result.Title == "" {
+		return nil, fmt.Errorf("TMDB详情缺少标题")
+	}
+	result.OriginalTitle = stringField(detail, fields.originalTitle)
+	result.Year = shareDateYear(stringField(detail, releaseDateField(q.MediaType)))
+	result.PosterPath = s.getImageURL(stringField(detail, "poster_path"))
+	result.TmdbID = q.TmdbID
+	result.MediaType = q.MediaType
+	result.MetadataSource = "tmdb"
+	result.Success = true
+	result.RecognitionMethod = "source"
+	result.Message = "通过文件名中的TMDB ID获取详情"
+	return result, nil
+}
+
+func releaseDateField(mediaType string) string {
+	if mediaType == tmdbMediaTypeTV {
+		return "first_air_date"
+	}
+	return "release_date"
+}
+
+// retryWithAIAssist 常规识别失败后按场景请求 AI（场景配置仍然生效，单次最多请求一次），获得提示后重新检索。
+func (s *TmdbService) retryWithAIAssist(ctx context.Context, q *ShareMediaQuery, result *domain.TmdbIdentifyResult, ai *shareAIAssist, source string) (*domain.TmdbSearchResult, error) {
+	if q.Complex {
+		ai.assist(ctx, "complex_title", q, result)
+	}
+	if q.MediaType == "unknown" {
+		ai.assist(ctx, "uncertain_type", q, result)
+	}
+	ai.assist(ctx, "no_match", q, result)
+	if !ai.used || ai.failure != "" {
+		return nil, nil
+	}
+	return s.searchShareQuery(ctx, *q, source)
+}
+
+// shareAIAssist 记录一次识别中 AI 辅助的调用情况：最多真正调用一次。
+type shareAIAssist struct {
+	service    *TmdbService
+	filename   string
+	forcedType string
+	used       bool
+	scene      string
+	failure    string
+}
+
+func (a *shareAIAssist) assist(ctx context.Context, scene string, q *ShareMediaQuery, result *domain.TmdbIdentifyResult) {
+	if a.service.aiRecognition == nil || a.used {
+		return
+	}
+	hint, called, err := a.service.aiRecognition.Assist(ctx, a.filename, scene)
+	if called {
+		a.used, a.scene = true, scene
+	}
+	if err != nil {
+		a.failure = "；ai_request_failed：" + err.Error()
+		return
+	}
+	if hint == nil {
+		return
+	}
+	result.QueryBeforeAI = append([]string(nil), q.Titles...)
+	result.AIHint = cloneRecognitionHint(hint)
+	q.Titles = appendImportCandidate(q.Titles, hint.Title)
+	q.Titles = appendImportCandidate(q.Titles, hint.OriginalTitle)
+	result.QueryAfterAI = append([]string(nil), q.Titles...)
+	if hint.Year > 0 && aiYearReplaceable(*q) {
+		q.Year, q.YearSource, q.YearFromDirectory = hint.Year, "ai", false
+	}
+	if q.MediaType == "unknown" && !isExplicitMediaType(a.forcedType) {
+		q.MediaType = hint.MediaType
+	}
+}
+
+// aiYearReplaceable 只有在没有可信年份时才采用 AI 年份：无年份、来自非作品目录或来自季目录，且没有季年份。
+func aiYearReplaceable(q ShareMediaQuery) bool {
+	if q.SeasonYear != 0 {
+		return false
+	}
+	return q.Year == 0 || q.YearFromDirectory && q.YearSource != "work_directory" || q.YearSource == "season_directory"
+}
+
+func applyMatchedShareResult(result *domain.TmdbIdentifyResult, best *domain.TmdbSearchResult, usedAI bool) {
 	result.Success = true
 	result.MediaType = best.MediaType
 	result.TmdbID = best.TmdbID
@@ -495,11 +612,8 @@ func (s *TmdbService) identifyShareWithAssistUncached(ctx context.Context, filen
 	result.MetadataProvider = best.MetadataProvider
 	result.Message = "标题和年份核验通过"
 	result.RecognitionMethod = "source"
-	result.AIUsed = usedAI
-	result.AIScene = aiScene
 	if usedAI {
 		result.Message += "（AI辅助）"
 		result.RecognitionMethod = "ai"
 	}
-	return result, nil
 }

@@ -53,13 +53,13 @@ func TestMCPRegistryRequiresConfirmationAndDispatchesTypedArguments(t *testing.T
 }
 
 func TestExtractMCPAPIKey(t *testing.T) {
-	if got := extractMCPAPIKey(" direct ", "ApiKey fallback"); got != "direct" {
+	if got := extractAPIKey(" direct ", "ApiKey fallback"); got != "direct" {
 		t.Fatalf("X-API-Key precedence failed: %q", got)
 	}
-	if got := extractMCPAPIKey("", "ApiKey secret"); got != "secret" {
+	if got := extractAPIKey("", "ApiKey secret"); got != "secret" {
 		t.Fatalf("Authorization compatibility failed: %q", got)
 	}
-	if got := extractMCPAPIKey("", "Bearer secret"); got != "" {
+	if got := extractAPIKey("", "Bearer secret"); got != "" {
 		t.Fatalf("unexpected bearer key: %q", got)
 	}
 }

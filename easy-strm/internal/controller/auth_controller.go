@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -196,119 +197,120 @@ func (c *AuthController) GetUserInfo(ctx *gin.Context) {
 	})
 }
 
-// JWTMiddleware JWT验证中间件
-// 保持与原 auth.go 中间件一致的逻辑
+// JWTMiddleware 认证中间件：请求携带全局 API Key 时走 API Key 认证，否则走 JWT 认证。
 func (c *AuthController) JWTMiddleware() gin.HandlerFunc {
 	return func(ctx *gin.Context) {
-		if c.globalAPIService != nil {
-			candidate := ctx.GetHeader("X-API-Key")
-			if candidate == "" {
-				a := ctx.GetHeader("Authorization")
-				if strings.HasPrefix(a, "ApiKey ") {
-					candidate = strings.TrimSpace(strings.TrimPrefix(a, "ApiKey "))
-				}
-			}
-			if candidate != "" {
-				valid, err := c.globalAPIService.ValidateAPIKeyContext(ctx.Request.Context(), candidate)
-				if err != nil {
-					ctx.JSON(http.StatusUnauthorized, gin.H{"error": "API key validation failed"})
-					ctx.Abort()
-					return
-				}
-				if valid {
-					lookup := c.getAPIKeyUser
-					if lookup == nil && c.getUserByName != nil {
-						lookup = func() (*UserInfo, error) { return c.getUserByName("admin") }
-					}
-					if lookup == nil {
-						ctx.JSON(http.StatusUnauthorized, gin.H{"error": "API key user unavailable"})
-						ctx.Abort()
-						return
-					}
-					admin, err := lookup()
-					if err != nil || admin == nil {
-						ctx.JSON(http.StatusUnauthorized, gin.H{"error": "API key user unavailable"})
-						ctx.Abort()
-						return
-					}
-					ctx.Set("userID", admin.ID)
-					ctx.Set("authType", "api_key")
-					ctx.Next()
-					return
-				}
-				ctx.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid API key"})
-				ctx.Abort()
-				return
-			}
-		}
-		authHeader := ctx.GetHeader("Authorization")
-		if authHeader == "" {
-			ctx.JSON(http.StatusUnauthorized, gin.H{"error": "Authorization header is required"})
-			ctx.Abort()
+		if apiKey := c.requestAPIKey(ctx); apiKey != "" {
+			c.authenticateAPIKey(ctx, apiKey)
 			return
 		}
+		c.authenticateJWT(ctx)
+	}
+}
 
-		tokenString := authHeader
-		if len(authHeader) > 7 && authHeader[:7] == "Bearer " {
-			tokenString = authHeader[7:]
-		}
+// requestAPIKey 仅在启用了全局 API 服务时读取请求中的 API Key。
+func (c *AuthController) requestAPIKey(ctx *gin.Context) string {
+	if c.globalAPIService == nil {
+		return ""
+	}
+	return extractAPIKey(ctx.GetHeader("X-API-Key"), ctx.GetHeader("Authorization"))
+}
 
-		// 使用 main 包的 VerifyToken 验证
-		if c.generateToken == nil || c.getToken == nil {
-			// 回调未注入时，回退到 service 层验证
-			claims, err := c.authService.VerifyToken(tokenString)
-			if err != nil {
-				ctx.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid token"})
-				ctx.Abort()
-				return
-			}
-			ctx.Set("userID", int(claims.UserID))
-			ctx.Next()
-			return
-		}
+func (c *AuthController) authenticateAPIKey(ctx *gin.Context, apiKey string) {
+	valid, err := c.globalAPIService.ValidateAPIKeyContext(ctx.Request.Context(), apiKey)
+	if err != nil {
+		abortUnauthorized(ctx, "API key validation failed")
+		return
+	}
+	if !valid {
+		abortUnauthorized(ctx, "Invalid API key")
+		return
+	}
+	user, err := c.apiKeyUser()
+	if err != nil || user == nil {
+		abortUnauthorized(ctx, "API key user unavailable")
+		return
+	}
+	ctx.Set("userID", user.ID)
+	ctx.Set("authType", "api_key")
+	ctx.Next()
+}
 
-		// 通过 main 包的 VerifyToken 验证（注入的回调）
-		// NOTE: 这里需要注入 verifyToken 回调来解析 JWT
-		// 由于 VerifyToken 返回 *JWTClaims（main 包类型），
-		// 我们通过注入一个 verifyTokenAndReturnUserID 回调来简化
-		if c.verifyTokenAndReturnUserID != nil {
-			userID, err := c.verifyTokenAndReturnUserID(tokenString, c.jwtSecret)
-			if err != nil {
-				ctx.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid token"})
-				ctx.Abort()
-				return
-			}
+var errAPIKeyUserUnavailable = errors.New("api key user lookup not configured")
 
-			// 验证token是否存在于Redis
-			tokenInRedis, err := c.getToken(userID)
-			if err != nil {
-				logger.Errorf("AuthController[JWTMiddleware] 从Redis获取token失败: %v", err)
-				ctx.JSON(http.StatusUnauthorized, gin.H{"error": "Failed to validate token"})
-				ctx.Abort()
-				return
-			}
+// apiKeyUser 返回 API Key 代表的用户：优先使用注入的查询，否则回退到 admin 用户。
+func (c *AuthController) apiKeyUser() (*UserInfo, error) {
+	switch {
+	case c.getAPIKeyUser != nil:
+		return c.getAPIKeyUser()
+	case c.getUserByName != nil:
+		return c.getUserByName("admin")
+	default:
+		return nil, errAPIKeyUserUnavailable
+	}
+}
 
-			if tokenInRedis != tokenString {
-				ctx.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid token"})
-				ctx.Abort()
-				return
-			}
+func (c *AuthController) authenticateJWT(ctx *gin.Context) {
+	authHeader := ctx.GetHeader("Authorization")
+	if authHeader == "" {
+		abortUnauthorized(ctx, "Authorization header is required")
+		return
+	}
+	tokenString := bearerToken(authHeader)
 
-			ctx.Set("userID", userID)
-			ctx.Next()
-			return
-		}
+	userID, message := c.verifySessionToken(tokenString)
+	if message != "" {
+		abortUnauthorized(ctx, message)
+		return
+	}
+	ctx.Set("userID", userID)
+	ctx.Next()
+}
 
-		// 兜底：使用 service 层
+const bearerPrefix = "Bearer "
+
+// bearerToken 去掉 "Bearer " 前缀；没有前缀时整个头部即为 token。
+func bearerToken(authHeader string) string {
+	if len(authHeader) > len(bearerPrefix) && strings.HasPrefix(authHeader, bearerPrefix) {
+		return authHeader[len(bearerPrefix):]
+	}
+	return authHeader
+}
+
+// hasSessionStore 表示是否注入了“JWT 解析 + Redis 会话校验”所需的全部回调。
+func (c *AuthController) hasSessionStore() bool {
+	return c.generateToken != nil && c.getToken != nil && c.verifyTokenAndReturnUserID != nil
+}
+
+// verifySessionToken 校验 token，成功返回用户 ID，失败返回对外错误信息。
+// 注入了会话回调时要求 token 与 Redis 中保存的一致；否则回退到 service 层签名校验。
+func (c *AuthController) verifySessionToken(tokenString string) (int, string) {
+	if !c.hasSessionStore() {
 		claims, err := c.authService.VerifyToken(tokenString)
 		if err != nil {
-			ctx.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid token"})
-			ctx.Abort()
-			return
+			return 0, "Invalid token"
 		}
-		ctx.Set("userID", int(claims.UserID))
-		ctx.Next()
+		return int(claims.UserID), ""
 	}
+
+	userID, err := c.verifyTokenAndReturnUserID(tokenString, c.jwtSecret)
+	if err != nil {
+		return 0, "Invalid token"
+	}
+	storedToken, err := c.getToken(userID)
+	if err != nil {
+		logger.Errorf("AuthController[JWTMiddleware] 从Redis获取token失败: %v", err)
+		return 0, "Failed to validate token"
+	}
+	if storedToken != tokenString {
+		return 0, "Invalid token"
+	}
+	return userID, ""
+}
+
+func abortUnauthorized(ctx *gin.Context, message string) {
+	ctx.JSON(http.StatusUnauthorized, gin.H{"error": message})
+	ctx.Abort()
 }
 
 // SetVerifyTokenAndReturnUserID 注入验证token并返回userID的回调

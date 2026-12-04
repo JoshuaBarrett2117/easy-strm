@@ -242,9 +242,7 @@ func shareSeasonEvidence(q ShareMediaQuery, c domain.TmdbSearchResult, detail ma
 			continue
 		}
 		if mapped >= 0 && mapped != n {
-			if q.Evidence != nil {
-				q.Evidence.ambiguous = true
-			}
+			q.Evidence.markAmbiguous()
 			return 0, false
 		}
 		mapped = n
@@ -252,31 +250,75 @@ func shareSeasonEvidence(q ShareMediaQuery, c domain.TmdbSearchResult, detail ma
 	return mapped, mapped >= 0
 }
 
+// selectShareTVCandidate 在剧集候选中选出唯一身份：
+//  1. 主标题直接命中且年份吻合的多个不同作品无法核验区分时，判为歧义；
+//  2. 通过官方别名、指定季详情扩展出相关候选；
+//  3. 主标题命中者优先，仅靠别名命中者作为次级证据；同分不同作品判为歧义。
 func (s *TmdbService) selectShareTVCandidate(ctx context.Context, q ShareMediaQuery, candidates []domain.TmdbSearchResult) (*domain.TmdbSearchResult, error) {
+	direct := directTitleMatches(q, candidates)
+	q, err := s.enrichShareYearEvidence(ctx, q, direct)
+	if err != nil {
+		return nil, err
+	}
+	if hasUnverifiableDirectMatches(q, direct) {
+		q.Evidence.recordIfCollecting(q, candidates)
+		q.Evidence.markAmbiguous()
+		return nil, nil
+	}
+	q, relevant, aliases, err := s.relevantShareTVCandidates(ctx, q, candidates)
+	if err != nil {
+		return nil, err
+	}
+	q.Evidence.recordIfCollecting(q, candidates)
+
+	var primary, alias shareCandidateRanking
+	for index := range relevant {
+		candidate := &relevant[index]
+		score, primaryHit, err := s.scoreShareTVCandidate(ctx, q, *candidate, aliases[shareCandidateIdentity(*candidate)])
+		if err != nil {
+			return nil, err
+		}
+		if score == 0 {
+			continue
+		}
+		// 主标题/原名命中的候选优先；仅靠官方别名命中的候选作为次级证据，避免无关作品的别名把身份判成歧义。
+		if primaryHit {
+			primary.offer(candidate, score)
+		} else {
+			alias.offer(candidate, score)
+		}
+	}
+	winner := primary
+	if winner.best == nil {
+		winner = alias
+	}
+	if winner.ambiguous {
+		q.Evidence.markAmbiguous()
+		return nil, nil
+	}
+	if q.Evidence.isAmbiguous() {
+		return nil, nil
+	}
+	return winner.best, nil
+}
+
+func directTitleMatches(q ShareMediaQuery, candidates []domain.TmdbSearchResult) []domain.TmdbSearchResult {
 	direct := make([]domain.TmdbSearchResult, 0, len(candidates))
 	for _, candidate := range candidates {
 		if shareCandidateTitleScore(q, candidate, nil) > 0 {
 			direct = append(direct, candidate)
 		}
 	}
-	var err error
-	q, err = s.enrichShareYearEvidence(ctx, q, direct)
-	if err != nil {
-		return nil, err
-	}
-	directMatches := map[string]bool{}
-	for _, candidate := range direct {
-		if shareCandidateYearMatches(q, candidate) {
-			directMatches[shareCandidateIdentity(candidate)] = true
-		}
-	}
-	if len(directMatches) > 1 && selectVerifiedShareCandidate(q, direct) == nil {
-		if q.Evidence != nil {
-			q.Evidence.record(q, candidates)
-			q.Evidence.ambiguous = true
-		}
-		return nil, nil
-	}
+	return direct
+}
+
+// hasUnverifiableDirectMatches 主标题与年份同时吻合的作品不止一个，且无法用已核验证据区分。
+func hasUnverifiableDirectMatches(q ShareMediaQuery, direct []domain.TmdbSearchResult) bool {
+	return countDirectShareMatches(q, direct) > 1 && selectVerifiedShareCandidate(q, direct) == nil
+}
+
+// relevantShareTVCandidates 返回标题、别名或具名季能对上的候选，以及按身份缓存的官方别名。
+func (s *TmdbService) relevantShareTVCandidates(ctx context.Context, q ShareMediaQuery, candidates []domain.TmdbSearchResult) (ShareMediaQuery, []domain.TmdbSearchResult, map[string][]string, error) {
 	aliases := map[string][]string{}
 	relevant := make([]domain.TmdbSearchResult, 0, len(candidates))
 	for _, candidate := range candidates {
@@ -284,99 +326,92 @@ func (s *TmdbService) selectShareTVCandidate(ctx context.Context, q ShareMediaQu
 		if _, exists := aliases[key]; !exists && shareCandidateTitleScore(q, candidate, nil) == 0 {
 			names, err := s.shareAliases(ctx, "tv", candidate.TmdbID)
 			if err != nil {
-				return nil, err
+				return q, nil, nil, err
 			}
 			aliases[key] = names
 		}
-		matched := shareCandidateTitleScore(q, candidate, aliases[key]) > 0
-		if !matched && q.Season > 0 {
-			// 先读取指定季核验具名季，404仅表示该季不存在，其他故障不能当作无关证据。
-			_, err := s.getTVSeasonDetailContext(ctx, candidate.TmdbID, q.Season)
-			if err != nil && !errors.Is(err, errTVSeasonNotFound) {
-				return nil, err
-			}
-			// 季存在时还需详情核验其他具名季，不能仅凭指定季名称排除合法映射。
-			if err == nil {
-				detail, err := s.shareTVDetail(ctx, candidate.TmdbID)
-				if err != nil {
-					return nil, err
-				}
-				q, err = s.enrichShareYearEvidence(ctx, q, []domain.TmdbSearchResult{candidate})
-				if err != nil {
-					return nil, err
-				}
-				_, matched = shareSeasonEvidence(q, candidate, detail, aliases[key])
-			}
+		var matched bool
+		var err error
+		q, matched, err = s.shareTVCandidateRelevant(ctx, q, candidate, aliases[key])
+		if err != nil {
+			return q, nil, nil, err
 		}
 		if matched {
 			relevant = append(relevant, candidate)
 		}
 	}
-	q, err = s.enrichShareYearEvidence(ctx, q, relevant)
+	q, err := s.enrichShareYearEvidence(ctx, q, relevant)
+	return q, relevant, aliases, err
+}
+
+// shareTVCandidateRelevant 标题或别名命中即相关；否则在指定季存在时用剧集详情核验具名季。
+func (s *TmdbService) shareTVCandidateRelevant(ctx context.Context, q ShareMediaQuery, candidate domain.TmdbSearchResult, aliases []string) (ShareMediaQuery, bool, error) {
+	if shareCandidateTitleScore(q, candidate, aliases) > 0 {
+		return q, true, nil
+	}
+	if q.Season <= 0 {
+		return q, false, nil
+	}
+	// 先读取指定季核验具名季，404仅表示该季不存在，其他故障不能当作无关证据。
+	_, err := s.getTVSeasonDetailContext(ctx, candidate.TmdbID, q.Season)
+	if errors.Is(err, errTVSeasonNotFound) {
+		return q, false, nil
+	}
 	if err != nil {
-		return nil, err
+		return q, false, err
 	}
-	if q.Evidence != nil {
-		q.Evidence.record(q, candidates)
+	// 季存在时还需详情核验其他具名季，不能仅凭指定季名称排除合法映射。
+	detail, err := s.shareTVDetail(ctx, candidate.TmdbID)
+	if err != nil {
+		return q, false, err
 	}
-	bestScore := 0
-	var best *domain.TmdbSearchResult
-	ambiguous := false
-	aliasScore := 0
-	var aliasBest *domain.TmdbSearchResult
-	aliasAmbiguous := false
-	for index := range relevant {
-		candidate := &relevant[index]
-		key := shareCandidateIdentity(*candidate)
-		primaryScore := shareCandidateTitleScore(q, *candidate, nil)
-		score := primaryScore
-		if score == 0 {
-			score = shareCandidateTitleScore(q, *candidate, aliases[key])
+	q, err = s.enrichShareYearEvidence(ctx, q, []domain.TmdbSearchResult{candidate})
+	if err != nil {
+		return q, false, err
+	}
+	_, matched := shareSeasonEvidence(q, candidate, detail, aliases)
+	return q, matched, nil
+}
+
+// scoreShareTVCandidate 返回候选得分（0 表示不合格）及是否由主标题命中；
+// 具名季证据可让仅凭季命中的候选得到最低分，并视为年份吻合。
+func (s *TmdbService) scoreShareTVCandidate(ctx context.Context, q ShareMediaQuery, candidate domain.TmdbSearchResult, aliases []string) (int, bool, error) {
+	primaryScore := shareCandidateTitleScore(q, candidate, nil)
+	score := primaryScore
+	if score == 0 {
+		score = shareCandidateTitleScore(q, candidate, aliases)
+	}
+	yearMatches := shareCandidateYearMatches(q, candidate)
+	if q.Season > 0 {
+		detail, err := s.shareTVDetail(ctx, candidate.TmdbID)
+		if err != nil {
+			return 0, false, err
 		}
-		yearMatches := shareCandidateYearMatches(q, *candidate)
-		if q.Season > 0 {
-			detail, err := s.shareTVDetail(ctx, candidate.TmdbID)
-			if err != nil {
-				return nil, err
-			}
-			if _, ok := shareSeasonEvidence(q, *candidate, detail, aliases[key]); ok {
-				yearMatches = true
-				if score == 0 {
-					score = 1
-				}
-			}
-		}
-		if score == 0 || !yearMatches {
-			continue
-		}
-		// 主标题/原名命中的候选优先；仅靠官方别名命中的候选作为次级证据，避免无关作品的别名把身份判成歧义。
-		if primaryScore > 0 {
-			if score > bestScore {
-				best, bestScore, ambiguous = candidate, score, false
-			} else if score == bestScore && best != nil && shareCandidateIdentity(*best) != key {
-				ambiguous = true
-			}
-			continue
-		}
-		if score > aliasScore {
-			aliasBest, aliasScore, aliasAmbiguous = candidate, score, false
-		} else if score == aliasScore && aliasBest != nil && shareCandidateIdentity(*aliasBest) != key {
-			aliasAmbiguous = true
+		if _, ok := shareSeasonEvidence(q, candidate, detail, aliases); ok {
+			yearMatches = true
+			score = max(score, 1)
 		}
 	}
-	if best == nil {
-		best, bestScore, ambiguous = aliasBest, aliasScore, aliasAmbiguous
+	if !yearMatches {
+		return 0, false, nil
 	}
-	if ambiguous {
-		if q.Evidence != nil {
-			q.Evidence.ambiguous = true
-		}
-		return nil, nil
+	return score, primaryScore > 0, nil
+}
+
+// shareCandidateRanking 记录最高分候选；不同作品同分时标记歧义。
+type shareCandidateRanking struct {
+	best      *domain.TmdbSearchResult
+	score     int
+	ambiguous bool
+}
+
+func (r *shareCandidateRanking) offer(candidate *domain.TmdbSearchResult, score int) {
+	switch {
+	case score > r.score:
+		r.best, r.score, r.ambiguous = candidate, score, false
+	case score == r.score && r.best != nil && shareCandidateIdentity(*r.best) != shareCandidateIdentity(*candidate):
+		r.ambiguous = true
 	}
-	if q.Evidence != nil && q.Evidence.ambiguous {
-		return nil, nil
-	}
-	return best, nil
 }
 
 func (s *TmdbService) selectShareSeasonCandidate(ctx context.Context, q ShareMediaQuery, candidates []domain.TmdbSearchResult, aliases map[string][]string) (*domain.TmdbSearchResult, error) {
@@ -400,9 +435,7 @@ func (s *TmdbService) selectShareSeasonCandidate(ctx context.Context, q ShareMed
 			continue
 		}
 		if best != nil {
-			if q.Evidence != nil {
-				q.Evidence.ambiguous = true
-			}
+			q.Evidence.markAmbiguous()
 			return nil, nil
 		}
 		best = c

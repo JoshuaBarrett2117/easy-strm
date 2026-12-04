@@ -116,7 +116,7 @@ func (s *RenameService) PreviewRename(req *domain.RenamePreviewRequest) (*domain
 		if mediaType == "tv" {
 			detail, err := s.tmdbService.GetTVDetail(req.TmdbID)
 			if err == nil {
-				title, enTitle = pickRenameTitlesFromDetail(detail, mediaType, title, enTitle)
+				title, enTitle = PickLocalizedTitles(detail, mediaType, title, enTitle)
 				if year == 0 {
 					if firstAirDate, ok := detail["first_air_date"].(string); ok && len(firstAirDate) >= 4 {
 						year, _ = strconv.Atoi(firstAirDate[:4])
@@ -126,7 +126,7 @@ func (s *RenameService) PreviewRename(req *domain.RenamePreviewRequest) (*domain
 		} else {
 			detail, err := s.tmdbService.GetMovieDetail(req.TmdbID)
 			if err == nil {
-				title, enTitle = pickRenameTitlesFromDetail(detail, mediaType, title, enTitle)
+				title, enTitle = PickLocalizedTitles(detail, mediaType, title, enTitle)
 				if year == 0 {
 					if releaseDate, ok := detail["release_date"].(string); ok && len(releaseDate) >= 4 {
 						year, _ = strconv.Atoi(releaseDate[:4])

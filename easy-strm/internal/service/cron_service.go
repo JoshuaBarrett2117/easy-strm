@@ -391,40 +391,70 @@ func (s *CronService) Run(id int, trigger string) (string, error) {
 }
 
 // RunContext 手动执行保留 HTTP 标识；调度执行以密码学随机任务标识关联，禁止定时全量。
+// 同一任务、同一 STRM 配置或分享库导出互斥：被占用时记录一次“跳过”执行而不排队。
 func (s *CronService) RunContext(parent context.Context, id int, trigger string) (string, error) {
-	s.mu.Lock()
-	t, err := s.GetByID(id)
-	if err != nil {
-		s.mu.Unlock()
+	run, err := s.reserveRun(id, trigger)
+	if err != nil || run == nil {
 		return "", err
 	}
+	if run.blockedBy != "" {
+		return s.recordSkippedRun(parent, run)
+	}
+	return s.startRun(parent, run)
+}
+
+// cronRun 描述一次已通过校验的执行：任务、处理器、互斥键与占用情况。
+type cronRun struct {
+	service   *CronService
+	id        int
+	trigger   string
+	task      *domain.CronTask
+	handler   CronHandler
+	taskID    string
+	keys      []string
+	mode      string
+	blockedBy string
+}
+
+// reserveRun 在锁内校验任务并尝试占用互斥键；返回 nil, nil 表示无需执行（已停用的定时触发）。
+func (s *CronService) reserveRun(id int, trigger string) (*cronRun, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, err := s.GetByID(id)
+	if err != nil {
+		return nil, err
+	}
 	if t == nil {
-		s.mu.Unlock()
-		return "", fmt.Errorf("任务不存在")
+		return nil, fmt.Errorf("任务不存在")
 	}
 	if t.Handler == "share_strm_full_reconciliation" && trigger != "manual" {
-		s.mu.Unlock()
-		return "", fmt.Errorf("分享库全量对账仅允许手动触发，禁止定时全量")
+		return nil, fmt.Errorf("分享库全量对账仅允许手动触发，禁止定时全量")
 	}
 	if trigger == "scheduled" && t.Status != "enabled" {
-		s.mu.Unlock()
-		return "", nil
+		return nil, nil
 	}
 	h, ok := s.handlers[t.Handler]
 	if !ok || h.Execute == nil {
-		s.mu.Unlock()
-		return "", fmt.Errorf("处理器不可用")
+		return nil, fmt.Errorf("处理器不可用")
 	}
 	if s.tasks == nil {
-		s.mu.Unlock()
-		return "", fmt.Errorf("任务中心未初始化")
+		return nil, fmt.Errorf("任务中心未初始化")
 	}
 	generated, err := uuid.NewV7()
 	if err != nil {
-		s.mu.Unlock()
-		return "", err
+		return nil, err
 	}
-	taskID := fmt.Sprintf("cron_%d_%s", id, generated.String())
+	run := &cronRun{
+		service: s, id: id, trigger: trigger, task: t, handler: h,
+		taskID: fmt.Sprintf("cron_%d_%s", id, generated.String()), mode: cronShareMode(t.Handler),
+	}
+	run.keys = cronRunLockKeys(id, t, run.mode)
+	run.blockedBy = s.claimRunKeysLocked(run.keys, run.taskID)
+	return run, nil
+}
+
+// cronRunLockKeys 返回执行需要独占的键：任务自身、目录清理、STRM 配置与分享库导出。
+func cronRunLockKeys(id int, t *domain.CronTask, mode string) []string {
 	keys := []string{fmt.Sprintf("task:%d", id)}
 	if t.Handler == "cleanup_directories" {
 		keys = append(keys, "cleanup_directories")
@@ -432,144 +462,187 @@ func (s *CronService) RunContext(parent context.Context, id int, trigger string)
 	if t.StrmConfigID > 0 {
 		keys = append(keys, fmt.Sprintf("strm:%d", t.StrmConfigID))
 	}
-	mode := cronShareMode(t.Handler)
 	if mode != "" {
 		keys = append(keys, "share:default:scheduled")
 	}
-	busy := false
+	return keys
+}
+
+// claimRunKeysLocked 全部键空闲时一次性占用并返回空串；否则不占用，返回最后一个占用者的任务 ID。
+func (s *CronService) claimRunKeysLocked(keys []string, taskID string) string {
 	blockedBy := ""
 	for _, key := range keys {
-		busy = busy || s.running[key] != ""
-		if s.running[key] != "" {
-			blockedBy = s.running[key]
+		if holder := s.running[key]; holder != "" {
+			blockedBy = holder
 		}
 	}
-	if !busy {
-		for _, key := range keys {
-			s.running[key] = taskID
-		}
+	if blockedBy != "" {
+		return blockedBy
 	}
-	s.mu.Unlock()
-	release := func() {
-		s.mu.Lock()
-		for _, key := range keys {
-			if s.running[key] == taskID {
-				delete(s.running, key)
-			}
-		}
-		s.mu.Unlock()
+	for _, key := range keys {
+		s.running[key] = taskID
 	}
-	if busy {
-		reason := "同一任务或STRM配置正在运行，跳过此次触发"
-		if mode != "" {
-			reason = "分享库增量导出或全量对账正在运行，互斥跳过此次触发"
-		}
-		if err = s.cronTaskDAO.StartRun(id, taskID, trigger, "skipped"); err != nil {
-			return "", err
-		}
-		if err = s.cronTaskDAO.FinishRun(taskID, "skipped", reason); err != nil {
-			return "", err
-		}
-		if err = s.tasks.CreateContext(parent, taskID, cronTaskKind(t.Handler), t.TaskName+"（跳过）"); err != nil {
-			return "", err
-		}
-		if err = s.tasks.UpdateMetadataContext(parent, taskID, map[string]interface{}{"cron_task_key": t.TaskKey, "cron_task_id": id, "cron_handler": t.Handler, "trigger_type": trigger, "share_export": mode != "", "requested_mode": mode, "effective_mode": "skipped", "outcome": "skipped", "skip_reason": reason, "blocked_by_task_id": blockedBy, "message": reason}); err != nil {
-			return "", err
-		}
-		return taskID, s.tasks.UpdateStatusContext(parent, taskID, "completed")
-	}
-	if err = s.cronTaskDAO.StartRun(id, taskID, trigger, "pending"); err != nil {
-		release()
-		return "", err
-	}
-	kind := cronTaskKind(t.Handler)
-	if err = s.tasks.CreateContext(parent, taskID, kind, t.TaskName); err != nil {
-		release()
-		_ = s.cronTaskDAO.FinishRun(taskID, "failed", err.Error())
-		return "", err
-	}
-	ctx, cancel := context.WithCancel(logger.WithTaskID(context.WithoutCancel(parent), taskID))
-	entry := logger.WithContext(ctx, "cron")
-	entry.Log(logger.DEBUG, "调度任务开始", logger.Fields{"event": "cron_start", "trigger": trigger, "handler": t.Handler}, nil)
-	s.tasks.RegisterCancel(taskID, cancel)
-	if e := s.tasks.UpdateMetadataContext(ctx, taskID, map[string]interface{}{"cron_task_key": t.TaskKey, "cron_task_id": id, "cron_handler": t.Handler, "trigger_type": trigger, "share_export": mode != "", "requested_mode": mode, "effective_mode": ""}); e != nil {
-		cancel()
-		s.tasks.RemoveCancel(taskID)
-		release()
-		_ = s.tasks.SetErrorContext(context.WithoutCancel(ctx), taskID, e.Error())
-		_ = s.cronTaskDAO.FinishRun(taskID, "failed", e.Error())
-		return taskID, e
-	}
-	go func() {
-		defer cancel()
-		defer s.tasks.RemoveCancel(taskID)
-		defer release()
-		now := time.Now()
-		status, message := "success", ""
-		handlerMessage := ""
-		defer func() {
-			if v := recover(); v != nil {
-				status = "failed"
-				message = fmt.Sprint(v)
-				handlerMessage = ""
-			}
-			if ctx.Err() != nil || s.tasks.IsCancelledContext(ctx, taskID) {
-				status = "cancelled"
-				if handlerMessage == "" {
-					message = "任务已取消"
-				}
-			}
-			if status == "failed" {
-				_ = s.tasks.SetErrorContext(context.WithoutCancel(ctx), taskID, message)
-			} else if status == "cancelled" {
-				_ = s.tasks.UpdateStatusContext(context.WithoutCancel(ctx), taskID, "cancelled")
-			} else {
-				_ = s.tasks.UpdateStatusContext(context.WithoutCancel(ctx), taskID, "completed")
-			}
-			if e := s.cronTaskDAO.FinishRun(taskID, status, message); e != nil {
-				entry.Log(logger.ERROR, "保存执行记录失败", nil, e)
-			}
-			if e := s.cronTaskDAO.UpdateRunInfo(id, &now, s.GetNextRunTime(id), status, message); e != nil {
-				entry.Log(logger.ERROR, "保存调度状态失败", nil, e)
-			}
-			level := logger.INFO
-			if status == "failed" {
-				level = logger.WARN
-			}
-			entry.Log(level, "调度任务结束", logger.Fields{"event": "cron_complete", "status": status, "handler": t.Handler, "duration_ms": time.Since(now).Milliseconds()}, nil)
-		}()
+	return ""
+}
 
-		if ctx.Err() != nil || s.tasks.IsCancelledContext(ctx, taskID) {
-			return
+// release 释放本次执行占用的互斥键。
+func (r *cronRun) release() {
+	r.service.mu.Lock()
+	defer r.service.mu.Unlock()
+	for _, key := range r.keys {
+		if r.service.running[key] == r.taskID {
+			delete(r.service.running, key)
 		}
-		if e := s.cronTaskDAO.MarkRunStarted(taskID); e != nil {
-			status = "failed"
-			message = e.Error()
-			return
+	}
+}
+
+func (r *cronRun) baseMetadata() map[string]interface{} {
+	return map[string]interface{}{
+		"cron_task_key": r.task.TaskKey, "cron_task_id": r.id, "cron_handler": r.task.Handler, "trigger_type": r.trigger,
+		"share_export": r.mode != "", "requested_mode": r.mode,
+	}
+}
+
+// recordSkippedRun 互斥冲突时登记一次已完成的“跳过”执行，便于在任务中心追溯。
+func (s *CronService) recordSkippedRun(parent context.Context, run *cronRun) (string, error) {
+	reason := "同一任务或STRM配置正在运行，跳过此次触发"
+	if run.mode != "" {
+		reason = "分享库增量导出或全量对账正在运行，互斥跳过此次触发"
+	}
+	metadata := run.baseMetadata()
+	for key, value := range map[string]interface{}{"effective_mode": "skipped", "outcome": "skipped", "skip_reason": reason, "blocked_by_task_id": run.blockedBy, "message": reason} {
+		metadata[key] = value
+	}
+	steps := []func() error{
+		func() error { return s.cronTaskDAO.StartRun(run.id, run.taskID, run.trigger, "skipped") },
+		func() error { return s.cronTaskDAO.FinishRun(run.taskID, "skipped", reason) },
+		func() error {
+			return s.tasks.CreateContext(parent, run.taskID, cronTaskKind(run.task.Handler), run.task.TaskName+"（跳过）")
+		},
+		func() error { return s.tasks.UpdateMetadataContext(parent, run.taskID, metadata) },
+	}
+	for _, step := range steps {
+		if err := step(); err != nil {
+			return "", err
 		}
-		if e := s.tasks.UpdateStatusContext(ctx, taskID, "running"); e != nil {
-			status = "failed"
-			message = e.Error()
-			return
+	}
+	return run.taskID, s.tasks.UpdateStatusContext(parent, run.taskID, "completed")
+}
+
+// startRun 登记执行记录与任务中心条目，然后在后台协程中执行处理器。
+func (s *CronService) startRun(parent context.Context, run *cronRun) (string, error) {
+	if err := s.cronTaskDAO.StartRun(run.id, run.taskID, run.trigger, "pending"); err != nil {
+		run.release()
+		return "", err
+	}
+	if err := s.tasks.CreateContext(parent, run.taskID, cronTaskKind(run.task.Handler), run.task.TaskName); err != nil {
+		run.release()
+		_ = s.cronTaskDAO.FinishRun(run.taskID, "failed", err.Error())
+		return "", err
+	}
+	ctx, cancel := context.WithCancel(logger.WithTaskID(context.WithoutCancel(parent), run.taskID))
+	entry := logger.WithContext(ctx, "cron")
+	entry.Log(logger.DEBUG, "调度任务开始", logger.Fields{"event": "cron_start", "trigger": run.trigger, "handler": run.task.Handler}, nil)
+	s.tasks.RegisterCancel(run.taskID, cancel)
+	metadata := run.baseMetadata()
+	metadata["effective_mode"] = ""
+	if err := s.tasks.UpdateMetadataContext(ctx, run.taskID, metadata); err != nil {
+		cancel()
+		s.tasks.RemoveCancel(run.taskID)
+		run.release()
+		_ = s.tasks.SetErrorContext(context.WithoutCancel(ctx), run.taskID, err.Error())
+		_ = s.cronTaskDAO.FinishRun(run.taskID, "failed", err.Error())
+		return run.taskID, err
+	}
+	go s.executeRun(ctx, cancel, entry, run)
+	return run.taskID, nil
+}
+
+// cronRunOutcome 记录执行结果；handlerMessage 是处理器自身返回的说明，取消时优先保留。
+type cronRunOutcome struct {
+	status, message, handlerMessage string
+}
+
+func (o *cronRunOutcome) fail(message string) {
+	o.status, o.message = "failed", message
+}
+
+// executeRun 在后台执行处理器，并在结束（含 panic、取消）时统一落盘结果。
+func (s *CronService) executeRun(ctx context.Context, cancel context.CancelFunc, entry *logger.Logger, run *cronRun) {
+	defer cancel()
+	defer s.tasks.RemoveCancel(run.taskID)
+	defer run.release()
+	startedAt := time.Now()
+	outcome := &cronRunOutcome{status: "success"}
+	defer func() {
+		if v := recover(); v != nil {
+			outcome.fail(fmt.Sprint(v))
+			outcome.handlerMessage = ""
 		}
-		_ = s.cronTaskDAO.UpdateRunInfo(id, &now, s.GetNextRunTime(id), "running", "")
-		if s.tasks.IsCancelledContext(ctx, taskID) {
-			return
-		}
-		var runErr error
-		message, runErr = h.Execute(ctx, t, taskID)
-		handlerMessage = message
-		if runErr != nil {
-			status = "failed"
-			if errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded) {
-				status = "cancelled"
-			}
-			if message == "" {
-				message = runErr.Error()
-			}
-		}
+		s.finishRun(ctx, entry, run, startedAt, outcome)
 	}()
-	return taskID, nil
+
+	if s.isRunCancelled(ctx, run.taskID) {
+		return
+	}
+	if err := s.cronTaskDAO.MarkRunStarted(run.taskID); err != nil {
+		outcome.fail(err.Error())
+		return
+	}
+	if err := s.tasks.UpdateStatusContext(ctx, run.taskID, "running"); err != nil {
+		outcome.fail(err.Error())
+		return
+	}
+	_ = s.cronTaskDAO.UpdateRunInfo(run.id, &startedAt, s.GetNextRunTime(run.id), "running", "")
+	if s.tasks.IsCancelledContext(ctx, run.taskID) {
+		return
+	}
+	message, err := run.handler.Execute(ctx, run.task, run.taskID)
+	outcome.message, outcome.handlerMessage = message, message
+	if err == nil {
+		return
+	}
+	outcome.status = "failed"
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		outcome.status = "cancelled"
+	}
+	if outcome.message == "" {
+		outcome.message = err.Error()
+	}
+}
+
+func (s *CronService) isRunCancelled(ctx context.Context, taskID string) bool {
+	return ctx.Err() != nil || s.tasks.IsCancelledContext(ctx, taskID)
+}
+
+// finishRun 根据最终状态更新任务中心、执行记录与调度信息，并记录结束日志。
+func (s *CronService) finishRun(ctx context.Context, entry *logger.Logger, run *cronRun, startedAt time.Time, outcome *cronRunOutcome) {
+	if s.isRunCancelled(ctx, run.taskID) {
+		outcome.status = "cancelled"
+		if outcome.handlerMessage == "" {
+			outcome.message = "任务已取消"
+		}
+	}
+	persistCtx := context.WithoutCancel(ctx)
+	switch outcome.status {
+	case "failed":
+		_ = s.tasks.SetErrorContext(persistCtx, run.taskID, outcome.message)
+	case "cancelled":
+		_ = s.tasks.UpdateStatusContext(persistCtx, run.taskID, "cancelled")
+	default:
+		_ = s.tasks.UpdateStatusContext(persistCtx, run.taskID, "completed")
+	}
+	if err := s.cronTaskDAO.FinishRun(run.taskID, outcome.status, outcome.message); err != nil {
+		entry.Log(logger.ERROR, "保存执行记录失败", nil, err)
+	}
+	if err := s.cronTaskDAO.UpdateRunInfo(run.id, &startedAt, s.GetNextRunTime(run.id), outcome.status, outcome.message); err != nil {
+		entry.Log(logger.ERROR, "保存调度状态失败", nil, err)
+	}
+	level := logger.INFO
+	if outcome.status == "failed" {
+		level = logger.WARN
+	}
+	entry.Log(level, "调度任务结束", logger.Fields{"event": "cron_complete", "status": outcome.status, "handler": run.task.Handler, "duration_ms": time.Since(startedAt).Milliseconds()}, nil)
 }
 
 // GetByID 返回通用配置。

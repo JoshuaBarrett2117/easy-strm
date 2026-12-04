@@ -170,11 +170,8 @@ func (service *BehaviorSyncService) Run(ctx context.Context, strmConfigID, limit
 		return stats, err
 	}
 	cookie, account, configured, err := store.Configuration(ctx)
-	if err != nil {
+	if err != nil || len(configured) == 0 {
 		return stats, err
-	}
-	if len(configured) == 0 {
-		return stats, nil
 	}
 	if strings.TrimSpace(cookie) == "" {
 		return stats, fmt.Errorf("配置账号未保存Cookie，不能使用proapi token")
@@ -185,81 +182,121 @@ func (service *BehaviorSyncService) Run(ctx context.Context, strmConfigID, limit
 	}
 	run := &behaviorRun{service: service, store: store, account: account, cookie: cookie, stats: &stats, changed: map[string]bool{}}
 	defer run.logSkipSummary(ctx)
-	resolutionFailed := false
-	for _, root := range configured {
-		if err = ctx.Err(); err != nil {
-			return stats, err
-		}
-		root.LocalPath, err = NormalizeStrmOutputPath(root.LocalPath)
-		if err != nil || root.LocalPath == string(filepath.Separator) {
-			return stats, fmt.Errorf("配置%d输出路径不安全", root.ID)
-		}
-		if !strings.HasPrefix(root.CloudPath, "/") || path.Clean(root.CloudPath) != root.CloudPath || strings.Contains(root.CloudPath, "\\") {
-			return stats, fmt.Errorf("配置%d网盘路径无效", root.ID)
-		}
-		cid, resolveErr := service.remote.Resolve(ctx, cookie, root.CloudPath)
-		if resolveErr != nil || !validBehaviorID(cid) || (cid == "0" && root.CloudPath != "/") {
-			if ctx.Err() != nil {
-				return stats, ctx.Err()
-			}
-			behaviorLog(ctx, fmt.Sprintf("配置%d路径解析失败，显式跳过本批次，禁止回退其他目录", root.ID), domain.BehaviorEvent{})
-			resolutionFailed = true
-			continue
-		}
-		run.roots = append(run.roots, behaviorScope{BehaviorRoot: root, cid: cid})
+	resolved, err := run.resolveRoots(ctx, configured)
+	if err != nil {
+		return stats, err
 	}
-	if resolutionFailed {
-		stats.Skipped += len(batch)
+	if resolved {
+		err = run.applyBatch(ctx, batch)
 	} else {
-		paths := make([]string, 0, len(run.roots))
-		for _, root := range run.roots {
-			paths = append(paths, root.LocalPath)
-		}
-		release, lockErr := store.LockPaths(ctx, paths)
-		if lockErr != nil {
-			return stats, lockErr
-		}
-		defer release()
-		if err = run.recoverPending(ctx); err != nil {
-			return stats, err
-		}
-		for _, event := range batch {
-			if err = ctx.Err(); err != nil {
-				return stats, err
-			}
-			if err = run.handle(ctx, event); err != nil {
-				// 多个 115 账号映射到同一个本地输出树时，同一路径只能有一个归属；
-				// 这不是数据损坏，跳过该事件即可，不能让整轮同步失败。
-				if errors.Is(err, dao.ErrBehaviorPathConflict) {
-					run.skip(ctx, event, "STRM路径已被其他115账号占用")
-					continue
-				}
-				return stats, fmt.Errorf("事件%d: %w", event.ID, err)
-			}
-		}
-		if service.refresh != nil && len(batch) > 0 {
-			for _, root := range run.roots {
-				run.changed[root.LocalPath] = true
-			}
-			paths = paths[:0]
-			for changed := range run.changed {
-				paths = append(paths, changed)
-			}
-			sort.Strings(paths)
-			if err = service.refresh.RefreshBehaviorPaths(ctx, paths); err != nil {
-				return stats, err
-			}
-		}
+		stats.Skipped += len(batch)
 	}
-	cursor := stats.Before
-	if len(batch) > 0 {
-		cursor = int64(batch[len(batch)-1].ID)
+	if err != nil {
+		return stats, err
 	}
+	cursor := behaviorBatchCursor(stats.Before, batch)
 	if err = store.Advance(ctx, cursor); err != nil {
 		return stats, err
 	}
 	stats.After = cursor
 	return stats, nil
+}
+
+// resolveRoots 校验并解析每个配置目录的网盘 CID；任一目录解析失败时返回 false，整批显式跳过且禁止回退其他目录。
+func (run *behaviorRun) resolveRoots(ctx context.Context, configured []domain.BehaviorRoot) (bool, error) {
+	resolved := true
+	for _, root := range configured {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		root, err := normalizeBehaviorRoot(root)
+		if err != nil {
+			return false, err
+		}
+		cid, resolveErr := run.service.remote.Resolve(ctx, run.cookie, root.CloudPath)
+		if resolveErr != nil || !validBehaviorID(cid) || (cid == "0" && root.CloudPath != "/") {
+			if ctx.Err() != nil {
+				return false, ctx.Err()
+			}
+			behaviorLog(ctx, fmt.Sprintf("配置%d路径解析失败，显式跳过本批次，禁止回退其他目录", root.ID), domain.BehaviorEvent{})
+			resolved = false
+			continue
+		}
+		run.roots = append(run.roots, behaviorScope{BehaviorRoot: root, cid: cid})
+	}
+	return resolved, nil
+}
+
+// normalizeBehaviorRoot 规范化本地输出路径（拒绝根目录与不安全路径），并校验网盘路径为规范的绝对路径。
+func normalizeBehaviorRoot(root domain.BehaviorRoot) (domain.BehaviorRoot, error) {
+	local, err := NormalizeStrmOutputPath(root.LocalPath)
+	if err != nil || local == string(filepath.Separator) {
+		return root, fmt.Errorf("配置%d输出路径不安全", root.ID)
+	}
+	root.LocalPath = local
+	if !strings.HasPrefix(root.CloudPath, "/") || path.Clean(root.CloudPath) != root.CloudPath || strings.Contains(root.CloudPath, "\\") {
+		return root, fmt.Errorf("配置%d网盘路径无效", root.ID)
+	}
+	return root, nil
+}
+
+// applyBatch 锁定全部输出目录，先恢复上次未完成的工作，再按顺序处理事件并刷新变化目录。
+func (run *behaviorRun) applyBatch(ctx context.Context, batch []domain.BehaviorEvent) error {
+	release, err := run.store.LockPaths(ctx, run.rootPaths())
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := run.recoverPending(ctx); err != nil {
+		return err
+	}
+	for _, event := range batch {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := run.handle(ctx, event); err != nil {
+			// 多个 115 账号映射到同一个本地输出树时，同一路径只能有一个归属；
+			// 这不是数据损坏，跳过该事件即可，不能让整轮同步失败。
+			if errors.Is(err, dao.ErrBehaviorPathConflict) {
+				run.skip(ctx, event, "STRM路径已被其他115账号占用")
+				continue
+			}
+			return fmt.Errorf("事件%d: %w", event.ID, err)
+		}
+	}
+	if run.service.refresh == nil || len(batch) == 0 {
+		return nil
+	}
+	return run.service.refresh.RefreshBehaviorPaths(ctx, run.changedPaths())
+}
+
+func (run *behaviorRun) rootPaths() []string {
+	paths := make([]string, 0, len(run.roots))
+	for _, root := range run.roots {
+		paths = append(paths, root.LocalPath)
+	}
+	return paths
+}
+
+// changedPaths 返回需要刷新的目录：所有配置根目录加上本批次改动的目录，排序去重。
+func (run *behaviorRun) changedPaths() []string {
+	for _, root := range run.roots {
+		run.changed[root.LocalPath] = true
+	}
+	paths := make([]string, 0, len(run.changed))
+	for changed := range run.changed {
+		paths = append(paths, changed)
+	}
+	sort.Strings(paths)
+	return paths
+}
+
+// behaviorBatchCursor 返回处理完本批次后应推进到的检查点。
+func behaviorBatchCursor(before int64, batch []domain.BehaviorEvent) int64 {
+	if len(batch) == 0 {
+		return before
+	}
+	return int64(batch[len(batch)-1].ID)
 }
 
 func (run *behaviorRun) budget(ctx context.Context) error {

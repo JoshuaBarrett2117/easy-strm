@@ -301,6 +301,32 @@ type shareRecognitionEvidence struct {
 	missingYear, yearConflict, ambiguous bool
 }
 
+// markAmbiguous 标记识别结果存在歧义；未收集证据（nil）时什么也不做。
+func (e *shareRecognitionEvidence) markAmbiguous() {
+	if e != nil {
+		e.ambiguous = true
+	}
+}
+
+// isAmbiguous 返回是否已标记歧义；未收集证据时视为无歧义。
+func (e *shareRecognitionEvidence) isAmbiguous() bool {
+	return e != nil && e.ambiguous
+}
+
+// recordIfCollecting 在收集证据时记录候选。
+func (e *shareRecognitionEvidence) recordIfCollecting(q ShareMediaQuery, candidates []domain.TmdbSearchResult) {
+	if e != nil {
+		e.record(q, candidates)
+	}
+}
+
+// recordMatchesIfCollecting 在收集证据时记录完整匹配。
+func (e *shareRecognitionEvidence) recordMatchesIfCollecting(q ShareMediaQuery, candidates []domain.TmdbSearchResult, aliases map[string][]string) {
+	if e != nil {
+		e.recordMatches(q, candidates, aliases)
+	}
+}
+
 func (e *shareRecognitionEvidence) record(q ShareMediaQuery, candidates []domain.TmdbSearchResult) {
 	seen := map[string]bool{}
 	for _, c := range e.candidates {

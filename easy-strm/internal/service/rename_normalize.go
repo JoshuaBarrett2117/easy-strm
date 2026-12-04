@@ -122,70 +122,13 @@ func (s *RenameService) duplicateStemCandidates(stemBeforeExt, originalStem stri
 	return candidates
 }
 
+// trailingYearPattern 匹配标题末尾带括号的年份，如 "Title (2020)"、"标题【2020】"。
+var trailingYearPattern = regexp.MustCompile(`\s*[\(\[（【]\d{4}[\)\]）】]\s*$`)
+
 func stripTrailingYear(value string) string {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return value
 	}
-	re := regexp.MustCompile(`\s*[\(\[（【]\d{4}[\)\]）】]\s*$`)
-	return strings.TrimSpace(re.ReplaceAllString(value, ""))
-}
-
-func pickRenameTitlesFromDetail(detail map[string]interface{}, mediaType, fallbackTitle, fallbackOriginalTitle string) (string, string) {
-	title := fallbackTitle
-	originalTitle := fallbackOriginalTitle
-
-	if mediaType == "tv" {
-		if value, ok := detail["name"].(string); ok && value != "" {
-			title = value
-		}
-		if value, ok := detail["original_name"].(string); ok && value != "" {
-			originalTitle = value
-		}
-	} else {
-		if value, ok := detail["title"].(string); ok && value != "" {
-			title = value
-		}
-		if value, ok := detail["original_title"].(string); ok && value != "" {
-			originalTitle = value
-		}
-	}
-
-	if translations, ok := detail["translations"].(map[string]interface{}); ok {
-		if items, ok := translations["translations"].([]interface{}); ok {
-			for _, item := range items {
-				entry, ok := item.(map[string]interface{})
-				if !ok {
-					continue
-				}
-				lang, _ := entry["iso_639_1"].(string)
-				if lang != "zh" {
-					continue
-				}
-				data, ok := entry["data"].(map[string]interface{})
-				if !ok {
-					continue
-				}
-				if mediaType == "tv" {
-					if value, ok := data["name"].(string); ok && value != "" {
-						title = value
-						break
-					}
-				} else {
-					if value, ok := data["title"].(string); ok && value != "" {
-						title = value
-						break
-					}
-				}
-			}
-		}
-	}
-
-	if title == "" {
-		title = originalTitle
-	}
-	if originalTitle == "" {
-		originalTitle = title
-	}
-	return title, originalTitle
+	return strings.TrimSpace(trailingYearPattern.ReplaceAllString(value, ""))
 }

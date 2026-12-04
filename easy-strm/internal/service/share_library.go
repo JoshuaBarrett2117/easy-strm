@@ -269,67 +269,111 @@ func (s *ShareRecordService) StartLibraryEnrichmentContext(parent context.Contex
 				_ = s.tasks.SetError(id, fmt.Sprint(v))
 			}
 		}()
-		_ = s.tasks.UpdateStatus(id, "running")
-		total, err := s.dao.CountLibraryIncomplete(ctx)
-		if err != nil {
-			_ = s.tasks.SetError(id, err.Error())
-			return
-		}
-		after := ""
-		processed, success, failed := 0, 0, 0
-		errors := []string{}
-		for {
-			if s.tasks.IsCancelled(id) {
-				_ = s.tasks.UpdateStatus(id, "cancelled")
-				return
-			}
-			key, media, err := s.dao.LibraryIncomplete(ctx, after)
-			if err == sql.ErrNoRows {
-				break
-			}
-			if err != nil {
-				_ = s.tasks.SetError(id, err.Error())
-				return
-			}
-			after = key
-			if len(media) == 0 {
-				continue
-			}
-			r := *media[0].Result
-			detailErr := s.tmdb.EnrichIdentifyMetadata(&r)
-			for _, m := range media {
-				if s.tasks.IsCancelled(id) {
-					_ = s.tasks.UpdateStatus(id, "cancelled")
-					return
-				}
-				processed++
-				mergeLibraryMetadata(m.Result, &r)
-				err = detailErr
-				if err == nil {
-					err = s.dao.UpdateMediaMetadata(ctx, m)
-				}
-				if err == nil && (m.Result.VoteAverage == nil || len(m.Result.GenreIDs) == 0 || len(m.Result.Countries) == 0 || m.Result.Year == 0 || m.Result.Title == "") {
-					err = fmt.Errorf("元数据源未提供完整年份、标题、评分、题材或国家信息")
-				}
-				if err != nil {
-					failed++
-					if len(errors) < 100 {
-						errors = append(errors, fmt.Sprintf("媒体%d: %v", m.ID, err))
-					}
-				} else {
-					success++
-				}
-			}
-			_ = s.tasks.UpdateProgress(id, max(total, processed), processed, success, failed)
-			_ = s.tasks.UpdateMetadata(id, map[string]interface{}{"errors": errors, "last_work_key": key})
-		}
-		if failed > 0 {
-			_ = s.tasks.SetError(id, fmt.Sprintf("补全结束：成功%d，失败%d，可重新执行重试缺失项", success, failed))
-		} else {
-			_ = s.tasks.UpdateStatus(id, "completed")
-		}
+		job := &libraryEnrichment{service: s, id: id, errorMessages: []string{}}
+		job.run(ctx)
 	}()
 	return id, nil
+}
+
+// libraryEnrichment 按作品逐批补齐缺失元数据，并汇总进度与前 100 条失败原因。
+type libraryEnrichment struct {
+	service                           *ShareRecordService
+	id                                string
+	total, processed, success, failed int
+	errorMessages                     []string
+}
+
+const maxLibraryEnrichmentErrors = 100
+
+func (job *libraryEnrichment) run(ctx context.Context) {
+	tasks := job.service.tasks
+	_ = tasks.UpdateStatus(job.id, "running")
+	total, err := job.service.dao.CountLibraryIncomplete(ctx)
+	if err != nil {
+		_ = tasks.SetError(job.id, err.Error())
+		return
+	}
+	job.total = total
+	for after := ""; ; {
+		if job.cancelled() {
+			return
+		}
+		key, media, err := job.service.dao.LibraryIncomplete(ctx, after)
+		if err == sql.ErrNoRows {
+			break
+		}
+		if err != nil {
+			_ = tasks.SetError(job.id, err.Error())
+			return
+		}
+		after = key
+		if len(media) == 0 {
+			continue
+		}
+		if stopped := job.enrichWork(ctx, media); stopped {
+			return
+		}
+		_ = tasks.UpdateProgress(job.id, max(job.total, job.processed), job.processed, job.success, job.failed)
+		_ = tasks.UpdateMetadata(job.id, map[string]interface{}{"errors": job.errorMessages, "last_work_key": key})
+	}
+	if job.failed > 0 {
+		_ = tasks.SetError(job.id, fmt.Sprintf("补全结束：成功%d，失败%d，可重新执行重试缺失项", job.success, job.failed))
+		return
+	}
+	_ = tasks.UpdateStatus(job.id, "completed")
+}
+
+// cancelled 任务被取消时标记为已取消并返回 true。
+func (job *libraryEnrichment) cancelled() bool {
+	if !job.service.tasks.IsCancelled(job.id) {
+		return false
+	}
+	_ = job.service.tasks.UpdateStatus(job.id, "cancelled")
+	return true
+}
+
+// enrichWork 同一作品只请求一次详情，再合并到该作品的每个媒体；任务取消时返回 true。
+func (job *libraryEnrichment) enrichWork(ctx context.Context, media []domain.ShareMedia) bool {
+	detail := *media[0].Result
+	detailErr := job.service.tmdb.EnrichIdentifyMetadata(&detail)
+	for _, m := range media {
+		if job.cancelled() {
+			return true
+		}
+		job.processed++
+		job.record(m.ID, job.enrichMedia(ctx, m, &detail, detailErr))
+	}
+	return false
+}
+
+func (job *libraryEnrichment) enrichMedia(ctx context.Context, m domain.ShareMedia, detail *domain.TmdbIdentifyResult, detailErr error) error {
+	mergeLibraryMetadata(m.Result, detail)
+	if detailErr != nil {
+		return detailErr
+	}
+	if err := job.service.dao.UpdateMediaMetadata(ctx, m); err != nil {
+		return err
+	}
+	if !libraryMetadataComplete(m.Result) {
+		return fmt.Errorf("元数据源未提供完整年份、标题、评分、题材或国家信息")
+	}
+	return nil
+}
+
+func (job *libraryEnrichment) record(mediaID int, err error) {
+	if err == nil {
+		job.success++
+		return
+	}
+	job.failed++
+	if len(job.errorMessages) < maxLibraryEnrichmentErrors {
+		job.errorMessages = append(job.errorMessages, fmt.Sprintf("媒体%d: %v", mediaID, err))
+	}
+}
+
+// libraryMetadataComplete 判断媒库筛选所需的标题、年份、评分、题材与国家是否齐全。
+func libraryMetadataComplete(result *domain.TmdbIdentifyResult) bool {
+	return result.VoteAverage != nil && len(result.GenreIDs) > 0 && len(result.Countries) > 0 && result.Year != 0 && result.Title != ""
 }
 
 // mergeLibraryMetadata 只补齐缺失信息，不以空详情抹除已有字段。

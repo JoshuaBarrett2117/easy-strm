@@ -29,133 +29,196 @@ func (s *ShareRecordService) ManualIdentify(ctx context.Context, m domain.ShareM
 	return err
 }
 
+// errShareMediaStale 表示媒体在核对期间被更新或删除。
+var errShareMediaStale = errors.New("媒体已更新或删除，请刷新后重试")
+
 // ManualIdentifyWithCount 保存用户选择；勾选“同步核对同剧”时，把同一分享链接下同剧其他季、集的待核对文件一并关联。
+// 返回实际保存的文件数。
 func (s *ShareRecordService) ManualIdentifyWithCount(ctx context.Context, m domain.ShareMedia) (int, error) {
-	if isMaskedSharePath(m.FileName) {
-		return 0, fmt.Errorf("目录名称已脱敏，已跳过识别")
-	}
-	if m.ID <= 0 || m.Version <= 0 || m.Result == nil || (m.Result.MediaType != "movie" && m.Result.MediaType != "tv") || strings.TrimSpace(m.Result.Title) == "" || (m.Result.TmdbID == 0 && m.Result.MetadataID == "") {
-		return 0, fmt.Errorf("请选择有效的媒体搜索结果")
-	}
-	if m.Result.MediaType == "tv" && len(m.Episodes) == 0 && m.Result.EpisodeNumber <= 0 {
-		fresh, err := s.dao.FileCandidate(ctx, m.ID)
-		if err != nil {
-			return 0, err
-		}
-		if fresh.Version != m.Version || (m.ShareID > 0 && fresh.ShareID != m.ShareID) {
-			return 0, fmt.Errorf("媒体已更新或删除，请刷新后重试")
-		}
-		parser := s.tmdb
-		if parser == nil {
-			parser = &TmdbService{}
-		}
-		input := shareEpisodeInput(ctx, fresh.FileName, "tv")
-		if hasShareZeroEpisode(parser.parseFilenameForMediaType(input, "tv")) {
-			return 0, fmt.Errorf("%s", shareSpecialEpisodeSkipReason)
-		}
+	if err := s.validateManualIdentify(ctx, m); err != nil {
+		return 0, err
 	}
 	episodes, err := normalizeShareEpisodes(m.Result.MediaType, m.Episodes, m.Result.SeasonNumber, m.Result.EpisodeNumber)
 	if err != nil {
 		return 0, err
 	}
+	s.prepareManualResult(&m, episodes)
+	if m.ApplyToSeries && m.Result.MediaType == "tv" {
+		return s.manualIdentifySeries(ctx, m, episodes)
+	}
+	if err := s.manualIdentifySingle(ctx, &m, episodes); err != nil {
+		return 0, err
+	}
+	s.invalidateShareWorks(ctx, m)
+	return 1, nil
+}
+
+// validateManualIdentify 校验用户选择的结果；未填集号的剧集文件若解析为特别篇（第 0 集）则拒绝。
+func (s *ShareRecordService) validateManualIdentify(ctx context.Context, m domain.ShareMedia) error {
+	if isMaskedSharePath(m.FileName) {
+		return fmt.Errorf("目录名称已脱敏，已跳过识别")
+	}
+	if m.ID <= 0 || m.Version <= 0 || !isValidManualResult(m.Result) {
+		return fmt.Errorf("请选择有效的媒体搜索结果")
+	}
+	if m.Result.MediaType != "tv" || len(m.Episodes) > 0 || m.Result.EpisodeNumber > 0 {
+		return nil
+	}
+	fresh, err := s.dao.FileCandidate(ctx, m.ID)
+	if err != nil {
+		return err
+	}
+	if fresh.Version != m.Version || (m.ShareID > 0 && fresh.ShareID != m.ShareID) {
+		return errShareMediaStale
+	}
+	parser := s.tmdb
+	if parser == nil {
+		parser = &TmdbService{}
+	}
+	if hasShareZeroEpisode(parser.parseFilenameForMediaType(shareEpisodeInput(ctx, fresh.FileName, "tv"), "tv")) {
+		return fmt.Errorf("%s", shareSpecialEpisodeSkipReason)
+	}
+	return nil
+}
+
+func isValidManualResult(result *domain.TmdbIdentifyResult) bool {
+	if result == nil || (result.MediaType != "movie" && result.MediaType != "tv") {
+		return false
+	}
+	return strings.TrimSpace(result.Title) != "" && (result.TmdbID != 0 || result.MetadataID != "")
+}
+
+// prepareManualResult 补全手动识别结果；手动核对表单填的季/集必须落到 result 上，否则列表与导出会显示成 0/0。
+func (s *ShareRecordService) prepareManualResult(m *domain.ShareMedia, episodes []domain.ShareEpisode) {
 	m.Result.Success = true
 	m.Result.Message = "手动识别"
 	m.Result.Filename = m.FileName
 	if s.tmdb != nil {
 		s.tmdb.EnsureIdentifyMetadata(m.Result)
 	}
-	// 手动核对表单填的季/集必须落到 result 上，否则列表与导出会显示成 0/0。
 	if m.Result.MediaType == "tv" && len(episodes) > 0 {
 		m.Result.SeasonNumber, m.Result.EpisodeNumber = episodes[0].SeasonNumber, episodes[0].EpisodeNumber
 	}
-	if !m.ApplyToSeries || m.Result.MediaType != "tv" {
-		if m.ShareID <= 0 {
-			parent, err := s.dao.FileShareID(ctx, m.ID)
-			if err != nil {
-				return 0, err
-			}
-			m.ShareID = parent
-		}
-		release, err := s.Coordinator().acquire(ctx, nil, shareResource{key: shareKey(m.ShareID)}, shareResource{key: fileKey(m.ID), exclusive: true})
+}
+
+// manualIdentifySingle 在分享与文件锁内复核版本后保存单个文件的识别结果。
+func (s *ShareRecordService) manualIdentifySingle(ctx context.Context, m *domain.ShareMedia, episodes []domain.ShareEpisode) error {
+	if m.ShareID <= 0 {
+		parent, err := s.dao.FileShareID(ctx, m.ID)
 		if err != nil {
-			return 0, err
+			return err
 		}
-		defer release()
-		fresh, err := s.dao.FileCandidate(ctx, m.ID)
-		if err != nil {
-			return 0, err
-		}
-		if fresh.ShareID != m.ShareID || fresh.Version != m.Version {
-			return 0, fmt.Errorf("媒体已更新或删除，请刷新后重试")
-		}
-		m.FileName = fresh.FileName
-		m.Result.Filename = fresh.FileName
-		if err := s.dao.Identify(ctx, m, "identified", m.Result, "", episodes...); err != nil {
-			logger.WithContext(ctx, "share_identify").Log(logger.WARN, "手动核对保存失败", logger.Fields{"share_id": m.ShareID, "media_id": m.ID, "tmdb_id": m.Result.TmdbID, "title": m.Result.Title}, err)
-			return 0, manualIdentifySaveError(err, 1)
-		}
-	} else {
-		if s.tmdb == nil || m.ShareID <= 0 {
-			return 0, fmt.Errorf("缺少剧集批量核对信息")
-		}
-		prefix := manualSeriesQueryPrefix(m)
-		records, err := s.dao.ListManualBatchContext(ctx, m.ShareID, prefix)
-		if err != nil {
-			return 0, err
-		}
-		batch, err := s.buildManualSeriesBatch(m, episodes, records)
-		if err != nil {
-			return 0, err
-		}
-		resources := []shareResource{{key: shareKey(m.ShareID)}}
-		for _, item := range batch {
-			resources = append(resources, shareResource{key: fileKey(item.ID), exclusive: true})
-		}
-		release, err := s.Coordinator().acquire(ctx, nil, resources...)
-		if err != nil {
-			return 0, err
-		}
-		defer release()
-		// 固定初次确认的候选集合，等待后读取版本；新出现的文件留给下一次核对。
-		records, err = s.dao.ListManualBatchContext(ctx, m.ShareID, prefix)
-		if err != nil {
-			return 0, err
-		}
-		current := map[int]domain.ShareMedia{}
-		for _, record := range records {
-			for _, item := range record.Media {
-				current[item.ID] = item
-			}
-		}
-		for i := range batch {
-			fresh, ok := current[batch[i].ID]
-			if !ok || fresh.Version != batch[i].Version {
-				return 0, fmt.Errorf("媒体已更新或删除，请刷新后重试")
-			}
-			batch[i].FileName = fresh.FileName
-		}
-		entry := logger.WithContext(ctx, "share_identify")
-		if err := s.dao.IdentifyBatch(ctx, batch); err != nil {
-			entry.Log(logger.WARN, "手动核对同剧批量保存失败，已整批回滚", logger.Fields{"share_id": m.ShareID, "media_id": m.ID, "tmdb_id": m.Result.TmdbID, "title": m.Result.Title, "batch": len(batch)}, err)
-			return 0, manualIdentifySaveError(err, len(batch))
-		}
-		seasons := map[int]bool{}
-		for _, item := range batch[1:] {
-			seasons[item.Episodes[0].SeasonNumber] = true
-			entry.Log(logger.DEBUG, "同剧同步核对", logger.Fields{"media_id": item.ID, "file": item.FileName, "season": item.Episodes[0].SeasonNumber, "episode": item.Episodes[0].EpisodeNumber}, nil)
-		}
-		entry.Log(logger.INFO, "手动核对已同步到同一分享下同剧的其他季集", logger.Fields{"share_id": m.ShareID, "media_id": m.ID, "tmdb_id": m.Result.TmdbID, "title": m.Result.Title, "propagated": len(batch) - 1, "seasons": len(seasons)}, nil)
-		if s.tmdb != nil {
-			for _, item := range batch {
-				s.tmdb.invalidateShareWork(ctx, item)
-			}
-		}
-		return len(batch), nil
+		m.ShareID = parent
 	}
-	if s.tmdb != nil {
-		s.tmdb.invalidateShareWork(ctx, m)
+	release, err := s.Coordinator().acquire(ctx, nil, shareResource{key: shareKey(m.ShareID)}, shareResource{key: fileKey(m.ID), exclusive: true})
+	if err != nil {
+		return err
 	}
-	return 1, nil
+	defer release()
+	fresh, err := s.dao.FileCandidate(ctx, m.ID)
+	if err != nil {
+		return err
+	}
+	if fresh.ShareID != m.ShareID || fresh.Version != m.Version {
+		return errShareMediaStale
+	}
+	m.FileName = fresh.FileName
+	m.Result.Filename = fresh.FileName
+	if err := s.dao.Identify(ctx, *m, "identified", m.Result, "", episodes...); err != nil {
+		logger.WithContext(ctx, "share_identify").Log(logger.WARN, "手动核对保存失败", manualIdentifyLogFields(*m), err)
+		return manualIdentifySaveError(err, 1)
+	}
+	return nil
+}
+
+// manualIdentifySeries 把选择同步到同一分享下同剧的其他季集：先确定候选集合，加锁后复核版本再整批保存。
+func (s *ShareRecordService) manualIdentifySeries(ctx context.Context, m domain.ShareMedia, episodes []domain.ShareEpisode) (int, error) {
+	if s.tmdb == nil || m.ShareID <= 0 {
+		return 0, fmt.Errorf("缺少剧集批量核对信息")
+	}
+	prefix := manualSeriesQueryPrefix(m)
+	records, err := s.dao.ListManualBatchContext(ctx, m.ShareID, prefix)
+	if err != nil {
+		return 0, err
+	}
+	batch, err := s.buildManualSeriesBatch(m, episodes, records)
+	if err != nil {
+		return 0, err
+	}
+	release, err := s.Coordinator().acquire(ctx, nil, manualSeriesLockResources(m.ShareID, batch)...)
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+	// 固定初次确认的候选集合，等待后读取版本；新出现的文件留给下一次核对。
+	if err := s.refreshManualSeriesBatch(ctx, m.ShareID, prefix, batch); err != nil {
+		return 0, err
+	}
+	entry := logger.WithContext(ctx, "share_identify")
+	if err := s.dao.IdentifyBatch(ctx, batch); err != nil {
+		fields := manualIdentifyLogFields(m)
+		fields["batch"] = len(batch)
+		entry.Log(logger.WARN, "手动核对同剧批量保存失败，已整批回滚", fields, err)
+		return 0, manualIdentifySaveError(err, len(batch))
+	}
+	logManualSeriesPropagation(entry, m, batch)
+	s.invalidateShareWorks(ctx, batch...)
+	return len(batch), nil
+}
+
+func manualSeriesLockResources(shareID int, batch []domain.ShareMedia) []shareResource {
+	resources := []shareResource{{key: shareKey(shareID)}}
+	for _, item := range batch {
+		resources = append(resources, shareResource{key: fileKey(item.ID), exclusive: true})
+	}
+	return resources
+}
+
+// refreshManualSeriesBatch 重新读取候选的最新版本；任一文件已变化则整批放弃。
+func (s *ShareRecordService) refreshManualSeriesBatch(ctx context.Context, shareID int, prefix string, batch []domain.ShareMedia) error {
+	records, err := s.dao.ListManualBatchContext(ctx, shareID, prefix)
+	if err != nil {
+		return err
+	}
+	current := map[int]domain.ShareMedia{}
+	for _, record := range records {
+		for _, item := range record.Media {
+			current[item.ID] = item
+		}
+	}
+	for i := range batch {
+		fresh, ok := current[batch[i].ID]
+		if !ok || fresh.Version != batch[i].Version {
+			return errShareMediaStale
+		}
+		batch[i].FileName = fresh.FileName
+	}
+	return nil
+}
+
+func logManualSeriesPropagation(entry *logger.Logger, m domain.ShareMedia, batch []domain.ShareMedia) {
+	seasons := map[int]bool{}
+	for _, item := range batch[1:] {
+		seasons[item.Episodes[0].SeasonNumber] = true
+		entry.Log(logger.DEBUG, "同剧同步核对", logger.Fields{"media_id": item.ID, "file": item.FileName, "season": item.Episodes[0].SeasonNumber, "episode": item.Episodes[0].EpisodeNumber}, nil)
+	}
+	fields := manualIdentifyLogFields(m)
+	fields["propagated"], fields["seasons"] = len(batch)-1, len(seasons)
+	entry.Log(logger.INFO, "手动核对已同步到同一分享下同剧的其他季集", fields, nil)
+}
+
+func manualIdentifyLogFields(m domain.ShareMedia) logger.Fields {
+	return logger.Fields{"share_id": m.ShareID, "media_id": m.ID, "tmdb_id": m.Result.TmdbID, "title": m.Result.Title}
+}
+
+// invalidateShareWorks 让作品级识别缓存失效。
+func (s *ShareRecordService) invalidateShareWorks(ctx context.Context, items ...domain.ShareMedia) {
+	if s.tmdb == nil {
+		return
+	}
+	for _, item := range items {
+		s.tmdb.invalidateShareWork(ctx, item)
+	}
 }
 
 // manualSeriesQueryPrefix 返回同剧批量核对的目录前缀（含结尾 /）；范围是整个分享根目录时返回空串表示不过滤。
