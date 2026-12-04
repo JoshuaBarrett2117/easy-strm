@@ -2,33 +2,44 @@
   <div class="app-canvas flex h-screen overflow-hidden">
     <!-- 侧边栏 -->
     <aside
-      class="fixed inset-y-0 left-0 z-40 flex w-[17rem] flex-col overflow-hidden border-r border-slate-200/80 bg-white text-slate-800 shadow-2xl shadow-slate-950/10 transition-transform duration-200 dark:border-white/[0.07] dark:bg-[#0b0f1a] dark:text-white dark:shadow-slate-950/20 lg:static lg:translate-x-0 lg:shadow-none"
+      class="sidebar fixed inset-y-0 left-0 z-40 flex w-[17rem] flex-col overflow-hidden border-r border-[var(--line)] text-slate-800 shadow-2xl shadow-slate-950/20 transition-[width,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] dark:text-white lg:static lg:translate-x-0 lg:shadow-none"
       :class="[mobileMenuOpen ? 'translate-x-0' : '-translate-x-full', collapsed ? 'lg:w-[4.75rem]' : '']"
       data-testid="sidebar"
     >
       <!-- 品牌 -->
-      <div class="relative flex items-center gap-3 px-5 pb-5 pt-6" :class="collapsed ? 'lg:justify-center lg:px-0' : ''">
-        <div class="absolute -left-16 -top-24 h-48 w-48 rounded-full bg-indigo-400/15 blur-3xl dark:bg-indigo-500/20"></div>
-        <div class="relative flex h-11 w-11 items-center justify-center overflow-hidden rounded-2xl bg-gradient-to-br from-indigo-400 via-indigo-500 to-cyan-500 text-sm font-black tracking-wider text-white shadow-lg shadow-indigo-950/40 ring-1 ring-white/20">
-          <span>ES</span>
-          <span class="absolute -bottom-3 -right-3 h-8 w-8 rounded-full bg-white/20 blur-md"></span>
+      <div class="relative flex h-[4.5rem] shrink-0 items-center gap-3 px-5" :class="collapsed ? 'lg:justify-center lg:px-0' : ''">
+        <div class="pointer-events-none absolute -left-20 -top-28 h-56 w-56 rounded-full bg-indigo-400/20 blur-3xl dark:bg-indigo-500/20"></div>
+        <div class="brand-mark relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-[0.85rem] text-[13px] font-black tracking-wider text-white ring-1 ring-white/25">
+          <span class="relative z-10">ES</span>
+          <span class="absolute -right-3 -top-3 h-8 w-8 rounded-full bg-white/30 blur-md"></span>
         </div>
         <div class="relative min-w-0" :class="collapsed ? 'lg:hidden' : ''">
           <div class="truncate text-[15px] font-extrabold tracking-tight text-slate-900 dark:text-white">Easy Stream</div>
-          <div class="mt-0.5 text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400 dark:text-slate-500">Media Workspace</div>
+          <div class="mt-0.5 text-[10px] font-semibold uppercase tracking-[0.22em] text-slate-400 dark:text-slate-500">Media Workspace</div>
         </div>
+        <button
+          type="button"
+          class="relative ml-auto flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-white/[0.06] dark:hover:text-slate-200 lg:hidden"
+          aria-label="关闭菜单"
+          @click="mobileMenuOpen = false"
+        >
+          <n-icon size="18" :component="CloseOutline" />
+        </button>
       </div>
 
+      <div class="mx-4 h-px bg-gradient-to-r from-transparent via-slate-200 to-transparent dark:via-white/[0.08]" :class="collapsed ? 'lg:mx-3' : ''"></div>
+
       <!-- 菜单 -->
-      <nav class="relative flex-1 overflow-y-auto px-3 pb-4" :class="collapsed ? 'lg:px-2' : ''">
-        <div v-for="section in menuSections" :key="section.title" class="mb-4">
+      <nav class="sidebar-nav relative flex-1 overflow-y-auto px-3 pb-4 pt-4" :class="collapsed ? 'lg:px-2.5' : ''">
+        <div v-for="section in menuSections" :key="section.title" class="mb-4 last:mb-0">
           <div
-            class="px-3 pb-2 pt-1 text-[10px] font-extrabold uppercase tracking-[0.18em] text-slate-400 dark:text-slate-600"
+            class="flex items-center gap-2 px-3 pb-2 text-[10.5px] font-bold uppercase tracking-[0.16em] text-slate-400 dark:text-slate-500"
             :class="collapsed ? 'lg:hidden' : ''"
           >
-            {{ section.title }}
+            <span>{{ section.title }}</span>
+            <span class="h-px flex-1 bg-slate-200/70 dark:bg-white/[0.05]"></span>
           </div>
-          <div v-if="collapsed" class="mx-auto mb-2 hidden h-px w-8 bg-slate-200 dark:bg-white/[0.07] lg:block"></div>
+          <div v-if="collapsed" class="mx-auto mb-2 hidden h-px w-6 bg-slate-200 dark:bg-white/[0.08] lg:block"></div>
           <n-tooltip
             v-for="item in section.items"
             :key="item.path"
@@ -38,24 +49,29 @@
             <template #trigger>
               <button
                 type="button"
-                class="group relative mb-1 flex w-full items-center gap-3 overflow-hidden rounded-xl px-3 py-2.5 text-left text-[13px] transition-all duration-150"
+                class="nav-item group relative mb-0.5 flex w-full items-center gap-2.5 rounded-[0.75rem] px-2 py-[0.3rem] text-left text-[13.5px] outline-none transition-[background-color,color,box-shadow] duration-200 focus-visible:ring-2 focus-visible:ring-indigo-400/60"
                 :class="[
                   isActive(item.path)
-                    ? 'bg-indigo-50 font-bold text-indigo-700 shadow-sm ring-1 ring-indigo-100 dark:bg-white/[0.09] dark:text-white dark:shadow-inner dark:shadow-white/[0.03] dark:ring-white/[0.06]'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.045] dark:hover:text-slate-200',
+                    ? 'nav-item--active font-semibold text-slate-900 dark:text-white'
+                    : 'font-medium text-slate-500 hover:bg-slate-900/[0.04] hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.045] dark:hover:text-slate-100',
                   collapsed ? 'lg:justify-center lg:px-0' : ''
                 ]"
                 :aria-label="item.label"
+                :aria-current="isActive(item.path) ? 'page' : undefined"
                 @click="navigate(item.path)"
               >
-                <span v-if="isActive(item.path)" class="absolute inset-y-2 left-0 w-0.5 rounded-full bg-gradient-to-b from-indigo-400 to-cyan-300"></span>
                 <span
-                  class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors"
+                  v-if="isActive(item.path)"
+                  class="absolute -left-3 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-gradient-to-b from-indigo-400 to-cyan-400"
+                  :class="collapsed ? 'lg:-left-2.5' : ''"
+                ></span>
+                <span
+                  class="flex h-7 w-7 shrink-0 items-center justify-center rounded-[0.55rem] transition-all duration-200"
                   :class="isActive(item.path)
-                    ? 'bg-gradient-to-br from-indigo-100 to-cyan-50 text-indigo-600 dark:from-indigo-500/30 dark:to-cyan-500/20 dark:text-indigo-200'
-                    : 'bg-slate-100 text-slate-400 group-hover:text-slate-600 dark:bg-white/[0.035] dark:text-slate-500 dark:group-hover:text-slate-300'"
+                    ? 'brand-mark text-white'
+                    : 'text-slate-400 group-hover:scale-105 group-hover:text-slate-700 dark:text-slate-500 dark:group-hover:text-slate-200'"
                 >
-                  <n-icon size="17" :component="item.icon" />
+                  <n-icon size="16" :component="item.icon" />
                 </span>
                 <span class="truncate" :class="collapsed ? 'lg:hidden' : ''">{{ item.label }}</span>
               </button>
@@ -65,18 +81,19 @@
         </div>
       </nav>
 
+      <!-- 状态卡 -->
       <div
-        class="relative m-3 rounded-2xl border border-slate-200/80 bg-slate-50/80 p-3.5 dark:border-white/[0.07] dark:bg-white/[0.035]"
+        class="relative mx-3 mb-2 overflow-hidden rounded-2xl border border-[var(--line)] bg-gradient-to-br from-emerald-500/[0.07] via-transparent to-cyan-500/[0.06] p-3"
         :class="collapsed ? 'lg:hidden' : ''"
       >
         <div class="flex items-center gap-2.5">
-          <span class="relative flex h-2.5 w-2.5">
-            <span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-30"></span>
-            <span class="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-400"></span>
+          <span class="relative flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-500/10">
+            <span class="absolute h-2.5 w-2.5 animate-ping rounded-full bg-emerald-400 opacity-40"></span>
+            <span class="relative h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.8)]"></span>
           </span>
-          <div>
+          <div class="min-w-0">
             <div class="text-xs font-bold text-slate-700 dark:text-slate-200">工作区已连接</div>
-            <div class="mt-0.5 text-[10px] text-slate-400 dark:text-slate-600">服务运行状态正常</div>
+            <div class="mt-0.5 text-[10.5px] text-slate-400 dark:text-slate-500">服务运行状态正常</div>
           </div>
         </div>
       </div>
@@ -85,7 +102,7 @@
       <button
         type="button"
         data-testid="sidebar-toggle"
-        class="mx-3 mb-3 hidden items-center justify-center gap-2 rounded-xl py-2 text-xs font-semibold text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 dark:text-slate-500 dark:hover:bg-white/[0.045] dark:hover:text-slate-200 lg:flex"
+        class="mx-3 mb-3 hidden h-9 items-center justify-center gap-2 rounded-xl text-xs font-semibold text-slate-400 transition-colors hover:bg-slate-900/[0.04] hover:text-slate-700 dark:text-slate-500 dark:hover:bg-white/[0.045] dark:hover:text-slate-200 lg:flex"
         :title="collapsed ? '展开侧栏' : '收起侧栏'"
         @click="toggleCollapsed"
       >
@@ -95,16 +112,23 @@
     </aside>
 
     <!-- 移动端遮罩 -->
-    <div
-      v-if="mobileMenuOpen"
-      class="fixed inset-0 z-30 bg-black/50 backdrop-blur-sm lg:hidden"
-      @click="mobileMenuOpen = false"
-    ></div>
+    <transition
+      enter-active-class="transition-opacity duration-300"
+      leave-active-class="transition-opacity duration-200"
+      enter-from-class="opacity-0"
+      leave-to-class="opacity-0"
+    >
+      <div
+        v-if="mobileMenuOpen"
+        class="fixed inset-0 z-30 bg-slate-950/45 backdrop-blur-sm lg:hidden"
+        @click="mobileMenuOpen = false"
+      ></div>
+    </transition>
 
     <!-- 主区域 -->
     <div class="flex min-w-0 flex-1 flex-col">
       <!-- 顶栏 -->
-      <header class="relative z-20 flex min-h-[4.5rem] items-center justify-between gap-4 border-b border-slate-200/60 bg-white/65 px-4 backdrop-blur-xl dark:border-white/[0.06] dark:bg-[#0b0f1a]/60 lg:px-7">
+      <header class="app-header relative z-20 flex h-[4.5rem] shrink-0 items-center justify-between gap-3 border-b border-[var(--line)] px-3 sm:px-4 lg:px-7">
         <div class="flex min-w-0 items-center gap-3">
           <button
             type="button"
@@ -114,47 +138,54 @@
           >
             <n-icon size="20" :component="MenuOutline" />
           </button>
-          <div class="min-w-0 py-2">
-            <div class="mb-0.5 hidden items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400 dark:text-slate-600 sm:flex">
+          <div class="min-w-0">
+            <div class="mb-0.5 hidden items-center gap-1.5 text-[11px] font-medium text-slate-400 dark:text-slate-500 sm:flex">
               <span>Easy Stream</span>
-              <span class="text-slate-300 dark:text-slate-700">/</span>
-              <span>{{ currentSection }}</span>
+              <n-icon size="11" :component="ChevronForwardOutline" class="text-slate-300 dark:text-slate-600" />
+              <span class="text-slate-500 dark:text-slate-400">{{ currentSection }}</span>
             </div>
-            <h1 class="truncate text-lg font-extrabold tracking-tight text-slate-800 dark:text-white">{{ currentTitle }}</h1>
-            <p class="hidden max-w-3xl truncate text-xs text-slate-400 dark:text-slate-500 md:block">{{ currentDescription }}</p>
+            <div class="flex min-w-0 items-baseline gap-3">
+              <h1 class="truncate text-[17px] font-extrabold leading-tight tracking-tight text-slate-900 dark:text-white sm:text-lg">{{ currentTitle }}</h1>
+              <p class="hidden min-w-0 truncate text-xs text-slate-400 dark:text-slate-500 xl:block">{{ currentDescription }}</p>
+            </div>
           </div>
         </div>
 
-        <div class="flex items-center gap-2">
+        <div class="flex shrink-0 items-center gap-1.5 sm:gap-2">
           <n-tooltip trigger="hover">
-            <template #trigger><button type="button" class="icon-button" @click="playbackVisible = true"><n-icon size="18" :component="PlayCircleOutline" /></button></template>
+            <template #trigger><button type="button" class="icon-button" aria-label="STRM 播放记录" @click="playbackVisible = true"><n-icon size="18" :component="PlayCircleOutline" /></button></template>
             STRM 播放记录
           </n-tooltip>
           <n-tooltip trigger="hover">
             <template #trigger>
               <button
                 type="button"
-                class="icon-button"
+                class="icon-button theme-toggle"
+                :aria-label="isDark ? '切换浅色' : '切换深色'"
                 @click="toggleTheme"
               >
-                <n-icon size="18" :component="isDark ? SunnyOutline : MoonOutline" />
+                <transition name="icon-swap" mode="out-in">
+                  <n-icon :key="isDark ? 'sun' : 'moon'" size="18" :component="isDark ? SunnyOutline : MoonOutline" />
+                </transition>
               </button>
             </template>
             {{ isDark ? '切换浅色' : '切换深色' }}
           </n-tooltip>
           <n-tooltip trigger="hover">
             <template #trigger>
-              <button type="button" class="icon-button" @click="systemLogsVisible = true">
+              <button type="button" class="icon-button" aria-label="查看系统日志" @click="systemLogsVisible = true">
                 <n-icon size="18" :component="ReaderOutline" />
               </button>
             </template>
             查看系统日志
           </n-tooltip>
+          <span class="mx-0.5 hidden h-6 w-px bg-[var(--line-strong)] sm:block"></span>
           <n-tooltip trigger="hover">
             <template #trigger>
               <button
                 type="button"
                 class="icon-button hover:!border-red-200 hover:!bg-red-50 hover:!text-red-500 dark:hover:!border-red-500/20 dark:hover:!bg-red-500/10 dark:hover:!text-red-400"
+                aria-label="退出登录"
                 @click="handleLogout"
               >
                 <n-icon size="18" :component="LogOutOutline" />
@@ -171,7 +202,7 @@
       <PlaybackRecordsDrawer v-model:show="playbackVisible" />
 
       <!-- 内容 -->
-      <main class="flex-1 overflow-y-auto px-3 py-4 sm:px-4 lg:px-7 lg:py-6">
+      <main class="flex-1 overflow-y-auto overscroll-contain px-3 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4 sm:px-5 lg:px-8 lg:pb-8 lg:pt-6">
         <div class="page-content">
           <router-view v-slot="{ Component }">
             <transition name="page-fade" mode="out-in">
@@ -185,11 +216,12 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { NIcon, NModal, NTooltip } from 'naive-ui'
 import {
   ChevronBackOutline,
+  CloseOutline,
   ChevronForwardOutline,
   MenuOutline,
   MoonOutline,
@@ -242,6 +274,13 @@ watch(() => route.path, () => {
   mobileMenuOpen.value = false
 })
 
+// Esc 关闭移动端菜单
+const onKeydown = (event) => {
+  if (event.key === 'Escape' && mobileMenuOpen.value) mobileMenuOpen.value = false
+}
+onMounted(() => window.addEventListener('keydown', onKeydown))
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
+
 const navigate = (path) => {
   mobileMenuOpen.value = false
   if (route.path !== path) {
@@ -259,3 +298,50 @@ const handleLogout = () => {
   }).catch(() => {})
 }
 </script>
+
+<style scoped>
+.sidebar {
+  background: var(--sidebar-bg);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
+}
+
+.app-header {
+  background: var(--header-bg);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+}
+
+.nav-item--active {
+  background: linear-gradient(90deg, var(--brand-soft), transparent 92%);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.nav-item--active :deep(.brand-mark) {
+  box-shadow: 0 6px 14px -6px rgba(86, 80, 230, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.sidebar-nav {
+  scrollbar-width: none;
+  mask-image: linear-gradient(to bottom, transparent 0, #000 12px, #000 calc(100% - 20px), transparent 100%);
+}
+
+.sidebar-nav::-webkit-scrollbar {
+  display: none;
+}
+
+.icon-swap-enter-active,
+.icon-swap-leave-active {
+  transition: opacity 160ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.icon-swap-enter-from {
+  opacity: 0;
+  transform: rotate(-90deg) scale(0.6);
+}
+
+.icon-swap-leave-to {
+  opacity: 0;
+  transform: rotate(90deg) scale(0.6);
+}
+</style>
