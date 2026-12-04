@@ -485,8 +485,9 @@ func (s *ShareStrmIncrementalService) prepareDirtyWork(ctx context.Context, sele
 	return dirty, false, nil
 }
 
+// consumeWork 导出一个待办作品：先记录旧导出键与目标快照，逐来源导出并核对来源状态未变，
+// 最后以 CAS 完成作品。返回处理的来源数、被标记为过期的输出数与导出结果。
 func (s *ShareStrmIncrementalService) consumeWork(ctx context.Context, id string, input domain.ShareExportInput, dirty domain.ShareExportDirty, preparedStates []domain.ShareExportSourceState) (int, int, strmExportResult) {
-	result := strmExportResult{}
 	states, err := s.checkpoints.ObserveWork(ctx, dirty.WorkKey)
 	if err != nil {
 		return 0, 0, strmExportResult{Err: err}
@@ -494,18 +495,7 @@ func (s *ShareStrmIncrementalService) consumeWork(ctx context.Context, id string
 	if preparedStates != nil && !sameShareExportSourceStates(preparedStates, states) {
 		return 0, 0, strmExportResult{Err: dao.ErrShareExportChanged}
 	}
-	observed := make(map[int]domain.ShareExportSourceState, len(states))
-	for _, state := range states {
-		observed[state.SourceFileID] = state
-	}
-	oldKeys, err := s.checkpoints.WorkKeys(ctx, dirty.WorkKey)
-	if err != nil {
-		return 0, 0, strmExportResult{Err: err}
-	}
-	if err = s.checkpoints.RecordPlannedKeys(ctx, dirty.WorkKey, dirty.Revision, oldKeys); err != nil {
-		return 0, 0, strmExportResult{Err: err}
-	}
-	snapshot, err := s.checkpoints.TargetSnapshot(ctx, oldKeys)
+	snapshot, err := s.recordPreviousOutputs(ctx, dirty)
 	if err != nil {
 		return 0, 0, strmExportResult{Err: err}
 	}
@@ -513,89 +503,144 @@ func (s *ShareStrmIncrementalService) consumeWork(ctx context.Context, id string
 		return s.checkpoints.RecordPlannedKeys(ctx, dirty.WorkKey, dirty.Revision, []string{key})
 	}}
 	ctx = context.WithValue(ctx, shareIncrementalAttemptContext{}, attempt)
-	after, processed := 0, 0
-	seen := map[string]bool{}
+	work := &workSourceExport{service: s, id: id, input: input, dirty: dirty, observed: indexSourceStates(states), seen: map[string]bool{}}
+	if err := work.exportAll(ctx); err != nil {
+		work.result.Err = err
+		return work.processed, 0, work.result
+	}
+	if err := s.verifyWorkStates(ctx, id, dirty, states, attempt); err != nil {
+		work.result.Err = err
+		return work.processed, 0, work.result
+	}
+	marked, err := s.completeWork(ctx, id, input, dirty, states, snapshot, work.seen)
+	work.result.Err = err
+	return work.processed, marked, work.result
+}
+
+// recordPreviousOutputs 先把作品旧导出键登记为计划键，再读取其目标快照，供中断恢复与过期清理。
+func (s *ShareStrmIncrementalService) recordPreviousOutputs(ctx context.Context, dirty domain.ShareExportDirty) (dao.ExportSnapshot, error) {
+	oldKeys, err := s.checkpoints.WorkKeys(ctx, dirty.WorkKey)
+	if err != nil {
+		return dao.ExportSnapshot{}, err
+	}
+	if err := s.checkpoints.RecordPlannedKeys(ctx, dirty.WorkKey, dirty.Revision, oldKeys); err != nil {
+		return dao.ExportSnapshot{}, err
+	}
+	return s.checkpoints.TargetSnapshot(ctx, oldKeys)
+}
+
+func indexSourceStates(states []domain.ShareExportSourceState) map[int]domain.ShareExportSourceState {
+	observed := make(map[int]domain.ShareExportSourceState, len(states))
+	for _, state := range states {
+		observed[state.SourceFileID] = state
+	}
+	return observed
+}
+
+// workSourceExport 逐页导出一个作品的全部来源，并累计导出结果。
+type workSourceExport struct {
+	service   *ShareStrmIncrementalService
+	id        string
+	input     domain.ShareExportInput
+	dirty     domain.ShareExportDirty
+	observed  map[int]domain.ShareExportSourceState
+	seen      map[string]bool
+	processed int
+	result    strmExportResult
+}
+
+func (w *workSourceExport) exportAll(ctx context.Context) error {
+	exporter := w.service.exporter
+	query := domain.ShareLibraryQuery{WorkKey: w.dirty.WorkKey}
 	var conflicts map[string]*shareStrmConflict
-	if _, rereads := s.exporter.store.(shareStrmSourceReader); !rereads {
-		conflicts, err = s.exporter.shareStrmConflicts(ctx, domain.ShareLibraryQuery{WorkKey: dirty.WorkKey})
-		if err != nil {
-			return 0, 0, strmExportResult{Err: err}
+	if _, rereads := exporter.store.(shareStrmSourceReader); !rereads {
+		var err error
+		if conflicts, err = exporter.shareStrmConflicts(ctx, query); err != nil {
+			return err
 		}
 	}
-	for {
-		rows, readErr := s.exporter.store.StrmSources(ctx, domain.ShareLibraryQuery{WorkKey: dirty.WorkKey}, after)
-		if readErr != nil {
-			result.Err = readErr
-			return processed, 0, result
+	for after := 0; ; {
+		rows, err := exporter.store.StrmSources(ctx, query, after)
+		if err != nil {
+			return err
 		}
 		if len(rows) == 0 {
 			break
 		}
 		for _, source := range rows {
-			if err = s.cancelled(ctx, id); err != nil {
-				result.Err = err
-				return processed, 0, result
-			}
-			if source.ID <= after || source.WorkKey != dirty.WorkKey {
-				result.Err = fmt.Errorf("作品来源分页或归属不一致")
-				return processed, 0, result
+			if err := w.exportSource(ctx, source, after, conflicts); err != nil {
+				return err
 			}
 			after = source.ID
-			processed++
-			state, exists := observed[source.ID]
-			if !exists || state.State != "active" || state.FileVersion != source.FileVersion || state.ShareVersion != source.ShareVersion || state.MediaID != source.MediaID || state.ShareID != source.ShareID || state.EpisodeSignature != shareSourceEpisodeSignature(source) {
-				result.Err = dao.ErrShareExportChanged
-				return processed, 0, result
-			}
-			sourceResult := s.exporter.exportLocalStrm(ctx, input.Settings, source, input.Categories, seen, conflicts)
-			result.Written += sourceResult.Written
-			result.SkippedDedupe += sourceResult.SkippedDedupe
-			if sourceResult.Err != nil {
-				result.Err = sourceResult.Err
-				return processed, 0, result
-			}
 		}
 	}
-	remaining := s.exporter.exportRemainingStrm115(ctx, input.Settings, domain.ShareLibraryQuery{WorkKey: dirty.WorkKey}, input.Categories, seen)
-	result.Written += remaining.Written
-	if remaining.Err != nil {
-		result.Err = remaining.Err
-		return processed, 0, result
+	remaining := exporter.exportRemainingStrm115(ctx, w.input.Settings, query, w.input.Categories, w.seen)
+	w.result.Written += remaining.Written
+	return remaining.Err
+}
+
+func (w *workSourceExport) exportSource(ctx context.Context, source domain.ShareStrmSource, after int, conflicts map[string]*shareStrmConflict) error {
+	if err := w.service.cancelled(ctx, w.id); err != nil {
+		return err
 	}
+	if source.ID <= after || source.WorkKey != w.dirty.WorkKey {
+		return fmt.Errorf("作品来源分页或归属不一致")
+	}
+	w.processed++
+	if state, exists := w.observed[source.ID]; !exists || !stateMatchesSource(state, source) {
+		return dao.ErrShareExportChanged
+	}
+	sourceResult := w.service.exporter.exportLocalStrm(ctx, w.input.Settings, source, w.input.Categories, w.seen, conflicts)
+	w.result.Written += sourceResult.Written
+	w.result.SkippedDedupe += sourceResult.SkippedDedupe
+	return sourceResult.Err
+}
+
+// stateMatchesSource 判断观察到的来源状态仍为活动状态，且版本、归属与季集签名均未变化。
+func stateMatchesSource(state domain.ShareExportSourceState, source domain.ShareStrmSource) bool {
+	return state.State == "active" && state.FileVersion == source.FileVersion && state.ShareVersion == source.ShareVersion &&
+		state.MediaID == source.MediaID && state.ShareID == source.ShareID && state.EpisodeSignature == shareSourceEpisodeSignature(source)
+}
+
+// verifyWorkStates 为每个活动来源填入本次导出键（缺失即视为变化），并在选择存储下确认来源状态未在导出期间变化。
+func (s *ShareStrmIncrementalService) verifyWorkStates(ctx context.Context, id string, dirty domain.ShareExportDirty, states []domain.ShareExportSourceState, attempt *shareIncrementalAttempt) error {
 	for index := range states {
-		if states[index].State == "active" {
-			states[index].ExportKeys = attempt.keys[states[index].SourceFileID]
-			if len(states[index].ExportKeys) == 0 {
-				result.Err = dao.ErrShareExportChanged
-				return processed, 0, result
-			}
+		if states[index].State != "active" {
+			continue
+		}
+		states[index].ExportKeys = attempt.keys[states[index].SourceFileID]
+		if len(states[index].ExportKeys) == 0 {
+			return dao.ErrShareExportChanged
 		}
 	}
-	if err = s.cancelled(ctx, id); err != nil {
-		result.Err = err
-		return processed, 0, result
+	if err := s.cancelled(ctx, id); err != nil {
+		return err
 	}
-	if _, selected := s.exporter.store.(shareSelectionExportStore); selected {
-		latestStates, observeErr := s.checkpoints.ObserveWork(ctx, dirty.WorkKey)
-		if observeErr != nil || !sameShareExportSourceStates(states, latestStates) {
-			result.Err = errors.Join(observeErr, dao.ErrShareExportChanged)
-			return processed, 0, result
-		}
+	if _, selected := s.exporter.store.(shareSelectionExportStore); !selected {
+		return nil
 	}
-	var marked int
-	if checkpoints, ok := s.checkpoints.(interface {
-		CompleteSelectionWork(context.Context, domain.ShareExportDirty, int64, string, []domain.ShareExportSourceState, dao.ExportSnapshot, []string) (int, error)
-	}); ok {
-		keys := make([]string, 0, len(seen))
-		for key := range seen {
-			keys = append(keys, key)
-		}
-		marked, err = checkpoints.CompleteSelectionWork(ctx, dirty, input.ConfigRevision, id, states, snapshot, keys)
-	} else {
-		marked, err = s.checkpoints.CompleteWork(ctx, dirty, input.ConfigRevision, id, states, snapshot)
+	latest, err := s.checkpoints.ObserveWork(ctx, dirty.WorkKey)
+	if err != nil || !sameShareExportSourceStates(states, latest) {
+		return errors.Join(err, dao.ErrShareExportChanged)
 	}
-	result.Err = err
-	return processed, marked, result
+	return nil
+}
+
+// selectionWorkCompleter 是支持按选择结果完成作品的检查点存储。
+type selectionWorkCompleter interface {
+	CompleteSelectionWork(context.Context, domain.ShareExportDirty, int64, string, []domain.ShareExportSourceState, dao.ExportSnapshot, []string) (int, error)
+}
+
+func (s *ShareStrmIncrementalService) completeWork(ctx context.Context, id string, input domain.ShareExportInput, dirty domain.ShareExportDirty, states []domain.ShareExportSourceState, snapshot dao.ExportSnapshot, seen map[string]bool) (int, error) {
+	completer, ok := s.checkpoints.(selectionWorkCompleter)
+	if !ok {
+		return s.checkpoints.CompleteWork(ctx, dirty, input.ConfigRevision, id, states, snapshot)
+	}
+	keys := make([]string, 0, len(seen))
+	for key := range seen {
+		keys = append(keys, key)
+	}
+	return completer.CompleteSelectionWork(ctx, dirty, input.ConfigRevision, id, states, snapshot, keys)
 }
 
 func sameShareExportSourceStates(first, second []domain.ShareExportSourceState) bool {
