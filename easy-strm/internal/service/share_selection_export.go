@@ -70,11 +70,7 @@ func (s *ShareStrmService) exportLocalStrm(ctx context.Context, cfg domain.Share
 		return s.exportLocalStrmSource(ctx, cfg, source, cats, seen, conflicts...)
 	}
 	result := strmExportResult{}
-	episodes := source.Episodes
-	if source.Result.MediaType == "movie" {
-		episodes = []domain.ShareEpisode{{}}
-	}
-	for _, episode := range episodes {
+	for _, episode := range exportEpisodes(source) {
 		if err := ctx.Err(); err != nil {
 			return strmExportResult{Written: result.Written, Err: err}
 		}

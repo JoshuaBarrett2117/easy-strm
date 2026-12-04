@@ -443,11 +443,7 @@ func (s *ShareStrmService) collectShareStrmConflicts(ctx context.Context, q doma
 			if _, authoritative := s.store.(shareSelectionExportStore); authoritative {
 				continue
 			}
-			episodes := source.Episodes
-			if source.Result.MediaType == "movie" {
-				episodes = []domain.ShareEpisode{{}}
-			}
-			for _, episode := range episodes {
+			for _, episode := range exportEpisodes(source) {
 				identity := shareStrmIdentity(source, episode)
 				conflict := result[identity]
 				if conflict == nil {
@@ -486,16 +482,22 @@ func betterShareStrmSource(candidate, current domain.ShareStrmSource) bool {
 	return candidate.ID < current.ID
 }
 
+// exportEpisodes 返回来源需要导出的季集：电影视为单个空季集。
+func exportEpisodes(source domain.ShareStrmSource) []domain.ShareEpisode {
+	if source.Result.MediaType == "movie" {
+		return []domain.ShareEpisode{{}}
+	}
+	return source.Episodes
+}
+
+// exportLocalStrmSource 在持有分享、文件、季集身份锁的前提下，把一个本地来源导出为 STRM。
+// 导出始终按“作品-季-集”去重（DedupeExport 恒为 true）。
 func (s *ShareStrmService) exportLocalStrmSource(ctx context.Context, cfg domain.ShareStrmSettings, source domain.ShareStrmSource, cats []*domain.MediaCategory, seen map[string]bool, conflictMaps ...map[string]*shareStrmConflict) (result strmExportResult) {
 	cfg.DedupeExport = true
 	selected, hasSelection := ctx.Value(shareSelectedItemContext{}).(shareSelectedItem)
 	if hasSelection {
-		switch selected.selection.SourceKind {
-		case "strm115":
-			return s.exportSelectionStrm115(ctx, cfg, source, selected, seen)
-		case "", "share":
-		default:
-			return strmExportResult{Err: fmt.Errorf("未知来源类型：%s", selected.selection.SourceKind)}
+		if routed, handled := s.routeSelectedSource(ctx, cfg, source, selected, seen); handled {
+			return routed
 		}
 	}
 	logEntry := logger.WithContext(ctx, "share_export")
@@ -504,45 +506,104 @@ func (s *ShareStrmService) exportLocalStrmSource(ctx context.Context, cfg domain
 			logEntry.Log(logger.ERROR, "分享 STRM 文件导出失败", logger.Fields{"event": "export_single_error", "source_id": source.ID, "media_id": source.MediaID}, result.Err)
 		}
 	}()
-	resources := []shareResource{{key: shareKey(source.ShareID)}, {key: fmt.Sprintf("share-config:%d", source.ShareID)}, {key: fileKey(source.ID), exclusive: true}}
-	matchesForLock := shareCodeRe.FindStringSubmatch(source.URL)
-	if len(matchesForLock) > 1 {
-		resources = append(resources, shareResource{key: "mapping-code:" + matchesForLock[1]}, shareResource{key: "mapping:" + uuid.NewSHA1(uuid.NameSpaceURL, []byte(matchesForLock[1]+":path:"+shareCandidatePath(source.FileName))).String(), exclusive: true})
-	}
-	sourceEpisodes := source.Episodes
-	if source.Result.MediaType == "movie" {
-		sourceEpisodes = []domain.ShareEpisode{{}}
-	}
-	for _, ep := range sourceEpisodes {
-		resources = append(resources, shareResource{key: "identity:" + shareStrmIdentity(source, ep), exclusive: true})
-	}
-	release, err := s.Coordinator().acquire(ctx, []int{source.ShareID}, resources...)
+
+	release, err := s.Coordinator().acquire(ctx, []int{source.ShareID}, shareSourceLockResources(source)...)
 	if err != nil {
 		return strmExportResult{Err: err}
 	}
 	defer release()
-	if reader, ok := s.store.(shareStrmSourceReader); ok {
-		fresh, err := reader.GetStrmSource(ctx, source.ID)
-		if err != nil {
-			return strmExportResult{Err: err}
-		}
-		if source.FileVersion != fresh.FileVersion || source.ShareVersion != fresh.ShareVersion || source.WorkKey != fresh.WorkKey {
-			return strmExportResult{Err: ErrShareUnitSkipped}
-		}
-		if _, strict := ctx.Value(shareWorkReexportGuardContext{}).(func(context.Context) error); strict && !reflect.DeepEqual(source, fresh) {
-			return strmExportResult{Err: dao.ErrShareExportChanged}
-		}
-		source = fresh
-		if !hasSelection {
-			conflicts, err := s.shareStrmConflicts(ctx, domain.ShareLibraryQuery{WorkKey: source.WorkKey})
-			if err != nil {
-				return strmExportResult{Err: err}
-			}
-			conflictMaps = []map[string]*shareStrmConflict{conflicts}
-		}
-	}
-	output, _ := ctx.Value(shareExportOutputContext{}).(*StrmOutput)
 
+	source, conflictMaps, err = s.refreshLockedSource(ctx, source, hasSelection, conflictMaps)
+	if err != nil {
+		return strmExportResult{Err: err}
+	}
+	job, err := s.newShareSourceExport(ctx, cfg, source, cats, seen, conflictMaps, logEntry)
+	if err != nil {
+		return strmExportResult{Err: err}
+	}
+	if hasSelection {
+		job.selected = &selected
+	}
+	return job.run(ctx)
+}
+
+// routeSelectedSource 处理显式选择的非分享来源；handled=false 表示继续按分享来源导出。
+func (s *ShareStrmService) routeSelectedSource(ctx context.Context, cfg domain.ShareStrmSettings, source domain.ShareStrmSource, selected shareSelectedItem, seen map[string]bool) (strmExportResult, bool) {
+	switch selected.selection.SourceKind {
+	case "", "share":
+		return strmExportResult{}, false
+	case "strm115":
+		return s.exportSelectionStrm115(ctx, cfg, source, selected, seen), true
+	default:
+		return strmExportResult{Err: fmt.Errorf("未知来源类型：%s", selected.selection.SourceKind)}, true
+	}
+}
+
+// shareSourceLockResources 列出导出单个来源需要协调的锁：分享、分享配置、文件、映射与每个季集身份。
+func shareSourceLockResources(source domain.ShareStrmSource) []shareResource {
+	resources := []shareResource{
+		{key: shareKey(source.ShareID)},
+		{key: fmt.Sprintf("share-config:%d", source.ShareID)},
+		{key: fileKey(source.ID), exclusive: true},
+	}
+	if matches := shareCodeRe.FindStringSubmatch(source.URL); len(matches) > 1 {
+		code := matches[1]
+		mappingID := uuid.NewSHA1(uuid.NameSpaceURL, []byte(code+":path:"+shareCandidatePath(source.FileName))).String()
+		resources = append(resources, shareResource{key: "mapping-code:" + code}, shareResource{key: "mapping:" + mappingID, exclusive: true})
+	}
+	for _, episode := range exportEpisodes(source) {
+		resources = append(resources, shareResource{key: "identity:" + shareStrmIdentity(source, episode), exclusive: true})
+	}
+	return resources
+}
+
+// refreshLockedSource 加锁后重读来源；版本或作品已变化时跳过，并按最新作品重算冲突。
+func (s *ShareStrmService) refreshLockedSource(ctx context.Context, source domain.ShareStrmSource, hasSelection bool, conflictMaps []map[string]*shareStrmConflict) (domain.ShareStrmSource, []map[string]*shareStrmConflict, error) {
+	reader, ok := s.store.(shareStrmSourceReader)
+	if !ok {
+		return source, conflictMaps, nil
+	}
+	fresh, err := reader.GetStrmSource(ctx, source.ID)
+	if err != nil {
+		return source, conflictMaps, err
+	}
+	if source.FileVersion != fresh.FileVersion || source.ShareVersion != fresh.ShareVersion || source.WorkKey != fresh.WorkKey {
+		return source, conflictMaps, ErrShareUnitSkipped
+	}
+	if _, strict := ctx.Value(shareWorkReexportGuardContext{}).(func(context.Context) error); strict && !reflect.DeepEqual(source, fresh) {
+		return source, conflictMaps, dao.ErrShareExportChanged
+	}
+	if hasSelection {
+		return fresh, conflictMaps, nil
+	}
+	conflicts, err := s.shareStrmConflicts(ctx, domain.ShareLibraryQuery{WorkKey: fresh.WorkKey})
+	if err != nil {
+		return fresh, conflictMaps, err
+	}
+	return fresh, []map[string]*shareStrmConflict{conflicts}, nil
+}
+
+// shareSourceExport 以命令对象承载单个来源逐季集导出所需的上下文（以命令取代函数）。
+type shareSourceExport struct {
+	service   *ShareStrmService
+	cfg       domain.ShareStrmSettings
+	source    domain.ShareStrmSource
+	file      domain.ShareFileInfo
+	entry     domain.ShareStrmEntry
+	episodes  []domain.ShareEpisode
+	cats      []*domain.MediaCategory
+	seen      map[string]bool
+	conflicts map[string]*shareStrmConflict
+	selected  *shareSelectedItem
+	attempt   *shareIncrementalAttempt
+	output    *StrmOutput
+	logEntry  *logger.Logger
+	result    strmExportResult
+}
+
+// newShareSourceExport 校验来源可导出、保存播放条目，并组装导出命令。
+func (s *ShareStrmService) newShareSourceExport(ctx context.Context, cfg domain.ShareStrmSettings, source domain.ShareStrmSource, cats []*domain.MediaCategory, seen map[string]bool, conflictMaps []map[string]*shareStrmConflict, logEntry *logger.Logger) (*shareSourceExport, error) {
+	output, _ := ctx.Value(shareExportOutputContext{}).(*StrmOutput)
 	attempt, _ := ctx.Value(shareIncrementalAttemptContext{}).(*shareIncrementalAttempt)
 	if attempt != nil && attempt.mappedKeys == nil {
 		attempt.mappedKeys = map[string]string{}
@@ -551,172 +612,205 @@ func (s *ShareStrmService) exportLocalStrmSource(ctx context.Context, cfg domain
 	filePath := shareCandidatePath(source.FileName)
 	file := domain.ShareFileInfo{Name: path.Base(filePath), Path: filePath}
 	if len(selectShareMediaFiles([]domain.ShareFileInfo{file})) == 0 {
-		return strmExportResult{Err: fmt.Errorf("本地记录缺少具体视频文件，无法导出：%s", source.FileName)}
+		return nil, fmt.Errorf("本地记录缺少具体视频文件，无法导出：%s", source.FileName)
 	}
-	episodes := source.Episodes
-	if source.Result.MediaType == "movie" {
-		episodes = []domain.ShareEpisode{{}}
-	} else if len(episodes) == 0 {
-		return strmExportResult{Err: fmt.Errorf("电视剧文件缺少季集映射：%s", source.FileName)}
+	episodes := exportEpisodes(source)
+	if len(episodes) == 0 {
+		return nil, fmt.Errorf("电视剧文件缺少季集映射：%s", source.FileName)
 	}
 	entry, err := domain.BuildShareStrmEntry(source)
 	if err != nil {
-		return strmExportResult{Err: err}
+		return nil, err
 	}
 	if guard, ok := ctx.Value(shareWorkReexportGuardContext{}).(func(context.Context) error); ok {
 		if err := guard(ctx); err != nil {
-			return strmExportResult{Err: err}
+			return nil, err
 		}
 	}
 	if err := s.store.SaveStrmEntry(ctx, entry); err != nil {
-		return strmExportResult{Err: err}
+		return nil, err
 	}
-	visited := map[string]bool{}
 	conflicts := map[string]*shareStrmConflict{}
 	if len(conflictMaps) > 0 && conflictMaps[0] != nil {
 		conflicts = conflictMaps[0]
 	}
-	for _, episode := range episodes {
+	return &shareSourceExport{
+		service: s, cfg: cfg, source: source, file: file, entry: entry, episodes: episodes,
+		cats: cats, seen: seen, conflicts: conflicts, attempt: attempt, output: output, logEntry: logEntry,
+	}, nil
+}
+
+func (e *shareSourceExport) run(ctx context.Context) strmExportResult {
+	visited := map[string]bool{}
+	for _, episode := range e.episodes {
 		if err := ctx.Err(); err != nil {
-			return strmExportResult{Written: result.Written, Err: err}
+			return strmExportResult{Written: e.result.Written, Err: err}
 		}
-		if hasSelection && (episode.SeasonNumber != selected.selection.Season || episode.EpisodeNumber != selected.selection.Episode) {
+		if !e.isSelectedEpisode(episode) {
 			continue
 		}
-		current := source
-		current.Result.SeasonNumber = episode.SeasonNumber
-		current.Result.EpisodeNumber = episode.EpisodeNumber
-		identity := shareStrmIdentity(source, episode)
+		identity := shareStrmIdentity(e.source, episode)
 		if visited[identity] {
 			continue
 		}
 		visited[identity] = true
-		conflict := conflicts[identity]
-		shareID := shareStrmSourceID(source)
-		if !hasSelection && cfg.DedupeExport && conflict != nil && conflict.winners[identity] != source.ID {
-			result.SkippedDedupe++
-			if attempt != nil {
-				winner := conflict.sources[conflict.winners[identity]]
-				attempt.keys[source.ID] = append(attempt.keys[source.ID], shareStrmExportKey(winner, episode, conflict, true))
-			}
-			continue
+		if err := e.exportEpisode(ctx, episode, identity); err != nil {
+			e.result.Err = err
+			return e.result
 		}
-		suffix := ""
-		seenIdentity := identity
-		if !cfg.DedupeExport && conflict != nil && len(conflict.shareIDs) > 1 {
-			suffix = s.shareStrmSourceLabel(source)
-			seenIdentity += fmt.Sprintf(":share:%d", shareID)
-			if conflict.labels[suffix] > 1 {
-				suffix += fmt.Sprintf("-分享%d", shareID)
-			}
-		}
-		if !cfg.DedupeExport && conflict != nil && conflict.fileCounts[shareID] > 1 {
-			if suffix != "" {
-				suffix += "-"
-			}
-			suffix += fmt.Sprintf("文件%d", source.ID)
-			seenIdentity += fmt.Sprintf(":file:%d", source.ID)
-		}
-		relative, pathErr := s.strmRelativePath(current, file, cats, suffix)
-		if hasSelection {
-			relative = selected.relative
-		}
-		if pathErr != nil {
-			result.Err = pathErr
-			return result
-		}
-		exportKey := shareStrmExportKey(source, episode, conflict, cfg.DedupeExport)
-		if hasSelection {
-			exportKey = selected.selection.ItemKey
-		}
-		if seen[seenIdentity] {
-			if cfg.DedupeExport {
-				result.SkippedDedupe++
-			}
-			if attempt != nil {
-				if mappedKey, ok := attempt.mappedKeys[seenIdentity]; ok {
-					exportKey = mappedKey
-				}
-				attempt.mappedKeys[seenIdentity] = exportKey
-				attempt.keys[source.ID] = append(attempt.keys[source.ID], exportKey)
-			}
-			continue
-		}
-		localPath := filepath.Join(cfg.OutputPath, relative)
-		normalized, pathErr := NormalizeStrmOutputPath(localPath)
-		if pathErr != nil {
-			result.Err = pathErr
-			return result
-		}
-		pathRelease, pathErr := s.Coordinator().acquire(ctx, nil, shareResource{key: "path:" + normalized, exclusive: true})
-		if pathErr != nil {
-			result.Err = pathErr
-			return result
-		}
-		var unlock func()
-		if output != nil {
-			unlock, pathErr = output.Store.LockPath(ctx, normalized)
-			if pathErr != nil {
-				pathRelease()
-				result.Err = pathErr
-				return result
-			}
-		}
-		finishPath := func() {
-			if unlock != nil {
-				unlock()
-			}
-			pathRelease()
-		}
-		var writeErr error
-		changed := false
-		if output != nil {
-			raw, _ := json.Marshal(entry)
-			if attempt != nil {
-				if writeErr = attempt.record(ctx, exportKey); writeErr != nil {
-					finishPath()
-					result.Err = writeErr
-					return result
-				}
-			} else if recovery, ok := ctx.Value(shareExportRecoveryContext{}).(*dao.ShareExportCheckpointDAO); ok {
-				if writeErr = recovery.RecordExternalPlannedKeys(ctx, source.WorkKey, []string{exportKey}); writeErr != nil {
-					finishPath()
-					result.Err = writeErr
-					return result
-				}
-			}
-			changed, writeErr = output.Publish(ctx, StrmEntry{Key: exportKey, Path: localPath, Content: cfg.BaseURL + "/share-strm/" + entry.ID + "\n", Mapping: string(raw), Playback: entry.ID})
-		} else {
-			writeErr = writeShareStrm(localPath, cfg.BaseURL+"/share-strm/"+entry.ID)
-			changed = writeErr == nil
-		}
-		if changed {
-			result.Written++
-		}
-		if err := writeErr; err != nil {
-			finishPath()
-			result.Err = err
-			return result
-		}
-		if attempt != nil {
-			attempt.mappedKeys[seenIdentity] = exportKey
-			attempt.keys[source.ID] = append(attempt.keys[source.ID], exportKey)
-		}
-		// FilePath 保存分享内相对路径；落盘绝对路径保存在 LocalStrmPath。
-		// 所有分享共用配置 -1，唯一键 (strm_config_id,file_path) 按相对路径去重；
-		// 不同分享的相同相对路径会触发 ON CONFLICT，更新同一行的文件名、落盘路径和更新时间。
-		if err := s.store.SaveExportedStrmFile(ctx, domain.StrmFile{StrmConfigID: -1, FileName: file.Name, FilePath: filePath, LocalStrmPath: localPath}); err != nil {
-			finishPath()
-			result.Err = fmt.Errorf("STRM文件已处理，但登记文件清单失败：%w", err)
-			return result
-		}
-		finishPath()
-		seen[seenIdentity] = true
-		logEntry.Log(logger.DEBUG, "分享 STRM 文件处理完成", logger.Fields{"event": "export_single", "source_id": source.ID, "media_id": source.MediaID, "season": episode.SeasonNumber, "episode": episode.EpisodeNumber, "written": changed}, nil)
 	}
-	return result
+	return e.result
 }
 
+func (e *shareSourceExport) isSelectedEpisode(episode domain.ShareEpisode) bool {
+	if e.selected == nil {
+		return true
+	}
+	return episode.SeasonNumber == e.selected.selection.Season && episode.EpisodeNumber == e.selected.selection.Episode
+}
+
+// exportEpisode 导出一个季集；被去重淘汰或已在本轮导出时只登记导出键。
+func (e *shareSourceExport) exportEpisode(ctx context.Context, episode domain.ShareEpisode, identity string) error {
+	conflict := e.conflicts[identity]
+	if e.selected == nil && conflict != nil && conflict.winners[identity] != e.source.ID {
+		e.result.SkippedDedupe++
+		if e.attempt != nil {
+			winner := conflict.sources[conflict.winners[identity]]
+			e.attempt.keys[e.source.ID] = append(e.attempt.keys[e.source.ID], shareStrmExportKey(winner, episode, conflict, true))
+		}
+		return nil
+	}
+
+	relative, err := e.relativePath(episode)
+	if err != nil {
+		return err
+	}
+	exportKey := e.exportKey(episode, conflict)
+	if e.seen[identity] {
+		e.result.SkippedDedupe++
+		e.recordAttemptKey(identity, exportKey, true)
+		return nil
+	}
+
+	localPath := filepath.Join(e.cfg.OutputPath, relative)
+	changed, err := e.writeLocked(ctx, localPath, identity, exportKey)
+	if err != nil {
+		return err
+	}
+	e.seen[identity] = true
+	e.logEntry.Log(logger.DEBUG, "分享 STRM 文件处理完成", logger.Fields{"event": "export_single", "source_id": e.source.ID, "media_id": e.source.MediaID, "season": episode.SeasonNumber, "episode": episode.EpisodeNumber, "written": changed}, nil)
+	return nil
+}
+
+func (e *shareSourceExport) relativePath(episode domain.ShareEpisode) (string, error) {
+	current := e.source
+	current.Result.SeasonNumber = episode.SeasonNumber
+	current.Result.EpisodeNumber = episode.EpisodeNumber
+	relative, err := e.service.strmRelativePath(current, e.file, e.cats, "")
+	if e.selected != nil {
+		relative = e.selected.relative
+	}
+	return relative, err
+}
+
+func (e *shareSourceExport) exportKey(episode domain.ShareEpisode, conflict *shareStrmConflict) string {
+	if e.selected != nil {
+		return e.selected.selection.ItemKey
+	}
+	return shareStrmExportKey(e.source, episode, conflict, true)
+}
+
+// recordAttemptKey 为增量导出记录该季集对应的导出键；reuseMapped 时沿用此前已映射的键。
+func (e *shareSourceExport) recordAttemptKey(identity, exportKey string, reuseMapped bool) {
+	if e.attempt == nil {
+		return
+	}
+	if mappedKey, ok := e.attempt.mappedKeys[identity]; ok && reuseMapped {
+		exportKey = mappedKey
+	}
+	e.attempt.mappedKeys[identity] = exportKey
+	e.attempt.keys[e.source.ID] = append(e.attempt.keys[e.source.ID], exportKey)
+}
+
+// writeLocked 在路径锁内写出 STRM 并登记文件清单，返回文件内容是否发生变化。
+func (e *shareSourceExport) writeLocked(ctx context.Context, localPath, identity, exportKey string) (bool, error) {
+	normalized, err := NormalizeStrmOutputPath(localPath)
+	if err != nil {
+		return false, err
+	}
+	unlock, err := e.lockPath(ctx, normalized)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+
+	changed, err := e.write(ctx, localPath, exportKey)
+	if changed {
+		e.result.Written++
+	}
+	if err != nil {
+		return changed, err
+	}
+	e.recordAttemptKey(identity, exportKey, false)
+	return changed, e.registerExportedFile(ctx, localPath)
+}
+
+// write 写出 STRM：有输出锁时先登记计划导出键再发布，否则直接写本地文件。
+func (e *shareSourceExport) write(ctx context.Context, localPath, exportKey string) (bool, error) {
+	content := e.cfg.BaseURL + "/share-strm/" + e.entry.ID
+	if e.output == nil {
+		err := writeShareStrm(localPath, content)
+		return err == nil, err
+	}
+	if err := e.recordPlannedKey(ctx, exportKey); err != nil {
+		return false, err
+	}
+	mapping, _ := json.Marshal(e.entry)
+	return e.output.Publish(ctx, StrmEntry{Key: exportKey, Path: localPath, Content: content + "\n", Mapping: string(mapping), Playback: e.entry.ID})
+}
+
+// recordPlannedKey 在发布前登记导出键，供中断后恢复：增量导出记入本次尝试，否则记入检查点。
+func (e *shareSourceExport) recordPlannedKey(ctx context.Context, exportKey string) error {
+	if e.attempt != nil {
+		return e.attempt.record(ctx, exportKey)
+	}
+	if recovery, ok := ctx.Value(shareExportRecoveryContext{}).(*dao.ShareExportCheckpointDAO); ok {
+		return recovery.RecordExternalPlannedKeys(ctx, e.source.WorkKey, []string{exportKey})
+	}
+	return nil
+}
+
+// registerExportedFile 登记文件清单。
+// FilePath 保存分享内相对路径；落盘绝对路径保存在 LocalStrmPath。
+// 所有分享共用配置 -1，唯一键 (strm_config_id,file_path) 按相对路径去重；
+// 不同分享的相同相对路径会触发 ON CONFLICT，更新同一行的文件名、落盘路径和更新时间。
+func (e *shareSourceExport) registerExportedFile(ctx context.Context, localPath string) error {
+	file := domain.StrmFile{StrmConfigID: -1, FileName: e.file.Name, FilePath: e.file.Path, LocalStrmPath: localPath}
+	if err := e.service.store.SaveExportedStrmFile(ctx, file); err != nil {
+		return fmt.Errorf("STRM文件已处理，但登记文件清单失败：%w", err)
+	}
+	return nil
+}
+
+// lockPath 获取进程内与数据库两级路径锁，返回统一的释放函数。
+func (e *shareSourceExport) lockPath(ctx context.Context, normalized string) (func(), error) {
+	release, err := e.service.Coordinator().acquire(ctx, nil, shareResource{key: "path:" + normalized, exclusive: true})
+	if err != nil {
+		return nil, err
+	}
+	if e.output == nil {
+		return release, nil
+	}
+	unlock, err := e.output.Store.LockPath(ctx, normalized)
+	if err != nil {
+		release()
+		return nil, err
+	}
+	return func() {
+		unlock()
+		release()
+	}, nil
+}
 func shareStrmExportKey(source domain.ShareStrmSource, episode domain.ShareEpisode, conflict *shareStrmConflict, dedupe ...bool) string {
 	key := fmt.Sprintf("%d:%d:%d", source.MediaID, episode.SeasonNumber, episode.EpisodeNumber)
 	shareID := shareStrmSourceID(source)
