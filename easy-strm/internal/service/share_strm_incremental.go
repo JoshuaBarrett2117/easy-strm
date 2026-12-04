@@ -157,193 +157,291 @@ func (s *ShareStrmIncrementalService) Run(ctx context.Context, id string) (runEr
 	return s.runPrepared(ctx, id, input, fingerprint, output)
 }
 
+// runPrepared 在已持有输出锁的前提下，按轮次消费分享待办作品，直到待办清空并完成基线。
 func (s *ShareStrmIncrementalService) runPrepared(ctx context.Context, id string, input domain.ShareExportInput, fingerprint string, output *StrmOutput) (runErr error) {
 	ctx = logger.WithTaskID(ctx, id)
 	ctx = s.exporter.Coordinator().batchContext(ctx, id)
 	ctx = context.WithValue(ctx, shareExportOutputContext{}, output)
-	if explicit, _ := ctx.Value(shareExplicitFullContext{}).(bool); !explicit && (input.BaselineState != "ready" || !input.LegacyOutputsReconciled || input.PreparedRevision != input.ConfigRevision || input.Fingerprint != fingerprint) {
+	explicitFull, _ := ctx.Value(shareExplicitFullContext{}).(bool)
+	if !explicitFull && !baselineMatches(input, fingerprint) {
 		return dao.ErrShareExportBaselineRequired
 	}
-	var err error
-	after := ""
-	processed, sources, stale := 0, 0, 0
-	written, skippedDedupe := 0, 0
-	rounds := 0
-	roundConsumed := 0
-	phase := "consuming"
-	failures := []error{}
-	accumulated, _ := ctx.Value(shareScheduledMetadataContext{}).(map[string]interface{})
-	preserveFullMetrics := accumulated["full_export_completed"] == true && accumulated["written"] != nil
-	persist := func() error {
-		persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		pending, pendingErr := s.checkpoints.DirtyBatch(persistCtx, "")
-		pendingExact := len(pending) < shareIncrementalPendingProbeLimit
-		consumed := processed - len(failures)
-		defer func() {
-			logger.WithContext(ctx, "share_incremental").Log(logger.INFO, "分享 STRM 待办消费进度", logger.Fields{"event": "consumption_progress", "phase": phase, "rounds": rounds, "processed_works": processed, "consumed_works": consumed, "round_consumed_works": roundConsumed, "pending_works": len(pending), "pending_works_exact": pendingExact && pendingErr == nil, "pending_probe_failed": pendingErr != nil, "cursor": after}, pendingErr)
-		}()
-		if phase == "completed" && pendingErr != nil {
-			phase = "failed"
-		}
-		if s.exporter.tasks == nil {
-			return pendingErr
-		}
-		var progressErr error
-		if !preserveFullMetrics {
-			progressErr = s.exporter.tasks.UpdateProgressContext(persistCtx, id, processed, processed, consumed, len(failures))
-		}
-		if phase == "completed" && (pendingErr != nil || progressErr != nil) {
-			phase = "failed"
-		}
-		metadata := map[string]interface{}{"share_export": true, "phase": phase, "consumption_rounds": rounds, "consumption_cursor": after, "processed_works": processed, "consumed_works": consumed, "round_consumed_works": roundConsumed, "failed_works": len(failures), "affected_sources": sources, "stale_marked": stale, "config_revision": input.ConfigRevision, "added": output.Added, "updated": output.Updated, "skipped": output.Skipped, "conflicts": output.Conflicts, "consumption_written": written, "consumption_skipped_dedupe": skippedDedupe, "written_unit": shareStrmWrittenUnit, "skipped_dedupe_unit": shareStrmSkippedDedupeUnit, "conflict_policy": shareStrmConflictPolicy, "pending_probe_failed": pendingErr != nil}
-		if pendingErr == nil {
-			metadata["pending_works"], metadata["pending_works_exact"] = len(pending), pendingExact
-		} else {
-			metadata["pending_works_exact"] = false
-		}
-		if phase == "completed" {
-			metadata["completion_boundary"] = "finish_baseline_cas"
-		}
-		if !preserveFullMetrics {
-			metadata["exported_files"], metadata["written"], metadata["skipped_dedupe"] = written, written, skippedDedupe
-		}
-		metadataErr := s.exporter.updateExportMetadata(persistCtx, id, metadata)
-		if metadataErr != nil && phase == "completed" {
-			phase = "failed"
-			metadataErr = errors.Join(metadataErr, s.exporter.updateExportMetadata(persistCtx, id, map[string]interface{}{"phase": phase}))
-		}
-		return errors.Join(pendingErr, progressErr, metadataErr)
-	}
+	run := newIncrementalConsumption(ctx, s, id, input, output, explicitFull)
 	defer func() {
-		if runErr != nil {
-			phase = "failed"
-			if errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded) {
-				phase = "cancelled"
-			} else if errors.Is(runErr, dao.ErrShareExportChanged) {
-				phase = "pending"
-			}
-		}
-		runErr = errors.Join(runErr, persist())
+		run.phase = consumptionPhaseAfter(runErr, run.phase)
+		runErr = errors.Join(runErr, run.persist(ctx))
 	}()
-	if err = s.cancelled(ctx, id); err != nil {
+	if err := s.cancelled(ctx, id); err != nil {
 		return err
 	}
-	if err = s.exporter.preparationStage(ctx, "checkpoint-prepare", func(ctx context.Context, _ sharePreparationReport) error {
+	if err := s.exporter.preparationStage(ctx, "checkpoint-prepare", func(ctx context.Context, _ sharePreparationReport) error {
 		return s.checkpoints.Prepare(ctx, input, fingerprint)
 	}); err != nil {
 		return err
 	}
-	selectionPrepared, _ := ctx.Value(shareSelectionPreparedContext{}).(bool)
-	selectionSchemaChecked, _ := ctx.Value(shareSelectionSchemaCheckedContext{}).(bool)
-	selectionSchemaChecked = selectionSchemaChecked || selectionPrepared
-	selectionSynced := selectionPrepared
-	explicitFull, _ := ctx.Value(shareExplicitFullContext{}).(bool)
-	for {
-		if err = s.cancelled(ctx, id); err != nil {
-			return err
-		}
-		batch, batchErr := s.checkpoints.DirtyBatch(ctx, after)
-		if batchErr != nil {
-			return batchErr
-		}
-		if len(batch) == 0 {
-			break
-		}
-
-		if rounds >= shareIncrementalMaxRounds {
-			return fmt.Errorf("分享增量已达到 %d 轮消费上限，剩余待办留待下次运行：%w", shareIncrementalMaxRounds, dao.ErrShareExportChanged)
-		}
-		rounds++
-		roundConsumed = 0
-		var roundStates map[string][]domain.ShareExportSourceState
-		if !selectionPrepared {
-			if selections, ok := s.exporter.store.(shareSelectionExportStore); ok {
-				if !selectionSchemaChecked {
-					if err = s.exporter.preparationStage(ctx, "selection-schema", func(ctx context.Context, _ sharePreparationReport) error {
-						return selections.CheckSelectionSchema(ctx)
-					}); err != nil {
-						return err
-					}
-					selectionSchemaChecked = true
-				}
-				roundStates, err = s.prepareSelectionRound(ctx, id, selections, batch, !explicitFull || !selectionSynced)
-				if err != nil {
-					return err
-				}
-				selectionSynced = true
-			}
-		}
-		for _, dirty := range batch {
-			if err = s.cancelled(ctx, id); err != nil {
-				return err
-			}
-			if dirty.WorkKey <= after {
-				return fmt.Errorf("分享待办游标未推进：%q <= %q", dirty.WorkKey, after)
-			}
-			previous := after
-			after = dirty.WorkKey
-			var preparedStates []domain.ShareExportSourceState
-			if !selectionPrepared {
-				if selections, ok := s.exporter.store.(shareSelectionExportStore); ok {
-					preparedStates = roundStates[dirty.WorkKey]
-					var found bool
-					dirty, found, err = s.prepareDirtyWork(ctx, selections, dirty, previous)
-					if err != nil {
-						return err
-					}
-					if !found {
-						continue
-					}
-				}
-			}
-			count, marked, result := s.consumeWork(ctx, id, input, dirty, preparedStates)
-			sources += count
-			stale += marked
-			written += result.Written
-			skippedDedupe += result.SkippedDedupe
-			workErr := result.Err
-			processed++
-			if workErr != nil {
-				failures = append(failures, fmt.Errorf("作品 %s：%w", dirty.WorkKey, workErr))
-			} else {
-				roundConsumed++
-			}
-			if errors.Is(workErr, context.Canceled) || errors.Is(workErr, context.DeadlineExceeded) {
-				return workErr
-			}
-			if processed%shareIncrementalProgressBatchSize == 0 {
-				if err = persist(); err != nil {
-					return err
-				}
-			}
-		}
-		latest, inputErr := s.checkpoints.ReadInput(ctx)
-		if inputErr != nil {
-			return inputErr
-		}
-		if latest.ConfigRevision != input.ConfigRevision {
-			return dao.ErrShareExportChanged
-		}
-		if err = persist(); err != nil {
-			return err
-		}
-	}
-	if len(failures) > 0 {
-		return errors.Join(failures...)
-	}
-	if err = s.cancelled(ctx, id); err != nil {
+	if err := run.consumeRounds(ctx); err != nil {
 		return err
 	}
-	ready, err := s.checkpoints.FinishBaseline(ctx, input.ConfigRevision)
+	return run.finish(ctx)
+}
+
+// baselineMatches 判断增量基线是否已就绪且与当前配置、指纹一致。
+func baselineMatches(input domain.ShareExportInput, fingerprint string) bool {
+	return input.BaselineState == "ready" && input.LegacyOutputsReconciled &&
+		input.PreparedRevision == input.ConfigRevision && input.Fingerprint == fingerprint
+}
+
+// consumptionPhaseAfter 根据运行错误推导最终阶段：取消、待重试（数据已变化）或失败。
+func consumptionPhaseAfter(runErr error, phase string) string {
+	switch {
+	case runErr == nil:
+		return phase
+	case errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded):
+		return "cancelled"
+	case errors.Is(runErr, dao.ErrShareExportChanged):
+		return "pending"
+	default:
+		return "failed"
+	}
+}
+
+// incrementalConsumption 以命令对象承载一次增量消费的游标、计数与选择准备状态。
+type incrementalConsumption struct {
+	service *ShareStrmIncrementalService
+	id      string
+	input   domain.ShareExportInput
+	output  *StrmOutput
+
+	cursor                                         string
+	processed, sources, stale, written, dedupe     int
+	rounds, roundConsumed                          int
+	phase                                          string
+	failures                                       []error
+	preserveFullMetrics                            bool
+	selectionPrepared, schemaChecked, synced, full bool
+}
+
+func newIncrementalConsumption(ctx context.Context, s *ShareStrmIncrementalService, id string, input domain.ShareExportInput, output *StrmOutput, explicitFull bool) *incrementalConsumption {
+	accumulated, _ := ctx.Value(shareScheduledMetadataContext{}).(map[string]interface{})
+	selectionPrepared, _ := ctx.Value(shareSelectionPreparedContext{}).(bool)
+	schemaChecked, _ := ctx.Value(shareSelectionSchemaCheckedContext{}).(bool)
+	return &incrementalConsumption{
+		service: s, id: id, input: input, output: output, phase: "consuming",
+		preserveFullMetrics: accumulated["full_export_completed"] == true && accumulated["written"] != nil,
+		selectionPrepared:   selectionPrepared,
+		schemaChecked:       schemaChecked || selectionPrepared,
+		synced:              selectionPrepared,
+		full:                explicitFull,
+	}
+}
+
+// consumeRounds 逐页读取待办并消费，每轮结束后确认配置未变化再持久化进度。
+func (r *incrementalConsumption) consumeRounds(ctx context.Context) error {
+	checkpoints := r.service.checkpoints
+	for {
+		if err := r.service.cancelled(ctx, r.id); err != nil {
+			return err
+		}
+		batch, err := checkpoints.DirtyBatch(ctx, r.cursor)
+		if err != nil {
+			return err
+		}
+		if len(batch) == 0 {
+			return nil
+		}
+		if r.rounds >= shareIncrementalMaxRounds {
+			return fmt.Errorf("分享增量已达到 %d 轮消费上限，剩余待办留待下次运行：%w", shareIncrementalMaxRounds, dao.ErrShareExportChanged)
+		}
+		r.rounds++
+		r.roundConsumed = 0
+		if err := r.consumeRound(ctx, batch); err != nil {
+			return err
+		}
+		if err := r.ensureRevisionUnchanged(ctx); err != nil {
+			return err
+		}
+		if err := r.persist(ctx); err != nil {
+			return err
+		}
+	}
+}
+
+func (r *incrementalConsumption) consumeRound(ctx context.Context, batch []domain.ShareExportDirty) error {
+	selections, useSelections := r.selectionStore()
+	var roundStates map[string][]domain.ShareExportSourceState
+	if useSelections {
+		var err error
+		if roundStates, err = r.prepareRoundSelections(ctx, selections, batch); err != nil {
+			return err
+		}
+	}
+	for _, dirty := range batch {
+		if err := r.service.cancelled(ctx, r.id); err != nil {
+			return err
+		}
+		if dirty.WorkKey <= r.cursor {
+			return fmt.Errorf("分享待办游标未推进：%q <= %q", dirty.WorkKey, r.cursor)
+		}
+		previous := r.cursor
+		r.cursor = dirty.WorkKey
+		var preparedStates []domain.ShareExportSourceState
+		if useSelections {
+			preparedStates = roundStates[dirty.WorkKey]
+			refreshed, found, err := r.service.prepareDirtyWork(ctx, selections, dirty, previous)
+			if err != nil {
+				return err
+			}
+			if !found {
+				continue
+			}
+			dirty = refreshed
+		}
+		if err := r.consumeDirty(ctx, dirty, preparedStates); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// selectionStore 在本次调用未预先准备选择、且存储支持选择时返回选择存储。
+func (r *incrementalConsumption) selectionStore() (shareSelectionExportStore, bool) {
+	if r.selectionPrepared {
+		return nil, false
+	}
+	selections, ok := r.service.exporter.store.(shareSelectionExportStore)
+	return selections, ok
+}
+
+func (r *incrementalConsumption) prepareRoundSelections(ctx context.Context, selections shareSelectionExportStore, batch []domain.ShareExportDirty) (map[string][]domain.ShareExportSourceState, error) {
+	if !r.schemaChecked {
+		if err := r.service.exporter.preparationStage(ctx, "selection-schema", func(ctx context.Context, _ sharePreparationReport) error {
+			return selections.CheckSelectionSchema(ctx)
+		}); err != nil {
+			return nil, err
+		}
+		r.schemaChecked = true
+	}
+	states, err := r.service.prepareSelectionRound(ctx, r.id, selections, batch, !r.full || !r.synced)
+	if err != nil {
+		return nil, err
+	}
+	r.synced = true
+	return states, nil
+}
+
+// consumeDirty 消费一个作品并累计结果；作品失败只记录，取消则立即中止。
+func (r *incrementalConsumption) consumeDirty(ctx context.Context, dirty domain.ShareExportDirty, preparedStates []domain.ShareExportSourceState) error {
+	count, marked, result := r.service.consumeWork(ctx, r.id, r.input, dirty, preparedStates)
+	r.sources += count
+	r.stale += marked
+	r.written += result.Written
+	r.dedupe += result.SkippedDedupe
+	r.processed++
+	if result.Err != nil {
+		r.failures = append(r.failures, fmt.Errorf("作品 %s：%w", dirty.WorkKey, result.Err))
+	} else {
+		r.roundConsumed++
+	}
+	if errors.Is(result.Err, context.Canceled) || errors.Is(result.Err, context.DeadlineExceeded) {
+		return result.Err
+	}
+	if r.processed%shareIncrementalProgressBatchSize == 0 {
+		return r.persist(ctx)
+	}
+	return nil
+}
+
+func (r *incrementalConsumption) ensureRevisionUnchanged(ctx context.Context) error {
+	latest, err := r.service.checkpoints.ReadInput(ctx)
+	if err != nil {
+		return err
+	}
+	if latest.ConfigRevision != r.input.ConfigRevision {
+		return dao.ErrShareExportChanged
+	}
+	return nil
+}
+
+// finish 汇总作品失败；全部成功时以 CAS 完成基线。
+func (r *incrementalConsumption) finish(ctx context.Context) error {
+	if len(r.failures) > 0 {
+		return errors.Join(r.failures...)
+	}
+	if err := r.service.cancelled(ctx, r.id); err != nil {
+		return err
+	}
+	ready, err := r.service.checkpoints.FinishBaseline(ctx, r.input.ConfigRevision)
 	if err != nil {
 		return err
 	}
 	if !ready {
 		return dao.ErrShareExportChanged
 	}
-	phase = "completed"
+	r.phase = "completed"
 	return nil
+}
+
+// persist 保存进度与元数据；“已完成”阶段任何持久化失败都会降级为“失败”。
+func (r *incrementalConsumption) persist(ctx context.Context) error {
+	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	pending, pendingErr := r.service.checkpoints.DirtyBatch(persistCtx, "")
+	pendingExact := len(pending) < shareIncrementalPendingProbeLimit
+	defer r.logProgress(ctx, len(pending), pendingExact, pendingErr)
+	r.downgradeCompletedOn(pendingErr)
+	tasks := r.service.exporter.tasks
+	if tasks == nil {
+		return pendingErr
+	}
+	var progressErr error
+	if !r.preserveFullMetrics {
+		progressErr = tasks.UpdateProgressContext(persistCtx, r.id, r.processed, r.processed, r.consumed(), len(r.failures))
+	}
+	r.downgradeCompletedOn(errors.Join(pendingErr, progressErr))
+	metadataErr := r.service.exporter.updateExportMetadata(persistCtx, r.id, r.metadata(len(pending), pendingExact, pendingErr))
+	if metadataErr != nil && r.phase == "completed" {
+		r.phase = "failed"
+		metadataErr = errors.Join(metadataErr, r.service.exporter.updateExportMetadata(persistCtx, r.id, map[string]interface{}{"phase": r.phase}))
+	}
+	return errors.Join(pendingErr, progressErr, metadataErr)
+}
+
+func (r *incrementalConsumption) consumed() int { return r.processed - len(r.failures) }
+
+func (r *incrementalConsumption) downgradeCompletedOn(err error) {
+	if r.phase == "completed" && err != nil {
+		r.phase = "failed"
+	}
+}
+
+func (r *incrementalConsumption) logProgress(ctx context.Context, pendingWorks int, pendingExact bool, pendingErr error) {
+	logger.WithContext(ctx, "share_incremental").Log(logger.INFO, "分享 STRM 待办消费进度", logger.Fields{
+		"event": "consumption_progress", "phase": r.phase, "rounds": r.rounds, "processed_works": r.processed,
+		"consumed_works": r.consumed(), "round_consumed_works": r.roundConsumed, "pending_works": pendingWorks,
+		"pending_works_exact": pendingExact && pendingErr == nil, "pending_probe_failed": pendingErr != nil, "cursor": r.cursor,
+	}, pendingErr)
+}
+
+func (r *incrementalConsumption) metadata(pendingWorks int, pendingExact bool, pendingErr error) map[string]interface{} {
+	metadata := map[string]interface{}{
+		"share_export": true, "phase": r.phase, "consumption_rounds": r.rounds, "consumption_cursor": r.cursor,
+		"processed_works": r.processed, "consumed_works": r.consumed(), "round_consumed_works": r.roundConsumed,
+		"failed_works": len(r.failures), "affected_sources": r.sources, "stale_marked": r.stale, "config_revision": r.input.ConfigRevision,
+		"added": r.output.Added, "updated": r.output.Updated, "skipped": r.output.Skipped, "conflicts": r.output.Conflicts,
+		"consumption_written": r.written, "consumption_skipped_dedupe": r.dedupe, "written_unit": shareStrmWrittenUnit,
+		"skipped_dedupe_unit": shareStrmSkippedDedupeUnit, "conflict_policy": shareStrmConflictPolicy, "pending_probe_failed": pendingErr != nil,
+	}
+	metadata["pending_works_exact"] = false
+	if pendingErr == nil {
+		metadata["pending_works"], metadata["pending_works_exact"] = pendingWorks, pendingExact
+	}
+	if r.phase == "completed" {
+		metadata["completion_boundary"] = "finish_baseline_cas"
+	}
+	if !r.preserveFullMetrics {
+		metadata["exported_files"], metadata["written"], metadata["skipped_dedupe"] = r.written, r.written, r.dedupe
+	}
+	return metadata
 }
 
 func (s *ShareStrmIncrementalService) prepareSelectionRound(ctx context.Context, id string, selections shareSelectionExportStore, batch []domain.ShareExportDirty, syncNeeded bool) (map[string][]domain.ShareExportSourceState, error) {
