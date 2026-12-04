@@ -11,14 +11,14 @@
         :key="item.key"
         :to="item.to"
         :data-testid="`pending-${item.key}`"
-        class="pending-item group flex items-center justify-between gap-3 rounded-xl border px-4 py-3 transition-colors"
-        :class="item.count ? toneClass(item.tone) : 'border-slate-200/70 bg-slate-50 dark:border-white/5 dark:bg-white/5'"
+        class="pending-item group flex items-center justify-between gap-3 rounded-xl border px-4 py-3.5 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[var(--shadow-card-hover)] active:scale-[0.99]"
+        :class="item.count ? toneClass(item.tone) : 'border-[var(--line)] bg-[var(--surface-sunken)] hover:bg-[var(--surface-solid)]'"
       >
         <span class="min-w-0">
           <strong class="block text-sm text-slate-700 dark:text-slate-100">{{ item.label }}</strong>
           <small class="mt-0.5 block truncate text-[11px]" :class="item.error ? 'text-red-500' : 'text-slate-400 dark:text-slate-500'">{{ item.hint }}</small>
         </span>
-        <span class="shrink-0 text-2xl font-extrabold tabular-nums" :class="item.count ? 'text-slate-800 dark:text-white' : 'text-slate-300 dark:text-slate-600'">
+        <span class="shrink-0 text-2xl font-extrabold tracking-tight tabular-nums transition-transform duration-300 group-hover:scale-110" :class="item.count ? 'text-slate-800 dark:text-white' : 'text-slate-300 dark:text-slate-600'">
           {{ item.count === null ? '—' : item.count }}
         </span>
       </router-link>

@@ -1,15 +1,16 @@
 <template>
-  <div class="relative min-h-screen overflow-hidden bg-[#080b14] text-white">
+  <div class="login-root dark relative min-h-screen overflow-hidden bg-[#07090f] text-white">
     <div class="pointer-events-none absolute inset-0">
-      <div class="absolute -left-40 -top-48 h-[34rem] w-[34rem] rounded-full bg-indigo-600/20 blur-[110px]"></div>
-      <div class="absolute -bottom-48 right-[-10rem] h-[38rem] w-[38rem] rounded-full bg-cyan-500/10 blur-[120px]"></div>
-      <div class="absolute inset-0 opacity-40" style="background-image: linear-gradient(rgba(255,255,255,0.025) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.025) 1px, transparent 1px); background-size: 44px 44px;"></div>
+      <div class="aurora aurora-a absolute -left-40 -top-48 h-[36rem] w-[36rem] rounded-full bg-indigo-600/25 blur-[120px]"></div>
+      <div class="aurora aurora-b absolute -bottom-56 right-[-10rem] h-[40rem] w-[40rem] rounded-full bg-cyan-500/15 blur-[130px]"></div>
+      <div class="aurora aurora-c absolute left-1/3 top-1/3 h-[22rem] w-[22rem] rounded-full bg-fuchsia-500/10 blur-[110px]"></div>
+      <div class="login-grid absolute inset-0"></div>
     </div>
 
     <div class="relative z-10 mx-auto grid min-h-screen w-full max-w-[1480px] lg:grid-cols-[1.15fr_0.85fr]">
       <section class="hidden flex-col justify-between px-10 py-10 lg:flex xl:px-16 xl:py-14">
         <div class="flex items-center gap-3">
-          <div class="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-400 via-indigo-500 to-cyan-500 shadow-lg shadow-indigo-950/50 ring-1 ring-white/20">
+          <div class="brand-mark flex h-11 w-11 items-center justify-center rounded-2xl ring-1 ring-white/25">
             <n-icon size="23" :component="PlayCircleOutline" />
           </div>
           <div>
@@ -18,22 +19,22 @@
           </div>
         </div>
 
-        <div class="max-w-2xl pb-8">
+        <div class="login-rise max-w-2xl pb-8">
           <div class="mb-5 inline-flex items-center gap-2 rounded-full border border-indigo-400/20 bg-indigo-400/10 px-3 py-1.5 text-xs font-bold text-indigo-200">
             <span class="h-1.5 w-1.5 rounded-full bg-cyan-300"></span>
             让媒体整理回归清晰与秩序
           </div>
           <h1 class="max-w-xl text-5xl font-black leading-[1.1] tracking-[-0.04em] xl:text-6xl">
             一站式管理你的
-            <span class="bg-gradient-to-r from-indigo-300 via-violet-200 to-cyan-300 bg-clip-text text-transparent">媒体资产</span>
+            <span class="text-gradient">媒体资产</span>
           </h1>
           <p class="mt-6 max-w-xl text-base leading-8 text-slate-400">
             从媒体源接入、识别整理到 STRM 生成与任务追踪，让复杂的资源工作流变得直观、可见、可掌控。
           </p>
 
           <div class="mt-10 grid max-w-2xl grid-cols-3 gap-3">
-            <div v-for="feature in features" :key="feature.title" class="rounded-2xl border border-white/[0.07] bg-white/[0.035] p-4 backdrop-blur-sm">
-              <div class="mb-3 flex h-9 w-9 items-center justify-center rounded-xl bg-white/[0.06] text-indigo-200">
+            <div v-for="feature in features" :key="feature.title" class="group rounded-2xl border border-white/[0.07] bg-white/[0.03] p-4 backdrop-blur-sm transition-all duration-300 hover:-translate-y-1 hover:border-indigo-300/20 hover:bg-white/[0.055]">
+              <div class="mb-3 flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-400/20 to-cyan-400/10 text-indigo-200 ring-1 ring-inset ring-white/10 transition-transform duration-300 group-hover:scale-110">
                 <n-icon size="18" :component="feature.icon" />
               </div>
               <div class="text-sm font-bold text-slate-200">{{ feature.title }}</div>
@@ -46,9 +47,9 @@
       </section>
 
       <section class="flex min-h-screen items-center justify-center px-4 py-8 sm:px-8 lg:px-10">
-        <div class="w-full max-w-[29rem]">
+        <div class="login-rise w-full max-w-[28rem]" style="animation-delay: 80ms">
           <div class="mb-8 flex items-center gap-3 lg:hidden">
-            <div class="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-400 via-indigo-500 to-cyan-500 shadow-lg shadow-indigo-950/50 ring-1 ring-white/20">
+            <div class="brand-mark flex h-11 w-11 items-center justify-center rounded-2xl ring-1 ring-white/25">
               <n-icon size="23" :component="PlayCircleOutline" />
             </div>
             <div>
@@ -57,7 +58,7 @@
             </div>
           </div>
 
-          <div class="rounded-[1.75rem] border border-white/[0.09] bg-white/[0.055] p-6 shadow-2xl shadow-black/30 backdrop-blur-2xl sm:p-9">
+          <div class="login-card relative rounded-[1.75rem] border border-white/[0.09] bg-white/[0.045] p-6 shadow-2xl shadow-black/40 backdrop-blur-2xl sm:p-9">
             <div class="mb-8">
               <div class="text-xs font-extrabold uppercase tracking-[0.18em] text-indigo-300">Welcome back</div>
               <h2 class="mt-2 text-3xl font-black tracking-tight text-white">登录工作台</h2>
@@ -75,7 +76,7 @@
                   <template #prefix><n-icon :component="LockClosedOutline" /></template>
                 </n-input>
               </n-form-item>
-              <n-button type="primary" size="large" block :loading="loading" class="mt-2 !h-12 !rounded-xl" @click="handleLogin">
+              <n-button type="primary" size="large" block :loading="loading" class="login-submit mt-2 !h-12 !rounded-xl !text-[15px]" @click="handleLogin">
                 进入工作台
               </n-button>
             </n-form>
@@ -139,3 +140,57 @@ const handleLogin = () => {
   })
 }
 </script>
+
+<style scoped>
+.login-root {
+  --grad-brand: linear-gradient(135deg, #8b7dff 0%, #6a63f5 45%, #14b8d4 100%);
+  --grad-text: linear-gradient(100deg, #b4b0ff 0%, #d8b4fe 45%, #67e8f9 100%);
+}
+
+.login-grid {
+  background-image: linear-gradient(rgba(255, 255, 255, 0.028) 1px, transparent 1px), linear-gradient(90deg, rgba(255, 255, 255, 0.028) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(ellipse 70% 60% at 50% 40%, #000 30%, transparent 80%);
+}
+
+.aurora {
+  animation: drift 18s ease-in-out infinite alternate;
+}
+
+.aurora-b {
+  animation-duration: 22s;
+  animation-direction: alternate-reverse;
+}
+
+.aurora-c {
+  animation-duration: 26s;
+}
+
+@keyframes drift {
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(3rem, 2rem, 0) scale(1.08); }
+  100% { transform: translate3d(-2rem, 3rem, 0) scale(0.96); }
+}
+
+.login-rise {
+  animation: rise 640ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* 卡片渐变描边 */
+.login-card::before {
+  position: absolute;
+  inset: -1px;
+  padding: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+  content: "";
+  background: linear-gradient(140deg, rgba(167, 163, 255, 0.45), rgba(255, 255, 255, 0.04) 40%, rgba(103, 232, 249, 0.3));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+
+.login-submit {
+  background-image: var(--grad-brand) !important;
+}
+</style>
