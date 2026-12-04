@@ -1,0 +1,1506 @@
+[
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "readOnlyHint": true
+    },
+    "description": "获取 115 账号详情（不返回凭据）",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "account_id": {
+          "description": "账号 ID",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "account_id"
+      ],
+      "type": "object"
+    },
+    "name": "cloud115_account_get"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "readOnlyHint": true
+    },
+    "description": "列出 115 账号（凭据字段由领域模型脱敏）",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "cloud115_accounts_list"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "readOnlyHint": true
+    },
+    "description": "获取定时任务详情",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "task_id": {
+          "description": "定时任务 ID",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "task_id"
+      ],
+      "type": "object"
+    },
+    "name": "cron_task_get"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "readOnlyHint": true
+    },
+    "description": "列出定时任务",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "cron_tasks_list"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "readOnlyHint": true
+    },
+    "description": "列出 Emby 媒体库",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "emby_libraries"
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "readOnlyHint": false
+    },
+    "description": "刷新 Emby 媒体库；必须显式 confirm=true",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "确认刷新",
+          "type": "boolean"
+        },
+        "library_id": {
+          "description": "媒体库 ID，可为空表示全部",
+          "type": "string"
+        }
+      },
+      "required": [
+        "confirm"
+      ],
+      "type": "object"
+    },
+    "name": "emby_refresh"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "readOnlyHint": true
+    },
+    "description": "检查 Emby 连接状态",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "emby_status"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "readOnlyHint": true
+    },
+    "description": "浏览文件管理位置",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "location_id": {
+          "description": "位置 ID",
+          "type": "integer"
+        },
+        "location_type": {
+          "enum": [
+            "local",
+            "cloud115"
+          ],
+          "type": "string"
+        },
+        "path": {
+          "description": "相对路径",
+          "type": "string"
+        }
+      },
+      "required": [
+        "location_type",
+        "location_id"
+      ],
+      "type": "object"
+    },
+    "name": "file_manager_browse"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "readOnlyHint": true
+    },
+    "description": "列出文件管理位置",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "file_manager_locations"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "readOnlyHint": true
+    },
+    "description": "获取文件名识别规则",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "filename_recognition_rules_get"
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "readOnlyHint": false
+    },
+    "description": "恢复内置文件名识别规则；必须显式 confirm=true",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "确认重置",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "confirm"
+      ],
+      "type": "object"
+    },
+    "name": "filename_recognition_rules_reset"
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "readOnlyHint": false
+    },
+    "description": "保存并立即启用文件名识别规则；必须显式 confirm=true",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "确认执行写操作",
+          "type": "boolean"
+        },
+        "rules": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "default_season": {
+                "description": "默认季",
+                "type": "integer"
+              },
+              "description": {
+                "description": "描述",
+                "type": "string"
+              },
+              "enabled": {
+                "default": true,
+                "description": "是否启用",
+                "type": "boolean"
+              },
+              "example": {
+                "description": "示例文件名",
+                "type": "string"
+              },
+              "id": {
+                "description": "规则 ID",
+                "type": "string"
+              },
+              "media_type": {
+                "enum": [
+                  "movie",
+                  "tv"
+                ],
+                "type": "string"
+              },
+              "name": {
+                "description": "规则名称",
+                "type": "string"
+              },
+              "pattern": {
+                "description": "Go 正则",
+                "type": "string"
+              },
+              "priority": {
+                "description": "优先级",
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "rules",
+        "confirm"
+      ],
+      "type": "object"
+    },
+    "name": "filename_recognition_rules_save"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "readOnlyHint": true
+    },
+    "description": "使用当前规则校验文件名样例",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "samples": {
+          "items": {
+            "description": "文件名",
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "samples"
+      ],
+      "type": "object"
+    },
+    "name": "filename_recognition_rules_validate_samples"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "readOnlyHint": true
+    },
+    "description": "列出媒体分类规则",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "media_categories_list"
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "readOnlyHint": false
+    },
+    "description": "创建媒体分类规则；必须显式 confirm=true",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "确认执行写操作",
+          "type": "boolean"
+        },
+        "enabled": {
+          "default": true,
+          "description": "是否启用",
+          "type": "boolean"
+        },
+        "match_rules": {
+          "type": "object"
+        },
+        "media_type": {
+          "enum": [
+            "movie",
+            "tv"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "description": "分类名称",
+          "type": "string"
+        },
+        "target_path": {
+          "description": "目标路径",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "media_type",
+        "target_path",
+        "match_rules",
+        "confirm"
+      ],
+      "type": "object"
+    },
+    "name": "media_category_create"
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "readOnlyHint": false
+    },
+    "description": "删除媒体分类规则；必须显式 confirm=true",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "category_id": {
+          "description": "分类 ID",
+          "type": "integer"
+        },
+        "confirm": {
+          "default": false,
+          "description": "确认删除",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "category_id",
+        "confirm"
+      ],
+      "type": "object"
+    },
+    "name": "media_category_delete"
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "readOnlyHint": false
+    },
+    "description": "更新媒体分类规则；必须显式 confirm=true",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "category_id": {
+          "description": "分类 ID",
+          "type": "integer"
+        },
+        "confirm": {
+          "default": false,
+          "description": "确认执行写操作",
+          "type": "boolean"
+        },
+        "enabled": {
+          "default": true,
+          "description": "是否启用",
+          "type": "boolean"
+        },
+        "match_rules": {
+          "type": "object"
+        },
+        "media_type": {
+          "enum": [
+            "movie",
+            "tv"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "description": "分类名称",
+          "type": "string"
+        },
+        "target_path": {
+          "description": "目标路径",
+          "type": "string"
+        }
+      },
+      "required": [
+        "category_id",
+        "name",
+        "media_type",
+        "target_path",
+        "match_rules",
+        "confirm"
+      ],
+      "type": "object"
+    },
+    "name": "media_category_update"
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "readOnlyHint": false
+    },
+    "description": "删除媒体源；必须显式 confirm=true",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "确认删除",
+          "type": "boolean"
+        },
+        "source_id": {
+          "description": "媒体源 ID",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "source_id",
+        "confirm"
+      ],
+      "type": "object"
+    },
+    "name": "media_source_delete"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "readOnlyHint": true
+    },
+    "description": "分页浏览媒体源文件，可按视频和关键词筛选",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "filter": {
+          "description": "文件过滤器",
+          "type": "string"
+        },
+        "page": {
+          "description": "页码，默认 1",
+          "type": "integer"
+        },
+        "page_size": {
+          "description": "页大小，默认 50",
+          "type": "integer"
+        },
+        "path": {
+          "description": "相对路径",
+          "type": "string"
+        },
+        "search": {
+          "description": "搜索词",
+          "type": "string"
+        },
+        "sort_field": {
+          "description": "排序字段",
+          "type": "string"
+        },
+        "sort_order": {
+          "description": "排序方向",
+          "type": "string"
+        },
+        "source_id": {
+          "description": "媒体源 ID",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "source_id"
+      ],
+      "type": "object"
+    },
+    "name": "media_source_files_browse"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "readOnlyHint": true
+    },
+    "description": "获取媒体源详情（不返回凭据）",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "source_id": {
+          "description": "媒体源 ID",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "source_id"
+      ],
+      "type": "object"
+    },
+    "name": "media_source_get"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "readOnlyHint": true
+    },
+    "description": "列出媒体源（不返回凭据）",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "sort_field": {
+          "description": "排序字段",
+          "type": "string"
+        },
+        "sort_order": {
+          "default": "asc",
+          "enum": [
+            "asc",
+            "desc"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "media_sources_list"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "readOnlyHint": true
+    },
+    "description": "列出可整理文件候选",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "file_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "media_type": {
+          "description": "媒体类型",
+          "type": "string"
+        },
+        "source_id": {
+          "description": "媒体源 ID",
+          "type": "integer"
+        },
+        "source_path": {
+          "description": "源路径",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source_id"
+      ],
+      "type": "object"
+    },
+    "name": "organize_candidates"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "readOnlyHint": true
+    },
+    "description": "读取安全白名单内的organize规则设置",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "organize_rule_settings_get"
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "readOnlyHint": false
+    },
+    "description": "更新安全白名单内的organize规则设置；必须显式 confirm=true",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "确认更新",
+          "type": "boolean"
+        },
+        "settings": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "settings",
+        "confirm"
+      ],
+      "type": "object"
+    },
+    "name": "organize_rule_settings_update"
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "readOnlyHint": false
+    },
+    "description": "创建更名预设并校验 Jinja 模板；必须显式 confirm=true",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "确认执行写操作",
+          "type": "boolean"
+        },
+        "enabled": {
+          "default": true,
+          "description": "是否启用",
+          "type": "boolean"
+        },
+        "media_type": {
+          "enum": [
+            "movie",
+            "tv"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "description": "预设名称",
+          "type": "string"
+        },
+        "template": {
+          "description": "Jinja 更名模板",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "media_type",
+        "template",
+        "confirm"
+      ],
+      "type": "object"
+    },
+    "name": "rename_preset_create"
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "readOnlyHint": false
+    },
+    "description": "删除更名预设；必须显式 confirm=true",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "确认删除",
+          "type": "boolean"
+        },
+        "preset_id": {
+          "description": "预设 ID",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "preset_id",
+        "confirm"
+      ],
+      "type": "object"
+    },
+    "name": "rename_preset_delete"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "readOnlyHint": true
+    },
+    "description": "获取指定更名预设",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "preset_id": {
+          "description": "预设 ID",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "preset_id"
+      ],
+      "type": "object"
+    },
+    "name": "rename_preset_get"
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "readOnlyHint": false
+    },
+    "description": "更新更名预设并校验 Jinja 模板；必须显式 confirm=true",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "确认执行写操作",
+          "type": "boolean"
+        },
+        "enabled": {
+          "default": true,
+          "description": "是否启用",
+          "type": "boolean"
+        },
+        "media_type": {
+          "enum": [
+            "movie",
+            "tv"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "description": "预设名称",
+          "type": "string"
+        },
+        "preset_id": {
+          "description": "预设 ID",
+          "type": "integer"
+        },
+        "template": {
+          "description": "Jinja 更名模板",
+          "type": "string"
+        }
+      },
+      "required": [
+        "preset_id",
+        "name",
+        "media_type",
+        "template",
+        "confirm"
+      ],
+      "type": "object"
+    },
+    "name": "rename_preset_update"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "readOnlyHint": true
+    },
+    "description": "列出更名预设",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "media_type": {
+          "enum": [
+            "movie",
+            "tv"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "rename_presets_list"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "readOnlyHint": true
+    },
+    "description": "预览文件重命名，不产生文件副作用",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "episode": {
+          "description": "集",
+          "type": "integer"
+        },
+        "file_id": {
+          "description": "文件 ID",
+          "type": "string"
+        },
+        "media_type": {
+          "description": "媒体类型",
+          "type": "string"
+        },
+        "season": {
+          "description": "季",
+          "type": "integer"
+        },
+        "source_id": {
+          "description": "媒体源 ID",
+          "type": "integer"
+        },
+        "template": {
+          "description": "模板",
+          "type": "string"
+        },
+        "title": {
+          "description": "标题",
+          "type": "string"
+        },
+        "tmdb_id": {
+          "description": "TMDB ID",
+          "type": "integer"
+        },
+        "year": {
+          "description": "年份",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "source_id",
+        "file_id"
+      ],
+      "type": "object"
+    },
+    "name": "rename_preview"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "readOnlyHint": true
+    },
+    "description": "读取安全白名单内的scrape规则设置",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "scrape_rule_settings_get"
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "readOnlyHint": false
+    },
+    "description": "更新安全白名单内的scrape规则设置；必须显式 confirm=true",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "确认更新",
+          "type": "boolean"
+        },
+        "settings": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "settings",
+        "confirm"
+      ],
+      "type": "object"
+    },
+    "name": "scrape_rule_settings_update"
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "readOnlyHint": false
+    },
+    "description": "创建分享记录；必须显式 confirm=true",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "确认执行写操作",
+          "type": "boolean"
+        },
+        "media_type": {
+          "description": "媒体类型：auto、movie 或 tv",
+          "type": "string"
+        },
+        "name": {
+          "description": "分享名称",
+          "type": "string"
+        },
+        "note": {
+          "description": "备注",
+          "type": "string"
+        },
+        "password": {
+          "description": "访问密码",
+          "type": "string"
+        },
+        "url": {
+          "description": "115 分享链接",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "confirm"
+      ],
+      "type": "object"
+    },
+    "name": "share_record_create"
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "readOnlyHint": false
+    },
+    "description": "提交分享删除任务，完成结果通过task_id查询；必须显式 confirm=true",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "确认执行写操作",
+          "type": "boolean"
+        },
+        "share_id": {
+          "description": "分享记录 ID",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "share_id",
+        "confirm"
+      ],
+      "type": "object"
+    },
+    "name": "share_record_delete"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "readOnlyHint": true
+    },
+    "description": "获取分享记录详情（不返回密码）",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "keyword": {
+          "description": "按名称或链接搜索",
+          "type": "string"
+        },
+        "page": {
+          "description": "页码，默认 1",
+          "type": "integer"
+        },
+        "page_size": {
+          "description": "页大小，默认 20",
+          "type": "integer"
+        },
+        "share_id": {
+          "description": "分享记录 ID",
+          "type": "integer"
+        },
+        "status": {
+          "description": "媒体状态过滤",
+          "type": "string"
+        }
+      },
+      "required": [
+        "share_id"
+      ],
+      "type": "object"
+    },
+    "name": "share_record_get"
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "readOnlyHint": false
+    },
+    "description": "更新分享记录；必须显式 confirm=true",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "确认执行写操作",
+          "type": "boolean"
+        },
+        "media_type": {
+          "description": "媒体类型：auto、movie 或 tv",
+          "type": "string"
+        },
+        "name": {
+          "description": "分享名称",
+          "type": "string"
+        },
+        "note": {
+          "description": "备注",
+          "type": "string"
+        },
+        "password": {
+          "description": "访问密码",
+          "type": "string"
+        },
+        "share_id": {
+          "description": "分享记录 ID",
+          "type": "integer"
+        },
+        "url": {
+          "description": "115 分享链接",
+          "type": "string"
+        },
+        "version": {
+          "description": "版本号",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "share_id",
+        "name",
+        "url",
+        "media_type",
+        "version",
+        "confirm"
+      ],
+      "type": "object"
+    },
+    "name": "share_record_update"
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "readOnlyHint": false
+    },
+    "description": "批量触发选中或全部分享媒体识别；必须显式 confirm=true",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "确认启动识别任务",
+          "type": "boolean"
+        },
+        "media_ids": {
+          "description": "媒体 ID；为空表示全部媒体",
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "share_ids": {
+          "description": "分享记录 ID；为空表示全部分享",
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "confirm"
+      ],
+      "type": "object"
+    },
+    "name": "share_records_identify_batch"
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "readOnlyHint": false
+    },
+    "description": "继续识别待处理的分享媒体；必须显式 confirm=true",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "确认启动任务",
+          "type": "boolean"
+        },
+        "share_ids": {
+          "description": "分享记录 ID；为空表示全部分享",
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "confirm"
+      ],
+      "type": "object"
+    },
+    "name": "share_records_identify_pending"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "readOnlyHint": true
+    },
+    "description": "列出分享记录（不返回密码）",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "keyword": {
+          "description": "按名称或链接搜索",
+          "type": "string"
+        },
+        "page": {
+          "description": "页码，默认 1",
+          "type": "integer"
+        },
+        "page_size": {
+          "description": "页大小，默认 20",
+          "type": "integer"
+        },
+        "share_id": {
+          "description": "分享记录 ID",
+          "type": "integer"
+        },
+        "status": {
+          "description": "媒体状态过滤",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "share_records_list"
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "readOnlyHint": false
+    },
+    "description": "一键处理全部分享媒体识别；必须显式 confirm=true",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "确认处理全部分享",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "confirm"
+      ],
+      "type": "object"
+    },
+    "name": "share_records_process_all"
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "readOnlyHint": false
+    },
+    "description": "批量重试失败的分享媒体识别；必须显式 confirm=true",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "确认启动重试任务",
+          "type": "boolean"
+        },
+        "share_ids": {
+          "description": "分享记录 ID；为空表示全部分享",
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "confirm"
+      ],
+      "type": "object"
+    },
+    "name": "share_records_retry_failed"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "readOnlyHint": true
+    },
+    "description": "获取 STRM 配置详情",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "config_id": {
+          "description": "配置 ID",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "config_id"
+      ],
+      "type": "object"
+    },
+    "name": "strm_config_get"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "readOnlyHint": true
+    },
+    "description": "列出 STRM 配置（不返回凭据）",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "strm_configs_list"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "readOnlyHint": true
+    },
+    "description": "获取系统 Dashboard 状态与任务概览",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "system_status"
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "readOnlyHint": false
+    },
+    "description": "取消指定任务；必须显式 confirm=true",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "确认取消",
+          "type": "boolean"
+        },
+        "task_id": {
+          "description": "任务 ID",
+          "type": "string"
+        }
+      },
+      "required": [
+        "task_id",
+        "confirm"
+      ],
+      "type": "object"
+    },
+    "name": "task_cancel"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "readOnlyHint": true
+    },
+    "description": "获取指定任务详情",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "task_id": {
+          "description": "任务 ID",
+          "type": "string"
+        }
+      },
+      "required": [
+        "task_id"
+      ],
+      "type": "object"
+    },
+    "name": "task_get"
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "readOnlyHint": false
+    },
+    "description": "恢复指定任务；必须显式 confirm=true",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "确认恢复",
+          "type": "boolean"
+        },
+        "task_id": {
+          "description": "任务 ID",
+          "type": "string"
+        }
+      },
+      "required": [
+        "task_id",
+        "confirm"
+      ],
+      "type": "object"
+    },
+    "name": "task_resume"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "readOnlyHint": true
+    },
+    "description": "获取最近任务列表",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "tasks_recent"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "readOnlyHint": true
+    },
+    "description": "获取 TMDB 详情",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "media_type": {
+          "enum": [
+            "movie",
+            "tv"
+          ],
+          "type": "string"
+        },
+        "tmdb_id": {
+          "description": "TMDB ID",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "tmdb_id",
+        "media_type"
+      ],
+      "type": "object"
+    },
+    "name": "tmdb_detail"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "readOnlyHint": true
+    },
+    "description": "解析媒体文件名，不访问外部服务",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "filename": {
+          "description": "文件名",
+          "type": "string"
+        }
+      },
+      "required": [
+        "filename"
+      ],
+      "type": "object"
+    },
+    "name": "tmdb_filename_parse"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "readOnlyHint": true
+    },
+    "description": "根据文件名识别媒体候选",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "filename": {
+          "description": "文件名",
+          "type": "string"
+        },
+        "media_type": {
+          "enum": [
+            "movie",
+            "tv"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "filename"
+      ],
+      "type": "object"
+    },
+    "name": "tmdb_identify"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "readOnlyHint": true
+    },
+    "description": "搜索 TMDB 电影或剧集",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "media_type": {
+          "default": "movie",
+          "enum": [
+            "movie",
+            "tv"
+          ],
+          "type": "string"
+        },
+        "query": {
+          "description": "关键词",
+          "type": "string"
+        },
+        "year": {
+          "description": "年份",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object"
+    },
+    "name": "tmdb_search"
+  }
+]
