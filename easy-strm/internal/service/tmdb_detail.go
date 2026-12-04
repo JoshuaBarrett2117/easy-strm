@@ -60,7 +60,7 @@ func (s *TmdbService) getMovieDetailContext(ctx context.Context, tmdbID int) (ma
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("TMDB API 返回错误: %d", resp.StatusCode)
+		return nil, TmdbStatusError{StatusCode: resp.StatusCode}
 	}
 
 	var result map[string]interface{}
@@ -106,7 +106,7 @@ func (s *TmdbService) getTVDetailContext(ctx context.Context, tmdbID int) (map[s
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("TMDB API 返回错误: %d", resp.StatusCode)
+		return nil, TmdbStatusError{StatusCode: resp.StatusCode}
 	}
 
 	var result map[string]interface{}
@@ -148,7 +148,7 @@ func (s *TmdbService) getTVSeasonDetailContext(ctx context.Context, tmdbID, seas
 		return nil, errTVSeasonNotFound
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("TMDB API 返回错误: %d", resp.StatusCode)
+		return nil, TmdbStatusError{StatusCode: resp.StatusCode}
 	}
 	var result map[string]interface{}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
@@ -177,7 +177,7 @@ func (s *TmdbService) GetTVEpisodeDetail(tmdbID, season, episode int) (map[strin
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("TMDB API 返回错误: %d", resp.StatusCode)
+		return nil, TmdbStatusError{StatusCode: resp.StatusCode}
 	}
 
 	var result map[string]interface{}
@@ -187,4 +187,17 @@ func (s *TmdbService) GetTVEpisodeDetail(tmdbID, season, episode int) (map[strin
 
 	s.saveDetailCache("tv_episode", tmdbID, season, episode, result)
 	return result, nil
+}
+
+// TmdbStatusError 是 TMDB 详情接口返回的非 200 状态；文案与旧版一致，调用方可用 errors.As 区分 404。
+type TmdbStatusError struct{ StatusCode int }
+
+func (e TmdbStatusError) Error() string {
+	return fmt.Sprintf("TMDB API 返回错误: %d", e.StatusCode)
+}
+
+// isTmdbNotFound 判断错误是否为 TMDB 返回 404（条目不存在或已删除）。
+func isTmdbNotFound(err error) bool {
+	var status TmdbStatusError
+	return errors.As(err, &status) && status.StatusCode == http.StatusNotFound
 }

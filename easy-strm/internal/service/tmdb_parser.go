@@ -145,6 +145,7 @@ func parseMediaNameSegment(input string, trimExt bool, rules []compiledFilenameR
 
 	name := normalizeFilenameRecognitionInput(input, trimExt)
 	metadataName := name
+	name, bracketSxe := unwrapBracketSeasonEpisode(name)
 	if title, season, episode, ok := parseRomanSeasonEpisode(input); ok && len(rules) > 0 {
 		name = fmt.Sprintf("%s S%02dE%02d", title, season, episode)
 	}
@@ -227,6 +228,9 @@ func parseMediaNameSegment(input string, trimExt bool, rules []compiledFilenameR
 
 	title := strings.TrimSpace(name)
 	title = regexp.MustCompile(`\s+`).ReplaceAllString(title, " ")
+	if bracketSxe && result.MatchedRuleID != "" {
+		title = cleanBracketReleaseTitle(title)
+	}
 	if result.MatchedRuleID == "" {
 		title = trimReleaseGroupSuffix(title)
 	}
@@ -317,4 +321,44 @@ func looksLikeReleaseGroupToken(token string) bool {
 	}
 
 	return false
+}
+
+var (
+	// 字幕组命名常把季集号单独放在方括号里：[组][片名][S01E07][1080P]；或紧跟右括号：[片名 S01E07]。
+	bracketSxeTokenRE = regexp.MustCompile(`(?i)[\[【]\s*(S\d{1,3}E\d{1,4}(?:\s*E\d{1,4})*)\s*[\]】]`)
+	bracketSxeTailRE  = regexp.MustCompile(`(?i)\b(S\d{1,3}E\d{1,4}(?:\s*E\d{1,4})*)([\]】)）])`)
+	bracketGroupRE    = regexp.MustCompile(`^\s*[\[【]([^\[\]【】]*)[\]】]\s*`)
+)
+
+// unwrapBracketSeasonEpisode 把方括号包住或紧贴右括号的 SxxEyy 拆成独立词，让“集号后须为空白”的季集规则（含用户保存的旧规则）也能匹配。
+// 点号、下划线、连字符已在 normalizeFilenameRecognitionInput 中转为空格，这里只处理括号。
+func unwrapBracketSeasonEpisode(name string) (string, bool) {
+	out := bracketSxeTokenRE.ReplaceAllString(name, " $1 ")
+	out = bracketSxeTailRE.ReplaceAllString(out, "$1 $2")
+	if out == name {
+		return name, false
+	}
+	return strings.TrimSpace(regexp.MustCompile(`\s+`).ReplaceAllString(out, " ")), true
+}
+
+// cleanBracketReleaseTitle 去掉字幕组前缀括号，只剩一个括号时取括号内文本：
+// "[组][片名]" -> "片名"，"[组] 片名" -> "片名"，"[片名 S2][" -> "片名 S2"。
+func cleanBracketReleaseTitle(title string) string {
+	title = regexp.MustCompile(`[\[【]\s*[\]】]`).ReplaceAllString(title, " ")
+	title = strings.TrimSpace(strings.TrimRight(strings.TrimSpace(title), "[【("))
+	for {
+		m := bracketGroupRE.FindStringSubmatchIndex(title)
+		if m == nil {
+			break
+		}
+		rest := strings.TrimSpace(title[m[1]:])
+		inner := strings.TrimSpace(title[m[2]:m[3]])
+		if rest == "" {
+			title = inner
+			break
+		}
+		title = rest
+	}
+	title = strings.TrimSpace(strings.Trim(title, "[]【】 "))
+	return regexp.MustCompile(`\s+`).ReplaceAllString(title, " ")
 }

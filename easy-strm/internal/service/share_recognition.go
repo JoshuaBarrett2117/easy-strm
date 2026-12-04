@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"easy-strm/internal/domain"
+	"easy-strm/internal/pkg/logger"
 	"fmt"
 	"path"
 	"regexp"
@@ -377,17 +378,24 @@ func (s *TmdbService) identifyShareWithAssistUncached(ctx context.Context, filen
 	if forcedType == "movie" || forcedType == "tv" {
 		q.MediaType = forcedType
 	}
+	var tmdbIDDetail map[string]interface{}
 	if q.TmdbID > 0 && (q.MediaType == "tv" || q.MediaType == "movie") {
-		var detail map[string]interface{}
 		var err error
 		if q.MediaType == "tv" {
-			detail, err = s.shareTVDetail(ctx, q.TmdbID)
+			tmdbIDDetail, err = s.shareTVDetail(ctx, q.TmdbID)
 		} else {
-			detail, err = s.getMovieDetailContext(ctx, q.TmdbID)
+			tmdbIDDetail, err = s.getMovieDetailContext(ctx, q.TmdbID)
 		}
-		if err != nil {
+		if err != nil && isTmdbNotFound(err) {
+			// 文件名里的 [tmdbid=] 已失效（条目被 TMDB 删除/合并或类型不符），回退为正常片名检索与核验。
+			logger.WithContext(ctx, "share_identify").Log(logger.DEBUG, "文件名 TMDB ID 不存在，回退片名检索", logger.Fields{"file": filename, "tmdb_id": q.TmdbID, "media_type": q.MediaType}, nil)
+			q.TmdbID = 0
+		} else if err != nil {
 			return nil, err
 		}
+	}
+	if q.TmdbID > 0 && (q.MediaType == "tv" || q.MediaType == "movie") {
+		detail := tmdbIDDetail
 		id, _ := detail["id"].(float64)
 		if int(id) != q.TmdbID {
 			return nil, fmt.Errorf("TMDB详情ID与文件名标记不一致")
