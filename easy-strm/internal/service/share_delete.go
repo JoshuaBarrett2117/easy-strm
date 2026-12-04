@@ -31,6 +31,7 @@ func (s *ShareRecordService) Delete(ctx context.Context, id int) error {
 	return err
 }
 
+// deleteShare 删除分享记录；同分享码已无其他记录时，同时删除仍指向本分享播放 ID 的 STRM 文件。
 func (s *ShareRecordService) deleteShare(ctx context.Context, id int) error {
 	rawURL, err := s.dao.ShareDeleteURL(ctx, id)
 	if err != nil {
@@ -40,85 +41,130 @@ func (s *ShareRecordService) deleteShare(ctx context.Context, id int) error {
 	if len(matches) < 2 {
 		return fmt.Errorf("分享链接无效，无法确定STRM归属")
 	}
-	release, err := s.Coordinator().acquire(ctx, nil, shareResource{key: "mapping-code:" + matches[1], exclusive: true})
+	code := matches[1]
+	release, err := s.Coordinator().acquire(ctx, nil, shareResource{key: "mapping-code:" + code, exclusive: true})
 	if err != nil {
 		return err
 	}
 	defer release()
-	shared, err := s.dao.HasOtherShareCode(ctx, id, matches[1])
+	shared, err := s.dao.HasOtherShareCode(ctx, id, code)
 	if err != nil {
 		return err
 	}
 	if shared {
 		return s.dao.DeleteWithStrm(ctx, id, nil, nil)
 	}
-	entries, err := s.dao.ShareDeleteEntries(ctx, matches[1])
+	entries, err := s.dao.ShareDeleteEntries(ctx, code)
 	if err != nil {
 		return err
 	}
 	paths := []string{}
 	if len(entries) > 0 {
-		candidates, err := s.dao.ShareDeletePaths(ctx, entries)
-		if err != nil {
-			return err
-		}
-		ids := make(map[string]bool, len(entries))
-		for _, entry := range entries {
-			ids[entry] = true
-		}
-		// 先验证全部候选，再删除文件；历史改名文件也通过播放URL精确匹配。
-		for _, candidate := range candidates {
-			if err = ctx.Err(); err != nil {
-				return err
-			}
-			matched, err := shareDeleteFileMatches(candidate.Path, ids)
-			if err != nil {
-				return fmt.Errorf("检查STRM失败，分享尚未删除：%w", err)
-			}
-			if matched || candidate.Linked {
-				paths = append(paths, candidate.Path)
-			}
-		}
-		sort.Strings(paths)
-		resources := []shareResource{}
-		for _, p := range paths {
-			normalized, e := NormalizeStrmOutputPath(p)
-			if e != nil {
-				return e
-			}
-			resources = append(resources, shareResource{key: "path:" + normalized, exclusive: true})
-		}
-		unlock, err := s.Coordinator().acquire(ctx, nil, resources...)
-		if err != nil {
-			return err
-		}
+		// 路径锁须持有到分享记录删除完成，防止其他导出在记录删除前重新写入同一路径。
+		var unlock func()
+		paths, unlock, err = s.deleteOwnedStrmFiles(ctx, entries)
 		defer unlock()
-		unlockPaths, err := s.dao.LockStrmDeletePaths(ctx, paths)
 		if err != nil {
 			return err
-		}
-		defer unlockPaths()
-		if err = s.dao.RememberShareDeletePaths(ctx, entries[0], paths); err != nil {
-			return err
-		}
-		for _, p := range paths {
-			if err = ctx.Err(); err != nil {
-				return err
-			}
-			matched, err := shareDeleteFileMatches(p, ids)
-			if err != nil {
-				return err
-			}
-			if matched {
-				if err = os.Remove(p); err != nil && !os.IsNotExist(err) {
-					return fmt.Errorf("删除STRM失败，保留分享记录供重试：%w", err)
-				}
-			} else if _, statErr := os.Stat(p); statErr == nil {
-				return fmt.Errorf("STRM归属已变化，保留文件和记录：%s", p)
-			}
 		}
 	}
 	return s.dao.DeleteWithStrm(ctx, id, entries, paths)
+}
+
+// deleteOwnedStrmFiles 先验证全部候选，再在路径锁内删除仍指向本分享的 STRM 文件。
+// 返回登记删除的路径与路径锁的释放函数；释放函数总是可调用，由调用方在删除记录后释放。
+func (s *ShareRecordService) deleteOwnedStrmFiles(ctx context.Context, entries []string) ([]string, func(), error) {
+	noop := func() {}
+	ids := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		ids[entry] = true
+	}
+	paths, err := s.ownedStrmPaths(ctx, entries, ids)
+	if err != nil {
+		return nil, noop, err
+	}
+	unlock, err := s.lockStrmDeletePaths(ctx, paths)
+	if err != nil {
+		return nil, noop, err
+	}
+	if err := s.dao.RememberShareDeletePaths(ctx, entries[0], paths); err != nil {
+		return nil, unlock, err
+	}
+	for _, p := range paths {
+		if err := ctx.Err(); err != nil {
+			return nil, unlock, err
+		}
+		if err := removeOwnedStrm(p, ids); err != nil {
+			return nil, unlock, err
+		}
+	}
+	return paths, unlock, nil
+}
+
+// ownedStrmPaths 返回排序后的待删除路径：文件内容指向本分享播放 ID，或清单记录为已关联；历史改名文件也通过播放URL精确匹配。
+func (s *ShareRecordService) ownedStrmPaths(ctx context.Context, entries []string, ids map[string]bool) ([]string, error) {
+	candidates, err := s.dao.ShareDeletePaths(ctx, entries)
+	if err != nil {
+		return nil, err
+	}
+	paths := []string{}
+	for _, candidate := range candidates {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		matched, err := shareDeleteFileMatches(candidate.Path, ids)
+		if err != nil {
+			return nil, fmt.Errorf("检查STRM失败，分享尚未删除：%w", err)
+		}
+		if matched || candidate.Linked {
+			paths = append(paths, candidate.Path)
+		}
+	}
+	sort.Strings(paths)
+	return paths, nil
+}
+
+// lockStrmDeletePaths 获取进程内与数据库两级路径锁，返回统一释放函数。
+func (s *ShareRecordService) lockStrmDeletePaths(ctx context.Context, paths []string) (func(), error) {
+	resources := make([]shareResource, 0, len(paths))
+	for _, p := range paths {
+		normalized, err := NormalizeStrmOutputPath(p)
+		if err != nil {
+			return nil, err
+		}
+		resources = append(resources, shareResource{key: "path:" + normalized, exclusive: true})
+	}
+	unlock, err := s.Coordinator().acquire(ctx, nil, resources...)
+	if err != nil {
+		return nil, err
+	}
+	unlockPaths, err := s.dao.LockStrmDeletePaths(ctx, paths)
+	if err != nil {
+		unlock()
+		return nil, err
+	}
+	return func() {
+		unlockPaths()
+		unlock()
+	}, nil
+}
+
+// removeOwnedStrm 加锁后复核：仍属本分享则删除；文件仍在但已不属于本分享时拒绝继续。
+func removeOwnedStrm(p string, ids map[string]bool) error {
+	matched, err := shareDeleteFileMatches(p, ids)
+	if err != nil {
+		return err
+	}
+	if matched {
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("删除STRM失败，保留分享记录供重试：%w", err)
+		}
+		return nil
+	}
+	if _, statErr := os.Stat(p); statErr == nil {
+		return fmt.Errorf("STRM归属已变化，保留文件和记录：%s", p)
+	}
+	return nil
 }
 
 func shareDeleteFileMatches(p string, ids map[string]bool) (bool, error) {
