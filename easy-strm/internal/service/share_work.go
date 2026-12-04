@@ -108,38 +108,15 @@ func (s *TmdbService) shareWorkKey(ctx context.Context, filename, source, forced
 	return string(payload)
 }
 
+// identifyShareWithAssist 同一识别轮次内同一作品只解析一次，其余文件复用作品身份后再按各自季集核验。
 func (s *TmdbService) identifyShareWithAssist(ctx context.Context, filename, source, forcedType string) (*domain.TmdbIdentifyResult, error) {
 	round := ctx.Value(recognitionRoundKey{}).(*recognitionRound)
 	key := s.shareWorkKey(ctx, filename, source, forcedType)
-	round.mu.Lock()
-	attempt := round.works[key]
-	reused := attempt != nil
-	if attempt == nil {
-		attempt = &shareWorkAttempt{done: make(chan struct{})}
-		round.works[key] = attempt
-	}
-	round.mu.Unlock()
-	if reused {
-		observeShareMetric(ctx, "work_round_hit", 0)
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-attempt.done:
-		}
-	} else {
-		// 无论取消或上层恢复异常，等待相同作品的协程均可退出。
-		func() {
-			defer close(attempt.done)
-			attempt.value, attempt.err = s.resolveShareWork(ctx, filename, source, forcedType, key, round.bypassWorkCache)
-			if attempt.err != nil || attempt.value != nil && attempt.value.Result != nil && !attempt.value.Result.Success {
-				round.mu.Lock()
-				delete(round.works, key)
-				round.mu.Unlock()
-			}
-		}()
-	}
-	if attempt.err != nil {
-		return nil, attempt.err
+	attempt, reused, err := s.awaitShareWork(ctx, round, key, func() (*dao.ShareWorkIdentity, error) {
+		return s.resolveShareWork(ctx, filename, source, forcedType, key, round.bypassWorkCache)
+	})
+	if err != nil {
+		return nil, err
 	}
 	if attempt.value == nil || attempt.value.Result == nil {
 		return nil, fmt.Errorf("作品识别未返回结果")
@@ -148,67 +125,119 @@ func (s *TmdbService) identifyShareWithAssist(ctx context.Context, filename, sou
 	result.Filename = filename
 	parsed := s.parseFilenameForMediaType(filename, forcedType)
 	result.SeasonNumber, result.EpisodeNumber = parsed.Season, parsed.Episode
+	seasonKnown := containsSeason(attempt.value.Seasons, parsed.Season)
 	if result.Success && result.MediaType == "tv" && (parsed.Episode > 0 || len(parsed.Episodes) > 0) {
-		q := s.analyzeShareQuery(filename, forcedType)
-		for _, title := range result.QueryAfterAI {
-			q.Titles = appendImportCandidate(q.Titles, title)
-		}
-		if q.TmdbID == result.TmdbID {
-			q.Titles = appendImportCandidate(q.Titles, result.Title)
-		}
-		candidate := domain.TmdbSearchResult{TmdbID: result.TmdbID, MediaType: "tv", MetadataSource: result.MetadataSource, Title: result.Title, OriginalTitle: result.OriginalTitle, Year: result.Year}
-		seasonKnown := false
-		for _, season := range attempt.value.Seasons {
-			seasonKnown = seasonKnown || season == parsed.Season
-		}
-		if q.Year != 0 || q.fileYear != 0 || q.SeasonYear != 0 || q.rangeStart != 0 || shareCandidateTitleScore(q, candidate, nil) == 0 {
-			detail, err := s.shareTVDetail(ctx, result.TmdbID)
-			if err != nil {
-				return nil, err
-			}
-			q, err = s.enrichShareYearEvidence(ctx, q, []domain.TmdbSearchResult{candidate})
-			if err != nil {
-				return nil, err
-			}
-			var aliases []string
-			if shareCandidateTitleScore(q, candidate, nil) == 0 {
-				aliases, err = s.shareAliases(ctx, "tv", result.TmdbID)
-				if err != nil {
-					return nil, err
-				}
-			}
-			if mapped, ok := shareSeasonEvidence(q, candidate, detail, aliases); ok {
-				result.SeasonNumber = mapped
-			} else if !shareCandidateYearMatches(q, candidate) || seasonKnown || shareCandidateTitleScore(q, candidate, aliases) == 0 {
-				result.Success = false
-				result.Message = "作品已找到，但季号和该季播出年份未通过核验，请手动核对"
-				result.FailureReason = result.Message
-			}
+		if err := s.verifyEpisodeSeason(ctx, result, filename, forcedType, parsed.Season, seasonKnown); err != nil {
+			return nil, err
 		}
 	}
 	result.Quality, result.Source, result.Codec = parsed.Quality, parsed.Source, parsed.Codec
-	if result.MediaType == "tv" && parsed.Episode > 0 {
-		found := false
-		for _, season := range attempt.value.Seasons {
-			found = found || season == parsed.Season
-		}
-		if !found && result.Success {
-			result.Message += fmt.Sprintf("；作品已识别，季信息待核对（S%02d）", parsed.Season)
-		}
+	if result.MediaType == "tv" && parsed.Episode > 0 && !seasonKnown && result.Success {
+		result.Message += fmt.Sprintf("；作品已识别，季信息待核对（S%02d）", parsed.Season)
 	}
 	if result.MediaType == "tv" && hasShareZeroEpisode(parsed) {
-		message := shareSpecialEpisodeSkipReason
-		if !result.Success && result.Message != "" {
-			message += "；" + result.Message
-		}
-		result.Success = false
-		result.SeasonNumber, result.EpisodeNumber = parsed.Season, parsed.Episode
-		result.Message, result.FailureReason = message, message
+		markSpecialEpisodeSkipped(result, parsed)
 	}
 	if reused {
 		logger.Debugf("[ShareIdentify] 作品身份复用 | file=%q | title=%q | media_type=%s | tmdb_id=%d | season=%d | episode=%d | success=%v", filename, result.Title, result.MediaType, result.TmdbID, result.SeasonNumber, result.EpisodeNumber, result.Success)
 	}
 	return result, nil
+}
+
+// awaitShareWork 首个请求者执行 resolve，其余请求者等待其结果；失败或未识别成功的结果不在本轮缓存。
+func (s *TmdbService) awaitShareWork(ctx context.Context, round *recognitionRound, key string, resolve func() (*dao.ShareWorkIdentity, error)) (*shareWorkAttempt, bool, error) {
+	round.mu.Lock()
+	attempt := round.works[key]
+	reused := attempt != nil
+	if !reused {
+		attempt = &shareWorkAttempt{done: make(chan struct{})}
+		round.works[key] = attempt
+	}
+	round.mu.Unlock()
+	if !reused {
+		// 无论取消或上层恢复异常，等待相同作品的协程均可退出。
+		func() {
+			defer close(attempt.done)
+			attempt.value, attempt.err = resolve()
+			if attempt.err != nil || attempt.value != nil && attempt.value.Result != nil && !attempt.value.Result.Success {
+				round.mu.Lock()
+				delete(round.works, key)
+				round.mu.Unlock()
+			}
+		}()
+		return attempt, false, attempt.err
+	}
+	observeShareMetric(ctx, "work_round_hit", 0)
+	select {
+	case <-ctx.Done():
+		return nil, true, ctx.Err()
+	case <-attempt.done:
+		return attempt, true, attempt.err
+	}
+}
+
+func containsSeason(seasons []int, season int) bool {
+	for _, known := range seasons {
+		if known == season {
+			return true
+		}
+	}
+	return false
+}
+
+// verifyEpisodeSeason 复用作品身份时核验本文件的季号：能映射具名季则采用映射，
+// 否则年份不符、季已知或标题对不上时判为需人工核对。
+func (s *TmdbService) verifyEpisodeSeason(ctx context.Context, result *domain.TmdbIdentifyResult, filename, forcedType string, season int, seasonKnown bool) error {
+	q := s.analyzeShareQuery(filename, forcedType)
+	for _, title := range result.QueryAfterAI {
+		q.Titles = appendImportCandidate(q.Titles, title)
+	}
+	if q.TmdbID == result.TmdbID {
+		q.Titles = appendImportCandidate(q.Titles, result.Title)
+	}
+	candidate := domain.TmdbSearchResult{TmdbID: result.TmdbID, MediaType: "tv", MetadataSource: result.MetadataSource, Title: result.Title, OriginalTitle: result.OriginalTitle, Year: result.Year}
+	if !needsSeasonVerification(q, candidate) {
+		return nil
+	}
+	detail, err := s.shareTVDetail(ctx, result.TmdbID)
+	if err != nil {
+		return err
+	}
+	if q, err = s.enrichShareYearEvidence(ctx, q, []domain.TmdbSearchResult{candidate}); err != nil {
+		return err
+	}
+	var aliases []string
+	if shareCandidateTitleScore(q, candidate, nil) == 0 {
+		if aliases, err = s.shareAliases(ctx, "tv", result.TmdbID); err != nil {
+			return err
+		}
+	}
+	if mapped, ok := shareSeasonEvidence(q, candidate, detail, aliases); ok {
+		result.SeasonNumber = mapped
+		return nil
+	}
+	if !shareCandidateYearMatches(q, candidate) || seasonKnown || shareCandidateTitleScore(q, candidate, aliases) == 0 {
+		result.Success = false
+		result.Message = "作品已找到，但季号和该季播出年份未通过核验，请手动核对"
+		result.FailureReason = result.Message
+	}
+	return nil
+}
+
+// needsSeasonVerification 文件带年份证据或标题不能直接对上作品时才需要读取剧集详情核验季号。
+func needsSeasonVerification(q ShareMediaQuery, candidate domain.TmdbSearchResult) bool {
+	return q.Year != 0 || q.fileYear != 0 || q.SeasonYear != 0 || q.rangeStart != 0 || shareCandidateTitleScore(q, candidate, nil) == 0
+}
+
+// markSpecialEpisodeSkipped 特别篇（第 0 集）不自动识别，保留原失败原因供参考。
+func markSpecialEpisodeSkipped(result *domain.TmdbIdentifyResult, parsed *ParsedFilename) {
+	message := shareSpecialEpisodeSkipReason
+	if !result.Success && result.Message != "" {
+		message += "；" + result.Message
+	}
+	result.Success = false
+	result.SeasonNumber, result.EpisodeNumber = parsed.Season, parsed.Episode
+	result.Message, result.FailureReason = message, message
 }
 
 func (s *TmdbService) resolveShareWork(ctx context.Context, filename, source, forcedType, key string, bypass bool) (*dao.ShareWorkIdentity, error) {
