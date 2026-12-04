@@ -140,12 +140,7 @@ func cleanShareTitles(name string) ([]string, int) {
 func AnalyzeShareFilename(filename string) ShareMediaQuery {
 	filename = contextualShareTVInput(filename, "")
 	segments := strings.Split(strings.ReplaceAll(filename, "\\", "/"), "/")
-	name := segments[len(segments)-1]
-	ext := strings.ToLower(path.Ext(name))
-	switch ext {
-	case ".iso", ".mkv", ".mp4", ".m2ts", ".ts", ".avi":
-		name = strings.TrimSuffix(name, path.Ext(name))
-	}
+	name := trimShareMediaExt(segments[len(segments)-1])
 	q := ShareMediaQuery{Titles: []string{}, MediaType: "unknown", Complex: strings.ContainsAny(name, "[]【】") || len([]rune(name)) > 80, Container: shareContainerName(name)}
 	if q.Container {
 		return q
@@ -159,61 +154,103 @@ func AnalyzeShareFilename(filename string) ShareMediaQuery {
 		q.Titles, q.Year = cleanShareTitles(title)
 		q.MediaType = "tv"
 	}
-	for i := len(segments) - 1; i >= 0 && i >= len(segments)-3; i-- {
-		if shareSeriesRE.MatchString(segments[i]) {
-			q.MediaType = "tv"
-		}
+	if hasShareSeriesAncestor(segments) {
+		q.MediaType = "tv"
 	}
 	// 剧集分碟以及Season目录优先使用最近的剧集目录名称和首播年份。
 	if q.MediaType == "tv" && (shareDiscRE.MatchString(name) || shareSeriesRE.MatchString(name)) && len(segments) > 1 {
-		for i := len(segments) - 2; i >= 0 && i >= len(segments)-3; i-- {
-			if shareContainerName(segments[i]) {
-				continue
-			}
-			titles, year := cleanShareTitles(segments[i])
-			if len(titles) > 0 {
-				q.Titles = titles
-				if year > 0 {
-					q.Year = year
-					q.YearFromDirectory = true
-					q.YearSource = "season_directory"
-					if _, isSeason := shareContextSeason(segments[i]); !isSeason && !shareDiscRE.MatchString(segments[i]) {
-						q.YearSource = "work_directory"
-					}
-					if fileYear > 0 && fileYear != year {
-						q.SeasonYear = fileYear
-					}
-				}
-				break
-			}
-		}
+		applyNearestSeriesDirectory(&q, segments, fileYear)
 	}
 	// 季目录年份可能只是该季首播年份；向上查找带年份的作品目录作为整剧年份。
 	if q.MediaType == "tv" && q.YearSource == "season_directory" {
-		for i := len(segments) - 3; i >= 0; i-- {
-			titles, year := cleanShareTitles(segments[i])
-			matches := false
-			for _, title := range titles {
-				for _, queryTitle := range q.Titles {
-					matches = matches || canonicalShareTitle(title) == canonicalShareTitle(queryTitle)
-				}
-			}
-			if year > 0 && matches {
-				if year != q.Year {
-					q.SeasonYear = q.Year
-					q.Year = year
-				}
-				q.YearFromDirectory = true
-				q.YearSource = "work_directory"
-				break
-			}
-		}
+		applyWorkDirectoryYear(&q, segments)
 	}
 	if q.Year > 0 && q.YearSource == "" {
 		q.YearSource = "filename"
 	}
 	applyShareYearEvidence(&q, filename)
 	return q
+}
+
+// shareMediaExts 是识别前需去掉的媒体扩展名。
+var shareMediaExts = map[string]bool{".iso": true, ".mkv": true, ".mp4": true, ".m2ts": true, ".ts": true, ".avi": true}
+
+func trimShareMediaExt(name string) string {
+	if shareMediaExts[strings.ToLower(path.Ext(name))] {
+		return strings.TrimSuffix(name, path.Ext(name))
+	}
+	return name
+}
+
+// hasShareSeriesAncestor 判断文件本身或最近两级目录是否为剧集/季目录。
+func hasShareSeriesAncestor(segments []string) bool {
+	for i := len(segments) - 1; i >= 0 && i >= len(segments)-3; i-- {
+		if shareSeriesRE.MatchString(segments[i]) {
+			return true
+		}
+	}
+	return false
+}
+
+// applyNearestSeriesDirectory 采用最近一个非合集目录的标题；目录带年份时记录年份来源，
+// 文件名年份不同则视为该季年份。
+func applyNearestSeriesDirectory(q *ShareMediaQuery, segments []string, fileYear int) {
+	for i := len(segments) - 2; i >= 0 && i >= len(segments)-3; i-- {
+		if shareContainerName(segments[i]) {
+			continue
+		}
+		titles, year := cleanShareTitles(segments[i])
+		if len(titles) == 0 {
+			continue
+		}
+		q.Titles = titles
+		if year > 0 {
+			q.Year = year
+			q.YearFromDirectory = true
+			q.YearSource = directoryYearSource(segments[i])
+			if fileYear > 0 && fileYear != year {
+				q.SeasonYear = fileYear
+			}
+		}
+		return
+	}
+}
+
+// directoryYearSource 季目录或分碟目录的年份视为季年份，其余视为作品年份。
+func directoryYearSource(segment string) string {
+	if _, isSeason := shareContextSeason(segment); isSeason || shareDiscRE.MatchString(segment) {
+		return "season_directory"
+	}
+	return "work_directory"
+}
+
+// applyWorkDirectoryYear 向上查找与查询标题相同且带年份的作品目录，用其年份作为整剧年份。
+func applyWorkDirectoryYear(q *ShareMediaQuery, segments []string) {
+	for i := len(segments) - 3; i >= 0; i-- {
+		titles, year := cleanShareTitles(segments[i])
+		if year <= 0 || !sameCanonicalTitle(titles, q.Titles) {
+			continue
+		}
+		if year != q.Year {
+			q.SeasonYear = q.Year
+			q.Year = year
+		}
+		q.YearFromDirectory = true
+		q.YearSource = "work_directory"
+		return
+	}
+}
+
+// sameCanonicalTitle 判断两组标题中是否存在规范化后相同的一对。
+func sameCanonicalTitle(titles, others []string) bool {
+	for _, title := range titles {
+		for _, other := range others {
+			if canonicalShareTitle(title) == canonicalShareTitle(other) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // SetAIRecognitionService 在装配阶段注入AI辅助服务。
