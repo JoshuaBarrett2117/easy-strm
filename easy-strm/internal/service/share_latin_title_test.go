@@ -26,6 +26,13 @@ type latinShow struct {
 	seasons map[int][3]string
 	// queries: 能搜到该剧的查询词
 	queries []string
+	// episodes: 季号 → 集目录（可选，季详情接口返回）
+	episodes map[int][]mockEpisode
+}
+
+type mockEpisode struct {
+	n         int
+	name, air string
 }
 
 func latinTitleService(t *testing.T, shows []latinShow) *TmdbService {
@@ -85,7 +92,11 @@ func latinTitleService(t *testing.T, shows []latinShow) *TmdbService {
 				var n int
 				fmt.Sscan(strings.TrimPrefix(r.URL.Path, base+"/season/"), &n)
 				if s, ok := show.seasons[n]; ok {
-					json.NewEncoder(w).Encode(map[string]any{"season_number": n, "name": s[0], "air_date": s[1]})
+					episodes := []any{}
+					for _, ep := range show.episodes[n] {
+						episodes = append(episodes, map[string]any{"episode_number": ep.n, "name": ep.name, "air_date": ep.air})
+					}
+					json.NewEncoder(w).Encode(map[string]any{"season_number": n, "name": s[0], "air_date": s[1], "episodes": episodes})
 					return
 				}
 			}

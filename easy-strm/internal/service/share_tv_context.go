@@ -114,19 +114,22 @@ func contextualShareTVInput(filename, forcedType string) string {
 	name := strings.TrimSuffix(base, ext)
 	episode := 0
 	explicitSxe := false
+	// 只有“第0集/第0话”这种明确写法才把 0 当集号（第 0 集按季目录的季号处理），裸数字 0 不算。
+	explicitZero := false
 	if m := shareOnlyEpisode.FindStringSubmatch(name); m != nil {
 		value := m[1]
 		if value == "" {
 			value = m[2]
 		}
 		episode, _ = strconv.Atoi(value)
+		explicitZero = m[1] != "" && episode == 0
 	}
 	if m := shareOnlySxe.FindStringSubmatch(name); m != nil {
 		explicitSxe = true
 		season, _ = strconv.Atoi(m[1])
 		episode, _ = strconv.Atoi(m[2])
 	}
-	if episode > 0 || explicitSxe {
+	if episode > 0 || explicitSxe || explicitZero {
 		return path.Join(path.Dir(normalized), fmtShareEpisode(title, season, episode)+ext)
 	}
 	// 仅拆分明确的画质后缀，避免把任意连续数字截成集号。

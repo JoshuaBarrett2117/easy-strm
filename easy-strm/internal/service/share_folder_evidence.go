@@ -44,11 +44,11 @@ func shareShowFolder(filename string) (string, int, bool) {
 //  1. 用“中文名 (年份)”剧集目录检索，标题（含官方别名/译名）完全一致且首播年 ±1 的作品必须唯一；
 //  2. 文件明确的季、集必须在该作品中存在；
 //  3. 文件名自身的片名必须与该作品一致（完全一致、去掉季标记后一致，或拉丁文片名的小拼写差异），
-//     防止目录放错（如“尼尔：机械纪元 (2023)”目录里实际是 Gleipnir）时按目录误认。
+//     S00 特别篇改为：文件名关键词在第 0 季中只命中一个特别篇且编号一致；防止目录放错（如“尼尔：机械纪元 (2023)”目录里实际是 Gleipnir）时按目录误认。
 //
 // 任一条件不满足都返回 nil，保持“不确定就不识别”。
 func (s *TmdbService) selectShareFolderCandidate(ctx context.Context, q ShareMediaQuery, filename string) (*domain.TmdbSearchResult, error) {
-	if q.MediaType != "tv" || q.Season < 1 || q.episode < 1 {
+	if q.MediaType != "tv" || q.Season < 0 || q.episode < 1 {
 		return nil, nil
 	}
 	folder, year, ok := shareShowFolder(filename)
@@ -102,7 +102,18 @@ func (s *TmdbService) selectShareFolderCandidate(ctx context.Context, q ShareMed
 		logger.Debugf("[ShareIdentify] 目录证据兜底未采用：季集不存在 | file=%q | tmdb_id=%d | season=%d | episode=%d", filename, best.TmdbID, q.Season, q.episode)
 		return nil, nil
 	}
-	if !shareOwnTitlesConsistent(q, folder, names[best.TmdbID]) {
+	if q.Season == 0 {
+		// S00Exx 特别篇的文件名片名常是“Mini”“Vol 01”“SP”，改用更严格的证据：
+		// 文件名关键词在该作品第 0 季里只命中一个特别篇，且编号与文件一致。
+		matched, err := s.shareSpecialKeywordMatch(ctx, best.TmdbID, filename, q.episode, append([]string{folder}, names[best.TmdbID]...))
+		if err != nil {
+			return nil, err
+		}
+		if !matched {
+			logger.Debugf("[ShareIdentify] 目录证据兜底未采用：特别篇没有唯一关键词匹配 | file=%q | tmdb_id=%d | episode=%d", filename, best.TmdbID, q.episode)
+			return nil, nil
+		}
+	} else if !shareOwnTitlesConsistent(q, folder, names[best.TmdbID]) {
 		logger.Debugf("[ShareIdentify] 目录证据兜底未采用：文件名片名与目录作品不一致 | file=%q | tmdb_id=%d | own=%q", filename, best.TmdbID, q.ownTitles)
 		return nil, nil
 	}

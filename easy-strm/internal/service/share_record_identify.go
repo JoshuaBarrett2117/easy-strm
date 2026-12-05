@@ -518,11 +518,7 @@ func (s *ShareRecordService) identifyOne(ctx context.Context, m domain.ShareMedi
 	if !r.Success {
 		return false, s.dao.Identify(ctx, m, "failed", r, r.Message)
 	}
-	parsed := s.tmdb.ParseFilename(m.FileName)
-	if r.EpisodeNumber > 0 {
-		parsed.Season, parsed.Episode = r.SeasonNumber, r.EpisodeNumber
-	}
-	episodes, episodeErr := normalizeShareEpisodes(r.MediaType, nil, parsed.Season, parsed.Episode, parsed.Episodes...)
+	episodes, episodeErr := shareIdentifiedEpisodes(r, s.tmdb.ParseFilename(m.FileName))
 	if episodeErr != nil {
 		return false, s.dao.Identify(ctx, m, "failed", r, episodeErr.Error())
 	}
@@ -532,6 +528,18 @@ func (s *ShareRecordService) identifyOne(ctx context.Context, m domain.ShareMedi
 	}
 	logger.WithContext(ctx, "share_identify").Log(logger.DEBUG, "元数据识别结果", logger.Fields{"file": m.FileName, "success": r.Success, "media_type": r.MediaType, "tmdb_id": r.TmdbID, "title": r.Title, "year": r.Year, "episodes": len(episodes)}, nil)
 	return true, s.dao.Identify(ctx, m, "identified", r, "", episodes...)
+}
+
+// shareIdentifiedEpisodes 自动识别成功后要保存的季集：识别结果给出集号时以它为准；
+// SxxE00 已在识别阶段唯一对应到特别篇 S00Eyy 时，文件名里的第 0 集不再参与保存。
+func shareIdentifiedEpisodes(r *domain.TmdbIdentifyResult, parsed *ParsedFilename) ([]domain.ShareEpisode, error) {
+	if r.EpisodeNumber > 0 {
+		if hasShareZeroEpisode(parsed) {
+			parsed.Episodes = nil
+		}
+		parsed.Season, parsed.Episode = r.SeasonNumber, r.EpisodeNumber
+	}
+	return normalizeShareEpisodes(r.MediaType, nil, parsed.Season, parsed.Episode, parsed.Episodes...)
 }
 
 func normalizeShareEpisodes(mediaType string, explicit []domain.ShareEpisode, season, episode int, more ...int) ([]domain.ShareEpisode, error) {

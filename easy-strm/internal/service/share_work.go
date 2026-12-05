@@ -139,7 +139,11 @@ func (s *TmdbService) identifyShareWithAssist(ctx context.Context, filename, sou
 		result.Message += fmt.Sprintf("；作品已识别，季信息待核对（S%02d）", parsed.Season)
 	}
 	if result.MediaType == "tv" && hasShareZeroEpisode(parsed) {
-		markSpecialEpisodeSkipped(result, parsed)
+		if !result.Success {
+			markSpecialEpisodeSkipped(result, parsed)
+		} else if err := s.resolveShareZeroEpisode(ctx, result, filename, parsed); err != nil {
+			return nil, err
+		}
 	}
 	if reused {
 		logger.Debugf("[ShareIdentify] 作品身份复用 | file=%q | title=%q | media_type=%s | tmdb_id=%d | season=%d | episode=%d | success=%v", filename, result.Title, result.MediaType, result.TmdbID, result.SeasonNumber, result.EpisodeNumber, result.Success)
@@ -236,6 +240,24 @@ func (s *TmdbService) verifyEpisodeSeason(ctx context.Context, result *domain.Tm
 		return nil
 	}
 	if !shareCandidateYearMatches(q, candidate) || seasonKnown || shareCandidateTitleScore(q, candidate, aliases) == 0 {
+		if season == 0 && q.episode > 0 && result.MetadataProvider == "" {
+			// S00Exx 特别篇的播出年份常与作品目录年份不同：文件名关键词在第 0 季只命中一个特别篇且编号一致时采用。
+			exclude := aliases
+			if exclude == nil {
+				if exclude, err = s.shareAliases(ctx, "tv", result.TmdbID); err != nil {
+					return err
+				}
+			}
+			matched, err := s.shareSpecialKeywordMatch(ctx, result.TmdbID, filename, q.episode, append([]string{result.Title, result.OriginalTitle}, exclude...))
+			if err != nil {
+				return err
+			}
+			if matched {
+				result.Message += fmt.Sprintf("；特别篇 S00E%02d 由文件名关键词唯一匹配", q.episode)
+				logger.Debugf("[ShareIdentify] 特别篇关键词唯一匹配，跳过季年份核验 | file=%q | tmdb_id=%d | episode=%d", filename, result.TmdbID, q.episode)
+				return nil
+			}
+		}
 		result.Success = false
 		result.Message = "作品已找到，但季号和该季播出年份未通过核验，请手动核对"
 		result.FailureReason = result.Message

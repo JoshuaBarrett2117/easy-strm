@@ -317,7 +317,12 @@ func TestRound2SpecialSkipIdentificationAndCache(t *testing.T) {
 				if strings.Contains(name, "S00") {
 					season = 0
 				}
-				if result.Success || result.SeasonNumber != season || result.EpisodeNumber != 0 || !strings.HasPrefix(result.FailureReason, "特辑跳过") || result.Title == "" || result.TmdbID != 1920 {
+				// 单个 SxxE00 改为尝试对应特别篇，对应不上时“第0集待核对”并写明原因；S00E00 与 E00E01 仍按特辑跳过。
+				prefix := "特辑跳过"
+				if season == 1 && !strings.Contains(name, "E00E") {
+					prefix = "第0集待核对"
+				}
+				if result.Success || result.SeasonNumber != season || result.EpisodeNumber != 0 || !strings.HasPrefix(result.FailureReason, prefix) || result.Title == "" || result.TmdbID != 1920 {
 					t.Fatalf("explicit zero not safely skipped: %+v", result)
 				}
 			} else if !result.Success || result.EpisodeNumber != 1 {
@@ -498,7 +503,7 @@ func (prefix round2PrefixArgument) Match(value driver.Value) bool {
 // TestRound2SpecialSkipPersistenceHandoff 使用隔离 SQL mock 验证零集只保存失败原因，不关联剧集实体。
 func TestRound2SpecialSkipPersistenceHandoff(t *testing.T) {
 	for _, test := range []struct{ filename, reason string }{
-		{"Twin.Peaks.S01E00.1990.mkv", "特辑跳过"},
+		{"Twin.Peaks.S01E00.1990.mkv", "第0集待核对"},
 		{"Twin.Peaks.S01E00E01.1990.mkv", "特辑跳过"},
 		{"Twin.Peaks.1990.mkv", "缺少季集信息"},
 	} {
@@ -560,7 +565,7 @@ func TestRound2SpecialSkipColdAndRedis(t *testing.T) {
 		}
 		if episode == "00" {
 			data, err := json.Marshal(result)
-			if err != nil || !strings.Contains(string(data), `"episode_number":0`) || !strings.HasPrefix(result.FailureReason, "特辑跳过") {
+			if err != nil || !strings.Contains(string(data), `"episode_number":0`) || !strings.HasPrefix(result.FailureReason, "第0集待核对") {
 				t.Fatalf("json=%s err=%v", data, err)
 			}
 		}
