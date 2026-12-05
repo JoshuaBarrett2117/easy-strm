@@ -176,10 +176,11 @@ func (s *AIRecognitionService) request(ctx context.Context, cfg domain.AIRecogni
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		detail := aiErrorDetail(resp.Body, cfg.APIKey)
 		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 && resp.StatusCode <= 599 {
-			return &aiTransientError{message: fmt.Sprintf("AI端点返回HTTP %d", resp.StatusCode)}
+			return &aiTransientError{message: fmt.Sprintf("AI端点返回HTTP %d%s", resp.StatusCode, detail)}
 		}
-		return fmt.Errorf("AI端点返回HTTP %d", resp.StatusCode)
+		return fmt.Errorf("AI端点返回HTTP %d%s", resp.StatusCode, detail)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 1024*1024+1))
 	if err != nil {
@@ -341,4 +342,48 @@ func (s *AIRecognitionService) Test(ctx context.Context, draft domain.AIRecognit
 		return nil, fmt.Errorf("请输入测试文件名")
 	}
 	return s.infer(ctx, cfg, filename, "connection_test")
+}
+
+// aiErrorDetail 读取端点错误响应里的 error.message（OpenAI 兼容格式），截断并脱敏后附在错误提示后，
+// 便于用户判断是模型名、参数还是密钥问题；无法解析时返回空串，不回显原始响应体。
+func aiErrorDetail(body io.Reader, apiKey string) string {
+	data, err := io.ReadAll(io.LimitReader(body, 16*1024))
+	if err != nil || len(data) == 0 {
+		return ""
+	}
+	var payload struct {
+		Error   json.RawMessage `json:"error"`
+		Message string          `json:"message"`
+	}
+	if json.Unmarshal(data, &payload) != nil {
+		return ""
+	}
+	message := strings.TrimSpace(payload.Message)
+	if len(payload.Error) > 0 {
+		var nested struct {
+			Message string `json:"message"`
+			Code    any    `json:"code"`
+		}
+		var plain string
+		if json.Unmarshal(payload.Error, &nested) == nil && nested.Message != "" {
+			message = nested.Message
+			if code, ok := nested.Code.(string); ok && code != "" {
+				message += "（" + code + "）"
+			}
+		} else if json.Unmarshal(payload.Error, &plain) == nil && plain != "" {
+			message = plain
+		}
+	}
+	message = strings.Join(strings.Fields(message), " ")
+	if message == "" {
+		return ""
+	}
+	if apiKey != "" {
+		message = strings.ReplaceAll(message, apiKey, "***")
+	}
+	message = redactURLSecrets(message)
+	if runes := []rune(message); len(runes) > 200 {
+		message = string(runes[:200]) + "…"
+	}
+	return "：" + message
 }

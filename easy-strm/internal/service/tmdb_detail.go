@@ -55,7 +55,7 @@ func (s *TmdbService) getMovieDetailContext(ctx context.Context, tmdbID int) (ma
 	}
 	resp, err := s.doShareTMDBRequest(req)
 	if err != nil {
-		return nil, fmt.Errorf("TMDB API 请求失败: %v", err)
+		return nil, fmt.Errorf("TMDB API 请求失败: %s", redactErr(err))
 	}
 	defer resp.Body.Close()
 
@@ -101,7 +101,7 @@ func (s *TmdbService) getTVDetailContext(ctx context.Context, tmdbID int) (map[s
 	}
 	resp, err := s.doShareTMDBRequest(req)
 	if err != nil {
-		return nil, fmt.Errorf("TMDB API 请求失败: %v", err)
+		return nil, fmt.Errorf("TMDB API 请求失败: %s", redactErr(err))
 	}
 	defer resp.Body.Close()
 
@@ -141,7 +141,7 @@ func (s *TmdbService) getTVSeasonDetailContext(ctx context.Context, tmdbID, seas
 	}
 	resp, err := s.doShareTMDBRequest(req)
 	if err != nil {
-		return nil, fmt.Errorf("TMDB API 请求失败: %v", err)
+		return nil, fmt.Errorf("TMDB API 请求失败: %s", redactErr(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
@@ -172,7 +172,7 @@ func (s *TmdbService) GetTVEpisodeDetail(tmdbID, season, episode int) (map[strin
 
 	resp, err := s.httpClient.Get(apiURL)
 	if err != nil {
-		return nil, fmt.Errorf("TMDB API 请求失败: %v", err)
+		return nil, fmt.Errorf("TMDB API 请求失败: %s", redactErr(err))
 	}
 	defer resp.Body.Close()
 

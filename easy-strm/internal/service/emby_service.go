@@ -120,8 +120,8 @@ func (s *EmbyService) CheckConnection() (bool, *EmbySystemInfo, error) {
 	url := fmt.Sprintf("%s/emby/System/Info?api_key=%s", strings.TrimRight(embyURL, "/"), apiKey)
 	resp, err := s.doRequest("GET", url, nil)
 	if err != nil {
-		logger.Warnf("EmbyService[CheckConnection] 连接失败: %v", err)
-		return false, nil, fmt.Errorf("连接Emby服务器失败: %v", err)
+		logger.Warnf("EmbyService[CheckConnection] 连接失败: %s", redactErr(err))
+		return false, nil, fmt.Errorf("连接Emby服务器失败: %s", redactErr(err))
 	}
 	defer resp.Body.Close()
 
@@ -160,7 +160,7 @@ func (s *EmbyService) ListLibraries() ([]EmbyVirtualFolderInfo, error) {
 	url := fmt.Sprintf("%s/emby/Library/VirtualFolders?api_key=%s", strings.TrimRight(embyURL, "/"), apiKey)
 	resp, err := s.doRequest("GET", url, nil)
 	if err != nil {
-		return nil, fmt.Errorf("获取Emby媒体库列表失败: %v", err)
+		return nil, fmt.Errorf("获取Emby媒体库列表失败: %s", redactErr(err))
 	}
 	defer resp.Body.Close()
 
@@ -193,7 +193,7 @@ func (s *EmbyService) RefreshLibrary(libraryID string) (*EmbyLibraryRefreshResul
 	url := fmt.Sprintf("%s/emby/Items/%s/Refresh?api_key=%s", strings.TrimRight(embyURL, "/"), libraryID, apiKey)
 	resp, err := s.doRequest("POST", url, nil)
 	if err != nil {
-		errMsg := fmt.Sprintf("刷新Emby媒体库失败: %v", err)
+		errMsg := fmt.Sprintf("刷新Emby媒体库失败: %s", redactErr(err))
 		logger.Errorf("EmbyService[RefreshLibrary] %s", errMsg)
 		return &EmbyLibraryRefreshResult{Success: false, Message: errMsg}, nil
 	}
@@ -238,7 +238,7 @@ func (s *EmbyService) RefreshAll() ([]EmbyLibraryRefreshResult, error) {
 	url := fmt.Sprintf("%s/emby/Library/Refresh?api_key=%s", strings.TrimRight(embyURL, "/"), apiKey)
 	resp, err := s.doRequest("POST", url, nil)
 	if err != nil {
-		return nil, fmt.Errorf("刷新Emby所有媒体库失败: %v", err)
+		return nil, fmt.Errorf("刷新Emby所有媒体库失败: %s", redactErr(err))
 	}
 	defer resp.Body.Close()
 

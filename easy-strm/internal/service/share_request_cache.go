@@ -75,15 +75,24 @@ func (s *TmdbService) doShareTMDBRequest(req *http.Request) (*http.Response, err
 }
 
 func (s *TmdbService) shareAliases(ctx context.Context, kind string, id int) ([]string, error) {
+	detail, err := s.shareAliasDetail(ctx, kind, id)
+	if err != nil {
+		return nil, err
+	}
+	translations, err := s.shareTranslations(ctx, kind, id)
+	if err != nil {
+		return nil, err
+	}
+	return appendUniqueStrings(shareAliasTitles(detail), translations...), nil
+}
+
+// shareAliasDetail 返回 TMDB alternative_titles 原始响应（含每个别名的 type，如“第三季”），走识别缓存。
+func (s *TmdbService) shareAliasDetail(ctx context.Context, kind string, id int) (map[string]interface{}, error) {
 	cacheKind := kind + "_aliases"
 	if !bypassShareRecognitionCache(ctx) {
 		if detail, ok := s.loadDetailCache(cacheKind, id, 0, 0); ok {
 			observeShareMetric(ctx, "tmdb_alias_cache_hit", 0)
-			translations, err := s.shareTranslations(ctx, kind, id)
-			if err != nil {
-				return nil, err
-			}
-			return appendUniqueStrings(shareAliasTitles(detail), translations...), nil
+			return detail, nil
 		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/%s/%d/alternative_titles?api_key=%s", s.baseURL, kind, id, s.apiKey), nil)
@@ -103,12 +112,7 @@ func (s *TmdbService) shareAliases(ctx context.Context, kind string, id int) ([]
 		return nil, fmt.Errorf("解析TMDB别名失败")
 	}
 	s.saveDetailCache(cacheKind, id, 0, 0, detail)
-	aliases := shareAliasTitles(detail)
-	translations, err := s.shareTranslations(ctx, kind, id)
-	if err != nil {
-		return nil, err
-	}
-	return appendUniqueStrings(aliases, translations...), nil
+	return detail, nil
 }
 
 // shareTranslations 返回 TMDB 的地区译名；接口故障返回错误，避免把请求失败当作无译名。

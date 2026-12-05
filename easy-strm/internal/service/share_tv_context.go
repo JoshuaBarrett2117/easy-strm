@@ -173,6 +173,10 @@ func applyShareTVContext(q *ShareMediaQuery, filename string, p *ParsedFilename)
 		return
 	}
 	q.Season = p.Season
+	q.episode = p.Episode
+	if q.episode <= 0 && len(p.Episodes) > 0 {
+		q.episode = p.Episodes[0]
+	}
 	title, _, workYear, seasonYear, ok := shareTVDirectoryContext(filename, "tv")
 	if !ok {
 		return
@@ -227,7 +231,7 @@ func shareSeasonEvidence(q ShareMediaQuery, c domain.TmdbSearchResult, detail ma
 		if n > 0 && name != "" && !shareSeasonRE.MatchString(name) {
 			for _, title := range q.Titles {
 				for _, variant := range []string{name, c.Title + name, c.Title + "之" + name} {
-					if canonicalShareTitle(title) == canonicalShareTitle(variant) {
+					if canonicalShareTitle(title) == canonicalShareTitle(variant) && (q.Season < 1 || shareSeasonNameDistinctive(title, name, c)) {
 						named = true
 					}
 				}
@@ -291,6 +295,12 @@ func (s *TmdbService) selectShareTVCandidate(ctx context.Context, q ShareMediaQu
 	winner := primary
 	if winner.best == nil {
 		winner = alias
+	}
+	if winner.ambiguous && !q.Evidence.isAmbiguous() {
+		best, err := s.breakShareTVTie(ctx, q, q.filename, winner.tied)
+		if err != nil || best != nil {
+			return best, err
+		}
 	}
 	if winner.ambiguous {
 		q.Evidence.markAmbiguous()
@@ -403,14 +413,23 @@ type shareCandidateRanking struct {
 	best      *domain.TmdbSearchResult
 	score     int
 	ambiguous bool
+	// tied 为最高分的全部不同作品（含 best），供平局裁决使用。
+	tied []*domain.TmdbSearchResult
 }
 
 func (r *shareCandidateRanking) offer(candidate *domain.TmdbSearchResult, score int) {
 	switch {
 	case score > r.score:
 		r.best, r.score, r.ambiguous = candidate, score, false
+		r.tied = []*domain.TmdbSearchResult{candidate}
 	case score == r.score && r.best != nil && shareCandidateIdentity(*r.best) != shareCandidateIdentity(*candidate):
 		r.ambiguous = true
+		for _, existing := range r.tied {
+			if shareCandidateIdentity(*existing) == shareCandidateIdentity(*candidate) {
+				return
+			}
+		}
+		r.tied = append(r.tied, candidate)
 	}
 }
 
@@ -441,4 +460,18 @@ func (s *TmdbService) selectShareSeasonCandidate(ctx context.Context, q ShareMed
 		best = c
 	}
 	return best, nil
+}
+
+// shareSeasonNameDistinctive 判断季名能否作为“具名季”证据。TMDB 常把第 1 季命名为剧名本身
+// （摇曳百合 / 亚人），或只比剧名多出标点符号（摇曳百合♪♪、我们无法一起学习！）；这类季名
+// 与剧名规范化后相同，查询标题（通常就是剧名目录）命中它不能说明文件属于该季，否则会与文件
+// 明确的 SxxEyy 季号冲突而被误判为歧义。仅当查询标题逐字（忽略大小写和空白）带出了季名里
+// 区别于剧名的符号时，才仍视为具名季证据。
+func shareSeasonNameDistinctive(title, seasonName string, c domain.TmdbSearchResult) bool {
+	seasonKey := canonicalShareTitle(seasonName)
+	if seasonKey != canonicalShareTitle(c.Title) && seasonKey != canonicalShareTitle(c.OriginalTitle) {
+		return true
+	}
+	strict := func(v string) string { return strings.ToLower(strings.Join(strings.Fields(v), "")) }
+	return strict(title) == strict(seasonName) && strict(seasonName) != strict(c.Title) && strict(seasonName) != strict(c.OriginalTitle)
 }

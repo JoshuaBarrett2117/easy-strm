@@ -52,6 +52,7 @@ type shareWorkAttempt struct {
 // analyzeShareQuery 使用生效的通用季集规则；原盘和无集号目录继续使用分享标题清洗。
 func (s *TmdbService) analyzeShareQuery(filename, forcedType string) ShareMediaQuery {
 	q := AnalyzeShareFilename(filename)
+	q.filename = filename
 	if forcedType == "movie" {
 		name := path.Base(strings.ReplaceAll(filename, "\\", "/"))
 		q.Titles, q.Year = cleanShareTitles(strings.TrimSuffix(name, path.Ext(name)))
@@ -61,6 +62,7 @@ func (s *TmdbService) analyzeShareQuery(filename, forcedType string) ShareMediaQ
 		q.MediaType = "tv"
 		evidenceYear := q.Year
 		q.Titles, q.Year = cleanShareTitles(parsed.Title)
+		q.ownTitles = append([]string(nil), q.Titles...)
 		if q.rangeStart != 0 {
 			q.Year = evidenceYear
 		}
@@ -76,6 +78,7 @@ func (s *TmdbService) analyzeShareQuery(filename, forcedType string) ShareMediaQ
 	}
 	addShareMovieContext(&q, filename)
 	applyShareTVContext(&q, filename, parsed)
+	appendSeasonlessTitles(&q)
 	applyShareYearEvidence(&q, filename)
 	base := path.Base(strings.ReplaceAll(filename, "\\", "/"))
 	if q.MediaType == "tv" && shareOnlyEpisode.MatchString(strings.TrimSuffix(base, path.Ext(base))) {
@@ -195,7 +198,23 @@ func (s *TmdbService) verifyEpisodeSeason(ctx context.Context, result *domain.Tm
 	if q.TmdbID == result.TmdbID {
 		q.Titles = appendImportCandidate(q.Titles, result.Title)
 	}
+	// “中文名 (年份)”剧集目录与已识别作品的标题一致时，目录名同样是该文件的标题证据。
+	if folder, _, ok := shareShowFolder(filename); ok && (canonicalShareTitle(folder) == canonicalShareTitle(result.Title) || canonicalShareTitle(folder) == canonicalShareTitle(result.OriginalTitle)) {
+		q.Titles = appendImportCandidate(q.Titles, folder)
+	}
 	candidate := domain.TmdbSearchResult{TmdbID: result.TmdbID, MediaType: "tv", MetadataSource: result.MetadataSource, Title: result.Title, OriginalTitle: result.OriginalTitle, Year: result.Year}
+	if result.MetadataProvider == "" && q.TmdbID != result.TmdbID {
+		conflict, err := s.shareSeasonAliasConflict(ctx, q, candidate)
+		if err != nil {
+			return err
+		}
+		if conflict > 0 {
+			result.Success = false
+			result.Message = fmt.Sprintf("片名与作品第 %d 季的别名一致，但文件季号为 S%02d，季集对应不可信，请手动核对", conflict, q.Season)
+			result.FailureReason = result.Message
+			return nil
+		}
+	}
 	if !needsSeasonVerification(q, candidate) {
 		return nil
 	}

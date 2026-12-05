@@ -230,7 +230,7 @@ func (s *TmdbService) searchMovieTMDBContext(ctx context.Context, query string, 
 	resp, err := s.doShareTMDBRequest(req)
 	if err != nil {
 		logger.Errorf("TmdbService[SearchMovie] 请求失败: %v", err)
-		return nil, fmt.Errorf("TMDB API 请求失败: %v", err)
+		return nil, fmt.Errorf("TMDB API 请求失败: %s", redactErr(err))
 	}
 	defer resp.Body.Close()
 
@@ -334,7 +334,7 @@ func (s *TmdbService) searchTVContext(ctx context.Context, query string, year in
 	resp, err := s.doShareTMDBRequest(req)
 	if err != nil {
 		logger.Errorf("TmdbService[SearchTV] 请求失败: %v", err)
-		return nil, fmt.Errorf("TMDB API 请求失败: %v", err)
+		return nil, fmt.Errorf("TMDB API 请求失败: %s", redactErr(err))
 	}
 	defer resp.Body.Close()
 

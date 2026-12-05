@@ -27,10 +27,14 @@ var (
 
 // ShareMediaQuery 是原始路径派生的临时查询，绝不修改文件名或网盘数据。
 type ShareMediaQuery struct {
-	fileYear          int
-	rangeStart        int
-	rangeEnd          int
-	tvYears           map[string]shareTVYears
+	fileYear   int
+	rangeStart int
+	rangeEnd   int
+	tvYears    map[string]shareTVYears
+	// ownTitles 仅来自文件名本身（不含目录）的片名，episode 为文件明确的集号；供目录证据兜底核验使用。
+	ownTitles         []string
+	episode           int
+	filename          string
 	Season            int                       `json:"season,omitempty"`
 	YearFromDirectory bool                      `json:"year_from_directory"`
 	YearSource        string                    `json:"year_source,omitempty"`
@@ -479,6 +483,11 @@ func (s *TmdbService) identifyShareWithAssistUncached(ctx context.Context, filen
 	if err != nil {
 		return nil, err
 	}
+	if best == nil && shareFolderFallbackSource(source) {
+		if best, err = s.selectShareFolderCandidate(ctx, q, filename); err != nil {
+			return nil, err
+		}
+	}
 	ai := &shareAIAssist{service: s, filename: filename, forcedType: forcedType}
 	if best == nil {
 		if best, err = s.retryWithAIAssist(ctx, &q, result, ai, source); err != nil {
@@ -486,6 +495,20 @@ func (s *TmdbService) identifyShareWithAssistUncached(ctx context.Context, filen
 		}
 	}
 	result.AIUsed, result.AIScene = ai.used, ai.scene
+	if best != nil && best.MediaType == "tv" && best.MetadataProvider == "" {
+		conflict, err := s.shareSeasonAliasConflict(ctx, q, *best)
+		if err != nil {
+			return nil, err
+		}
+		if conflict > 0 {
+			logger.Debugf("[ShareIdentify] 片名是作品第 %d 季的专属别名，与文件季号 S%02d 不符，不自动识别 | file=%q | tmdb_id=%d", conflict, q.Season, filename, best.TmdbID)
+			result.MediaType = q.MediaType
+			result.Candidates = []domain.TmdbSearchResult{*best}
+			result.Message = fmt.Sprintf("片名与作品第 %d 季的别名一致，但文件季号为 S%02d，季集对应不可信，请手动核对", conflict, q.Season)
+			result.FailureReason = result.Message
+			return result, nil
+		}
+	}
 	if best == nil {
 		result.MediaType = q.MediaType
 		result.Candidates = q.Evidence.candidates
@@ -616,4 +639,10 @@ func applyMatchedShareResult(result *domain.TmdbIdentifyResult, best *domain.Tmd
 		result.Message += "（AI辅助）"
 		result.RecognitionMethod = "ai"
 	}
+}
+
+// shareFolderFallbackSource 目录证据兜底只检索 TMDB，仅在 TMDB 或自动来源下启用。
+func shareFolderFallbackSource(source string) bool {
+	source = normalizeMetadataSourcePolicy(source)
+	return source == domain.MetadataSourceTMDB || source == domain.MetadataSourceAuto
 }
