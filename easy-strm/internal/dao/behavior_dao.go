@@ -7,7 +7,10 @@ import (
 	"easy-strm/internal/domain"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
+
+	"github.com/lib/pq"
 )
 
 // BehaviorSession 在账号独占锁内访问检查点与索引，便于单元测试替换。
@@ -22,6 +25,10 @@ type BehaviorSession interface {
 	Put(context.Context, domain.BehaviorIndex) error
 	Delete(context.Context, string) error
 	LockPaths(context.Context, []string) (func(), error)
+	// Under 返回本账号登记在某个本地输出根之下（含根本身）的全部索引行，供全量生成后回填索引。
+	Under(context.Context, string) ([]domain.BehaviorIndex, error)
+	// PutBatch 批量登记回填的索引行：已存在的同身份行或被占用的路径一律保留原状（不覆盖），返回新增行数。
+	PutBatch(context.Context, []domain.BehaviorIndex) (int, error)
 }
 
 // BehaviorRepository 为不同cron定义取得同一账号的跨进程锁。
@@ -175,28 +182,77 @@ func (store *behaviorSession) Pending(ctx context.Context) ([]domain.BehaviorInd
 	return store.query(ctx, `SELECT `+behaviorColumns+` FROM t_strm_file_index WHERE cloud115_id=$1 AND pending_path<>'' LIMIT 20001`, store.cloudID)
 }
 
-// ErrBehaviorPathConflict 表示该 STRM 路径已被另一个 115 账号占用。
-// t_strm_file_index.strm_path 是全局唯一索引，而多个账号可以映射到同一个本地输出树，
-// 此时不能让整轮同步失败，应由调用方按「跳过」处理。
+// ErrBehaviorPathConflict 表示该 STRM 文件路径已被另一个 115 账号占用。
+// 文件行 strm_path 全局唯一（同一个 .strm 只能有一个归属账号）；目录行按 (账号, 路径) 唯一，
+// 多个账号映射到同一个本地输出树时共享目录不冲突（迁移 00009）。文件冲突由调用方按「跳过」处理。
 var ErrBehaviorPathConflict = errors.New("STRM路径已被其他115账号占用")
 
 func (store *behaviorSession) Put(ctx context.Context, item domain.BehaviorIndex) error {
 	if item.Path != "" {
-		var owner int
-		err := store.conn.QueryRowContext(ctx, `SELECT cloud115_id FROM t_strm_file_index WHERE strm_path=$1 LIMIT 1`, item.Path).Scan(&owner)
-		switch {
-		case err == nil && owner != store.cloudID:
-			return ErrBehaviorPathConflict
-		case err != nil && !errors.Is(err, sql.ErrNoRows):
-			return err
+		if !item.IsDir {
+			var owner int
+			err := store.conn.QueryRowContext(ctx, `SELECT cloud115_id FROM t_strm_file_index WHERE strm_path=$1 AND NOT is_dir AND cloud115_id<>$2 LIMIT 1`, item.Path, store.cloudID).Scan(&owner)
+			switch {
+			case err == nil:
+				return ErrBehaviorPathConflict
+			case !errors.Is(err, sql.ErrNoRows):
+				return err
+			}
 		}
 		// 同账号下该路径已被别的 file_id 占用（重命名/移动遗留），先清掉旧行再落新行。
-		if _, err := store.conn.ExecContext(ctx, `DELETE FROM t_strm_file_index WHERE cloud115_id=$1 AND strm_path=$2 AND file_id<>$3`, store.cloudID, item.Path, item.FileID); err != nil {
+		if _, err := store.conn.ExecContext(ctx, `DELETE FROM t_strm_file_index WHERE cloud115_id=$1 AND strm_path=$2 AND is_dir=$3 AND file_id<>$4`, store.cloudID, item.Path, item.IsDir, item.FileID); err != nil {
 			return err
 		}
 	}
 	_, err := store.conn.ExecContext(ctx, `INSERT INTO t_strm_file_index(`+behaviorColumns+`) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT(cloud115_id,file_id) DO UPDATE SET parent_id=EXCLUDED.parent_id,strm_path=EXCLUDED.strm_path,is_dir=EXCLUDED.is_dir,size=EXCLUDED.size,sha1=EXCLUDED.sha1,owned=EXCLUDED.owned,content_hash=EXCLUDED.content_hash,pending_path=EXCLUDED.pending_path,pending_content=EXCLUDED.pending_content,updated_at=CURRENT_TIMESTAMP`, store.cloudID, item.FileID, item.ParentID, item.Path, item.IsDir, item.Size, item.SHA1, item.Owned, item.ContentHash, item.PendingPath, item.PendingContent)
 	return err
+}
+
+// Under 只读本账号行；root 自身与其下全部路径（按目录分隔符前缀匹配，不会误中同名前缀的兄弟目录）。
+func (store *behaviorSession) Under(ctx context.Context, root string) ([]domain.BehaviorIndex, error) {
+	rows, err := store.conn.QueryContext(ctx, `SELECT `+behaviorColumns+` FROM t_strm_file_index WHERE cloud115_id=$1 AND (strm_path=$2 OR left(strm_path, length($2)+1)=$2||'/')`, store.cloudID, strings.TrimRight(root, "/"))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []domain.BehaviorIndex
+	for rows.Next() {
+		item, err := scanBehavior(rows)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+// behaviorBatchSize 回填每条 INSERT 携带的行数；用数组参数展开，避免 11×N 个占位符。
+const behaviorBatchSize = 500
+
+func (store *behaviorSession) PutBatch(ctx context.Context, items []domain.BehaviorIndex) (int, error) {
+	inserted := 0
+	for start := 0; start < len(items); start += behaviorBatchSize {
+		end := min(start+behaviorBatchSize, len(items))
+		chunk := items[start:end]
+		ids, parents, paths, sha1s, hashes := make([]string, len(chunk)), make([]string, len(chunk)), make([]string, len(chunk)), make([]string, len(chunk)), make([]string, len(chunk))
+		dirs, owned := make([]bool, len(chunk)), make([]bool, len(chunk))
+		sizes := make([]int64, len(chunk))
+		for index, item := range chunk {
+			ids[index], parents[index], paths[index], sha1s[index], hashes[index] = item.FileID, item.ParentID, item.Path, item.SHA1, item.ContentHash
+			dirs[index], owned[index], sizes[index] = item.IsDir, item.Owned, item.Size
+		}
+		result, err := store.conn.ExecContext(ctx, `INSERT INTO t_strm_file_index(cloud115_id,file_id,parent_id,strm_path,is_dir,size,sha1,owned,content_hash)
+SELECT $1, t.file_id, t.parent_id, t.strm_path, t.is_dir, t.size, t.sha1, t.owned, t.content_hash
+FROM unnest($2::text[], $3::text[], $4::text[], $5::boolean[], $6::bigint[], $7::text[], $8::boolean[], $9::text[]) AS t(file_id, parent_id, strm_path, is_dir, size, sha1, owned, content_hash)
+ON CONFLICT DO NOTHING`, store.cloudID, pq.Array(ids), pq.Array(parents), pq.Array(paths), pq.Array(dirs), pq.Array(sizes), pq.Array(sha1s), pq.Array(owned), pq.Array(hashes))
+		if err != nil {
+			return inserted, err
+		}
+		if affected, affectedErr := result.RowsAffected(); affectedErr == nil {
+			inserted += int(affected)
+		}
+	}
+	return inserted, nil
 }
 
 func (store *behaviorSession) Delete(ctx context.Context, id string) error {

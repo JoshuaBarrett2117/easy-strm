@@ -9,7 +9,7 @@
     <section class="mb-4 rounded-2xl border border-cyan-500/10 bg-gradient-to-br from-cyan-500/10 to-amber-400/10 p-4 lg:p-5">
       <h3 class="text-lg font-bold text-slate-800 dark:text-white">整理执行回执</h3>
       <p class="mt-2 text-sm leading-relaxed text-slate-500 dark:text-slate-400">
-        这里展示本轮整理的成功、跳过与失败明细；后续还能继续重试失败项、刷新 Emby 或生成 STRM。
+        这里展示本轮整理的成功、跳过与失败明细；后续还能继续重试失败项或刷新 Emby。115 整理成功后会自动为目标所在的 STRM 输出生成 STRM（约 1 分钟内），无需手动操作；“生成 STRM”按钮仍可手动补跑一次全量（保留）生成。
       </p>
     </section>
 

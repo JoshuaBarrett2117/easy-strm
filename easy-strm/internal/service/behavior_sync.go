@@ -55,12 +55,20 @@ func BehaviorGenerates(event domain.BehaviorEvent) bool {
 	}
 }
 
+// IsBehaviorVideoName 是否为增量同步会生成 STRM 的视频扩展名（整理后自动生成核对期望文件时复用）。
+func IsBehaviorVideoName(name string) bool { return behaviorVideo(name) }
+
 func behaviorVideo(name string) bool {
 	switch strings.ToLower(path.Ext(name)) {
 	case ".mp4", ".mkv", ".ts", ".avi", ".mov", ".wmv", ".flv", ".m2ts", ".mts", ".m2t", ".mpg", ".mpeg", ".m4v", ".webm", ".vob", ".iso", ".rm", ".rmvb", ".asf", ".3gp", ".divx":
 		return true
 	}
 	return false
+}
+
+// behaviorDebug 逐事件流程日志（DEBUG），不刷屏。
+func behaviorDebug(ctx context.Context, reason string, event domain.BehaviorEvent) {
+	logger.WithContext(ctx, "behavior_sync").Log(logger.DEBUG, reason, logger.Fields{"event_id": int64(event.ID), "file_id": event.FileID, "type": event.Type}, nil)
 }
 
 func behaviorLog(ctx context.Context, reason string, event domain.BehaviorEvent) {
@@ -144,6 +152,8 @@ type behaviorRun struct {
 	changed map[string]bool
 	work    int
 	skips   map[string]int
+	// listings 本轮目录枚举缓存（键 cid@offset），见 list。
+	listings map[string]BehaviorListing
 }
 
 // Run 在账号锁内按时间顺序处理整个选定批次；任何失败均不推进检查点。
@@ -264,7 +274,8 @@ func (run *behaviorRun) applyBatch(ctx context.Context, batch []domain.BehaviorE
 			return fmt.Errorf("事件%d: %w", event.ID, err)
 		}
 	}
-	if run.service.refresh == nil || len(batch) == 0 {
+	// 只有本批次真正改动了 STRM 才联动 Emby；无改动不读媒体库、不刷新。
+	if run.service.refresh == nil || len(run.changed) == 0 {
 		return nil
 	}
 	return run.service.refresh.RefreshBehaviorPaths(ctx, run.changedPaths())
@@ -278,11 +289,9 @@ func (run *behaviorRun) rootPaths() []string {
 	return paths
 }
 
-// changedPaths 返回需要刷新的目录：所有配置根目录加上本批次改动的目录，排序去重。
+// changedPaths 返回本批次改动过的 STRM 路径，排序去重（不再附带配置根目录，
+// 否则每轮都会把整个输出根交给 Emby 映射，产生“未映射”噪声或整库刷新）。
 func (run *behaviorRun) changedPaths() []string {
-	for _, root := range run.roots {
-		run.changed[root.LocalPath] = true
-	}
 	paths := make([]string, 0, len(run.changed))
 	for changed := range run.changed {
 		paths = append(paths, changed)
@@ -326,38 +335,15 @@ func (run *behaviorRun) handle(ctx context.Context, event domain.BehaviorEvent) 
 	run.stats.Matched++
 	node := BehaviorNode{ID: event.FileID, ParentID: event.ParentID, Name: event.Name, Size: event.Size, SHA1: event.SHA1, IsDir: event.Type == 17 || event.Type == 18}
 	if event.Type == 14 {
-		listing, err := run.service.remote.List(ctx, run.cookie, event.ParentID, 0)
+		child, found, err := run.findChild(ctx, event.ParentID, event.FileID)
 		if err != nil {
 			return err
-		}
-		found := false
-		for offset := 0; ; {
-			for _, child := range listing.Nodes {
-				if child.ID == event.FileID {
-					node = child
-					found = true
-					break
-				}
-			}
-			if found || offset+len(listing.Nodes) >= listing.Count {
-				break
-			}
-			if len(listing.Nodes) == 0 {
-				return fmt.Errorf("分享父目录分页未前进")
-			}
-			offset += len(listing.Nodes)
-			if err = run.budget(ctx); err != nil {
-				return err
-			}
-			listing, err = run.service.remote.List(ctx, run.cookie, event.ParentID, offset)
-			if err != nil {
-				return err
-			}
 		}
 		if !found {
 			run.skip(ctx, event, "分享顶层项目已不存在")
 			return nil
 		}
+		node = child
 	}
 	return run.generate(ctx, node, event, map[string]bool{}, 0)
 }
@@ -392,7 +378,7 @@ func (run *behaviorRun) locate(ctx context.Context, node BehaviorNode) (*behavio
 	if !validBehaviorID(node.ID) || !validBehaviorID(node.ParentID) || !safeBehaviorName(node.Name) {
 		return nil, nil, "", fmt.Errorf("文件身份或名称不安全")
 	}
-	listing, err := run.service.remote.List(ctx, run.cookie, node.ParentID, 0)
+	listing, err := run.list(ctx, node.ParentID, 0)
 	if err != nil {
 		return nil, nil, "", err
 	}
@@ -470,7 +456,7 @@ func (run *behaviorRun) generate(ctx context.Context, node BehaviorNode, event d
 		if err = run.budget(ctx); err != nil {
 			return err
 		}
-		listing, listErr := run.service.remote.List(ctx, run.cookie, node.ID, offset)
+		listing, listErr := run.list(ctx, node.ID, offset)
 		if listErr != nil {
 			return listErr
 		}

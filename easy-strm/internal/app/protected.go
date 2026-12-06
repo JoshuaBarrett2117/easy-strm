@@ -73,6 +73,8 @@ func SetupProtectedRoutes(r *gin.Engine, deps Deps) *service.EmbyProxyService {
 	organizeService := service.NewOrganizeService(mediaSourceService, tmdbService, renameService, fileOperationService, mediaCategoryDAO, cloud115DAO, systemConfigDAO, scrapeService, client, dao.GetGlobalRedisClient())
 	strmService := service.NewStrmService(strmConfigDAO, strmFileDAO, cronTaskDAO)
 	strmService.SetScheduler(sched.Cron())
+	// 整理成功（手动/自动/转存后整理）后自动为目标所在的 STRM 输出生成 STRM，不依赖整理结果弹窗按钮。
+	organizeService.SetPostOrganizeSuccessHook(sched.OrganizeSucceeded)
 	cronService := sched.Cron()
 	taskService := deps.Tasks
 	taskService.RecoverInterruptedTasks()

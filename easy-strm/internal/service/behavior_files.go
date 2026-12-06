@@ -45,9 +45,24 @@ func behaviorMovedContent(oldContent, cloudPath, relative string) string {
 	if err != nil {
 		return oldContent
 	}
-	query := parsed.Query()
-	query.Set("path", newCloudPath)
-	parsed.RawQuery = query.Encode()
+	// 只替换 path 参数、保持其余参数原顺序，使移动后的内容与全量/增量生成格式逐字一致（便于之后识别归属）。
+	parts := []string{}
+	for _, part := range strings.Split(parsed.RawQuery, "&") {
+		if part != "" {
+			parts = append(parts, part)
+		}
+	}
+	replaced := false
+	for index, part := range parts {
+		if part == "path" || strings.HasPrefix(part, "path=") {
+			parts[index] = "path=" + url.QueryEscape(newCloudPath)
+			replaced = true
+		}
+	}
+	if !replaced {
+		parts = append([]string{"path=" + url.QueryEscape(newCloudPath)}, parts...)
+	}
+	parsed.RawQuery = strings.Join(parts, "&")
 	return parsed.String() + "\n"
 }
 
@@ -189,12 +204,22 @@ func (run *behaviorRun) write(ctx context.Context, node BehaviorNode, root behav
 	if err != nil {
 		return err
 	}
+	cloudPath := path.Join(root.CloudPath, filepath.ToSlash(relative))
 	if exists {
 		if old == nil {
+			// 目标已有 STRM（例如全量生成写过、或新到达的文件早被其他途径生成）：只登记索引，绝不覆盖。
+			// 内容与本账号会写出的内容逐字相同时视为本账号产物，登记为已归属，后续改名/移动/删除才能跟随。
 			old = &domain.BehaviorIndex{CloudID: run.account, FileID: node.ID, ParentID: node.ParentID, Path: target, Size: node.Size, SHA1: node.SHA1}
 		}
+		if !old.Owned {
+			if sha1, ours := run.recognizeContent(content, cloudPath, node.SHA1); ours {
+				old.SHA1, old.Owned, old.ContentHash = sha1, true, behaviorHash(content)
+			}
+		}
 		if old.Owned && behaviorHash(content) != old.ContentHash {
-			return fmt.Errorf("已索引文件被外部修改，拒绝接管")
+			// 已登记文件被外部改写：保留文件和索引，不让单个文件卡住整轮检查点。
+			run.skip(ctx, domain.BehaviorEvent{FileID: node.ID}, "已索引文件被外部修改，保留原文件")
+			return nil
 		}
 		if err = run.store.Put(ctx, *old); err != nil {
 			return err
@@ -202,7 +227,6 @@ func (run *behaviorRun) write(ctx context.Context, node BehaviorNode, root behav
 		run.stats.Skipped++
 		return nil
 	}
-	cloudPath := path.Join(root.CloudPath, filepath.ToSlash(relative))
 	content = BuildCloud115StrmContent(run.service.serverURL(), cloudPath, node.SHA1, run.account)
 	item := domain.BehaviorIndex{CloudID: run.account, FileID: node.ID, ParentID: node.ParentID, Path: target, Size: node.Size, SHA1: node.SHA1, Owned: true, ContentHash: behaviorHash(content)}
 	if err = run.store.Put(ctx, item); err != nil {
@@ -214,6 +238,100 @@ func (run *behaviorRun) write(ctx context.Context, node BehaviorNode, root behav
 	run.stats.Generated++
 	run.changed[target] = true
 	return nil
+}
+
+// recognizeContent 判断已有 STRM 是否正是本账号会写出的内容：增量格式（SHA1 定位）或全量生成格式
+// （网盘全路径定位，含/不含末尾斜杠的服务地址），并带本账号 cloud115_id。返回应登记的 SHA1：
+// 全路径格式登记为空 SHA1，之后移动时按旧内容的扩展名重写路径，保持与全量生成一致的格式。
+func (run *behaviorRun) recognizeContent(content, cloudPath, sha1 string) (string, bool) {
+	server := run.service.serverURL()
+	if sha1 != "" && content == BuildCloud115StrmContent(server, cloudPath, sha1, run.account) {
+		return sha1, true
+	}
+	if content == BuildCloud115StrmContent(server, cloudPath, "", run.account) {
+		return "", true
+	}
+	planned := PlanCloud115Strm("", server, "", path.Dir(cloudPath), Cloud115StrmFile{Filename: path.Base(cloudPath), Sha1: cloudPath, Account: run.account})
+	if content == planned.Content {
+		return "", true
+	}
+	return "", false
+}
+
+// list 带本轮缓存的目录枚举：同一批次内多条事件常落在同一目录（整理会连续产生建目录/改名/移动），
+// 本轮只读 115、不改动网盘，缓存结果与逐次读取等价，可显著减少 1 次/秒限流下的请求数。
+func (run *behaviorRun) list(ctx context.Context, cid string, offset int) (BehaviorListing, error) {
+	key := fmt.Sprintf("%s@%d", cid, offset)
+	if cached, ok := run.listings[key]; ok {
+		return cached, nil
+	}
+	listing, err := run.service.remote.List(ctx, run.cookie, cid, offset)
+	if err != nil {
+		return listing, err
+	}
+	if run.listings == nil {
+		run.listings = map[string]BehaviorListing{}
+	}
+	run.listings[key] = listing
+	return listing, nil
+}
+
+// findChild 在父目录（分页）中找出指定身份的子项；返回 false 表示该子项已不在此目录（之后又被移走或删除）。
+func (run *behaviorRun) findChild(ctx context.Context, parentID, fileID string) (BehaviorNode, bool, error) {
+	for offset := 0; ; {
+		listing, err := run.list(ctx, parentID, offset)
+		if err != nil {
+			return BehaviorNode{}, false, err
+		}
+		for _, child := range listing.Nodes {
+			if child.ID == fileID {
+				return child, true, nil
+			}
+		}
+		offset += len(listing.Nodes)
+		if offset >= listing.Count {
+			return BehaviorNode{}, false, nil
+		}
+		if len(listing.Nodes) == 0 {
+			return BehaviorNode{}, false, fmt.Errorf("父目录分页未前进")
+		}
+		if err = run.budget(ctx); err != nil {
+			return BehaviorNode{}, false, err
+		}
+	}
+}
+
+// arrive 处理没有旧索引的移动/改名事件：等同于“新到达”。目标不在本配置子树内直接跳过；
+// 在子树内则取回真实子项（确定文件/目录、SHA1、大小）后走 generate：文件写 STRM，目录逐级登记并递归生成。
+// 目标处已有 STRM 时只登记不覆盖（见 write）。
+func (run *behaviorRun) arrive(ctx context.Context, event domain.BehaviorEvent) error {
+	probe := BehaviorNode{ID: event.FileID, ParentID: event.ParentID, Name: event.Name}
+	root, _, _, err := run.locate(ctx, probe)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		run.skip(ctx, event, "移入事件目标目录解析失败，显式跳过")
+		return nil
+	}
+	if root == nil {
+		run.skip(ctx, event, "事件不在配置目录子树内")
+		return nil
+	}
+	node, found, err := run.findChild(ctx, event.ParentID, event.FileID)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		run.skip(ctx, event, "移入事件目标目录读取失败，显式跳过")
+		return nil
+	}
+	if !found {
+		run.skip(ctx, event, "移入对象已不在目标目录（之后又被移动或删除）")
+		return nil
+	}
+	behaviorDebug(ctx, "无旧索引的移动/改名按新到达处理", event)
+	return run.generate(ctx, node, event, map[string]bool{}, 0)
 }
 
 func (run *behaviorRun) inScope(target string) bool {
@@ -368,8 +486,8 @@ func (run *behaviorRun) relocate(ctx context.Context, event domain.BehaviorEvent
 		return err
 	}
 	if item == nil {
-		run.skip(ctx, event, "移动或重命名事件缺少旧索引")
-		return nil
+		// 整理（从未整理目录移入）等“外部移入”没有旧索引：按新到达处理，而不是跳过。
+		return run.arrive(ctx, event)
 	}
 	if _, _, err = run.safePath(item.Path, !item.IsDir); err != nil {
 		run.skip(ctx, event, "旧索引已超出配置或不安全，保留文件")

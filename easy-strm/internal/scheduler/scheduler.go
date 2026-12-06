@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"easy-strm/internal/applog"
@@ -22,6 +23,9 @@ import (
 type Scheduler struct {
 	cron  *service.CronService
 	tasks *service.TaskService
+	// 整理后自动生成与索引回填的进程内状态（防抖、单飞），首次使用时创建。
+	postOnce sync.Once
+	post     *postOrganizeState
 }
 
 // New 创建调度器并注册内置处理器；此时不启动调度，也不读取任务。
@@ -208,7 +212,25 @@ func (s *Scheduler) Execute(task *domain.CronTask) {
 	}
 }
 
-// behaviorScheduleNotDue 配置设置了同步周期且距上次运行未满一个周期。
+// behaviorScheduleNotDue 配置设置了同步周期且距上次运行未满一个周期（扣除容差）。
+// last_run_at 在本轮运行结束时才写入（比开始晚几秒到几十秒），而 cron 每轮准点触发：
+// 不留容差时与周期相同的 cron 每隔一轮就会“未到周期”，实际节奏翻倍。
 func behaviorScheduleNotDue(schedule domain.BehaviorSyncSchedule) bool {
-	return schedule.Interval > 0 && schedule.LastRunAt != nil && time.Since(*schedule.LastRunAt) < time.Duration(schedule.Interval)*time.Second
+	return behaviorScheduleNotDueAt(schedule, time.Now())
+}
+
+func behaviorScheduleNotDueAt(schedule domain.BehaviorSyncSchedule, now time.Time) bool {
+	if schedule.Interval <= 0 || schedule.LastRunAt == nil {
+		return false
+	}
+	interval := time.Duration(schedule.Interval) * time.Second
+	return now.Sub(*schedule.LastRunAt) < interval-behaviorScheduleTolerance(interval)
+}
+
+// behaviorScheduleTolerance 默认 60 秒；周期很短时取周期的四分之一，避免容差吞掉整个周期。
+func behaviorScheduleTolerance(interval time.Duration) time.Duration {
+	if tolerance := interval / 4; tolerance < time.Minute {
+		return tolerance
+	}
+	return time.Minute
 }

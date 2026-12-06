@@ -369,3 +369,77 @@ SELECT setval('t_strm_config_id_seq', 16); SELECT setval('t_user_id_seq', 2);`
 		t.Fatal("非法角色应被约束拒绝")
 	}
 }
+
+// TestStrmFileIndexSharedDirsMigration 00009：目录行按 (账号, 路径) 唯一、文件行全局唯一；
+// Down 删除跨账号重复的目录行后恢复全局唯一约束，再次 Up 可重复执行。
+func TestStrmFileIndexSharedDirsMigration(t *testing.T) {
+	create := isolatedPostgres(t)
+	ctx := context.Background()
+	database := create("strm_index_db")
+	provider, err := newProvider(database, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.UpTo(ctx, 8); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(`INSERT INTO t_cloud_115(id,name) VALUES (2,'主号'),(3,'小号');
+INSERT INTO t_strm_file_index(cloud115_id,file_id,parent_id,strm_path,is_dir) VALUES (3,'300','0','/strm/root',true),(3,'302','300','/strm/root/A.strm',false);`); err != nil {
+		t.Fatal(err)
+	}
+	sharedDir := `INSERT INTO t_strm_file_index(cloud115_id,file_id,parent_id,strm_path,is_dir) VALUES (2,'200','0','/strm/root',true)`
+	if _, err := database.Exec(sharedDir); err == nil {
+		t.Fatal("迁移前跨账号同路径目录应被全局唯一约束拒绝")
+	}
+	if _, err := provider.UpTo(ctx, 9); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(sharedDir); err != nil {
+		t.Fatalf("迁移后跨账号共享目录应允许: %v", err)
+	}
+	if _, err := database.Exec(`INSERT INTO t_strm_file_index(cloud115_id,file_id,parent_id,strm_path,is_dir) VALUES (2,'202','200','/strm/root/A.strm',false)`); err == nil {
+		t.Fatal("迁移后跨账号同路径文件仍应被拒绝")
+	}
+	if _, err := database.Exec(`INSERT INTO t_strm_file_index(cloud115_id,file_id,parent_id,strm_path,is_dir) VALUES (2,'201','0','/strm/root',true)`); err == nil {
+		t.Fatal("同账号同路径目录应被 (账号, 路径) 唯一拒绝")
+	}
+	// 整段重复执行（模拟手工执行过）不报错。
+	content, err := fs.ReadFile(migrationFiles, "migrations/00009_strm_file_index_shared_dirs.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	up := strings.SplitN(string(content), "-- +goose Down", 2)[0]
+	tx, err := database.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(up); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("重复执行失败: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := provider.Down(ctx); err != nil {
+		t.Fatalf("Down 失败: %v", err)
+	}
+	if v := scalar[int64](t, database, `SELECT max(version_id) FROM goose_db_version WHERE is_applied`); v != 8 {
+		t.Fatalf("Down 后版本 %d", v)
+	}
+	if n := scalar[int](t, database, `SELECT count(*) FROM t_strm_file_index WHERE strm_path='/strm/root'`); n != 1 {
+		t.Fatalf("Down 应只保留一行共享目录，实际 %d", n)
+	}
+	if owner := scalar[int](t, database, `SELECT cloud115_id FROM t_strm_file_index WHERE strm_path='/strm/root'`); owner != 2 {
+		t.Fatalf("Down 应保留 cloud115_id 最小的目录行，实际 %d", owner)
+	}
+	if !scalar[bool](t, database, `SELECT EXISTS(SELECT 1 FROM pg_constraint WHERE conname='t_strm_file_index_strm_path_key')`) {
+		t.Fatal("Down 未恢复全局唯一约束")
+	}
+	if err := Up(ctx, database); err != nil {
+		t.Fatalf("Down 后再次 Up 失败: %v", err)
+	}
+	if scalar[bool](t, database, `SELECT EXISTS(SELECT 1 FROM pg_constraint WHERE conname='t_strm_file_index_strm_path_key')`) {
+		t.Fatal("再次 Up 后全局唯一约束应已删除")
+	}
+}

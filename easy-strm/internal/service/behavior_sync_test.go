@@ -81,6 +81,27 @@ func (s *fakeBehaviorSession) Delete(_ context.Context, id string) error {
 func (s *fakeBehaviorSession) LockPaths(_ context.Context, _ []string) (func(), error) {
 	return func() {}, nil
 }
+func (s *fakeBehaviorSession) Under(_ context.Context, root string) ([]domain.BehaviorIndex, error) {
+	var items []domain.BehaviorIndex
+	for _, item := range s.index {
+		if item.Path == root || strings.HasPrefix(item.Path, root+string(filepath.Separator)) {
+			items = append(items, *item)
+		}
+	}
+	return items, nil
+}
+func (s *fakeBehaviorSession) PutBatch(_ context.Context, items []domain.BehaviorIndex) (int, error) {
+	inserted := 0
+	for _, item := range items {
+		if _, exists := s.index[item.FileID]; exists {
+			continue
+		}
+		cp := item
+		s.index[item.FileID] = &cp
+		inserted++
+	}
+	return inserted, nil
+}
 
 // fakeBehaviorRepository 返回同一内存会话，供 Run 端到端测试。
 type fakeBehaviorRepository struct{ session *fakeBehaviorSession }

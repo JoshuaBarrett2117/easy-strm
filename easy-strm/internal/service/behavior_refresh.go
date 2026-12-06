@@ -68,7 +68,8 @@ func (r *EmbyBehaviorRefresher) RefreshBehaviorPaths(ctx context.Context, paths 
 				continue
 			}
 			for p := range normalized {
-				if behaviorWithin(root, p) {
+				// 变更位于媒体库目录内，或变更的是媒体库的上级目录（目录级改动覆盖整个库）。
+				if behaviorWithin(root, p) || behaviorWithin(p, root) {
 					matched = true
 					break
 				}
@@ -101,7 +102,12 @@ func (r *EmbyBehaviorRefresher) RefreshBehaviorPaths(ctx context.Context, paths 
 		if err := ctx.Err(); err != nil {
 			return nil
 		}
-		if _, err := r.gateway.RefreshLibrary(id); err != nil {
+		result, err := r.gateway.RefreshLibrary(id)
+		if err == nil && result != nil && !result.Success {
+			// EmbyService 对非 2xx 返回 Success=false 而不是 error，这里同样计为失败，避免静默吞掉。
+			err = errors.New(result.Message)
+		}
+		if err != nil {
 			errs = append(errs, err)
 		}
 	}

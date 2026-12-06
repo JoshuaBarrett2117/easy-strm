@@ -246,6 +246,9 @@ func (s *Scheduler) runFullStrmGenerate(strmConfig *store.StrmConfig, account *s
 		return result, nil
 	}
 	pkglogger.Info("[cron] Full STRM generation completed: total=%d success=%d failed=%d output=%s", result.Total, synced.Written, synced.Failed, strmConfig.LocalPath)
+	// 全量生成写的是 t_strm_file，增量同步认的是 t_strm_file_index：为启用增量同步的输出异步回填索引，
+	// 否则这些文件之后的改名/移动/删除增量都会因“缺少索引”被跳过。
+	s.startBehaviorBackfill(strmConfig, files)
 	metadata["added"] = output.Added
 	metadata["updated"] = output.Updated
 	metadata["skipped"] = output.Skipped
