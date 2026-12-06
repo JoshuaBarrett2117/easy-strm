@@ -32,9 +32,11 @@ type ShareMediaQuery struct {
 	rangeEnd   int
 	tvYears    map[string]shareTVYears
 	// ownTitles 仅来自文件名本身（不含目录）的片名，episode 为文件明确的集号；供目录证据兜底核验使用。
-	ownTitles         []string
-	episode           int
-	filename          string
+	ownTitles []string
+	episode   int
+	filename  string
+	// aiYear 为 AI 建议给出的年份（仅 AI 辅助后非 0）；用于同名候选的精确年份优先与年份冲突保护。
+	aiYear            int
 	Season            int                       `json:"season,omitempty"`
 	YearFromDirectory bool                      `json:"year_from_directory"`
 	YearSource        string                    `json:"year_source,omitempty"`
@@ -495,6 +497,14 @@ func (s *TmdbService) identifyShareWithAssistUncached(ctx context.Context, filen
 		}
 	}
 	result.AIUsed, result.AIScene = ai.used, ai.scene
+	if conflict := aiYearConflict(q, best); conflict != "" {
+		logger.Debugf("[ShareIdentify] AI 年份与候选年份冲突，不自动识别 | file=%q | ai_year=%d | tmdb_id=%d | year=%d", filename, q.aiYear, best.TmdbID, best.Year)
+		result.MediaType = q.MediaType
+		result.Candidates = []domain.TmdbSearchResult{*best}
+		result.Message = conflict
+		result.FailureReason = conflict
+		return result, nil
+	}
 	if best != nil && best.MediaType == "tv" && best.MetadataProvider == "" {
 		conflict, err := s.shareSeasonAliasConflict(ctx, q, *best)
 		if err != nil {
@@ -512,12 +522,24 @@ func (s *TmdbService) identifyShareWithAssistUncached(ctx context.Context, filen
 	if best == nil {
 		result.MediaType = q.MediaType
 		result.Candidates = q.Evidence.candidates
-		result.Message = q.Evidence.reason() + ai.failure
+		result.Message = q.Evidence.reason() + ai.failure + forcedAIHintNote(ctx, result.AIHint)
 		result.FailureReason = result.Message
 		return result, nil
 	}
 	applyMatchedShareResult(result, best, ai.used)
 	return result, nil
+}
+
+// aiYearConflict AI 给出年份、而选出的电影候选年份与之相差超过 1 年时，证据互相矛盾（如 3D 重发年份
+// 命中了另一部同名片），返回待核对原因；剧集按播出区间核验，不在此判断。
+func aiYearConflict(q ShareMediaQuery, best *domain.TmdbSearchResult) string {
+	if best == nil || q.aiYear <= 0 || best.MediaType != "movie" || best.Year <= 0 {
+		return ""
+	}
+	if diff := best.Year - q.aiYear; diff >= -1 && diff <= 1 {
+		return ""
+	}
+	return fmt.Sprintf("AI 判断年份为 %d，与候选《%s》(%d) 相差超过 1 年，请手动核对", q.aiYear, best.Title, best.Year)
 }
 
 func isExplicitMediaType(mediaType string) bool {
@@ -596,6 +618,7 @@ func (a *shareAIAssist) assist(ctx context.Context, scene string, q *ShareMediaQ
 	}
 	if err != nil {
 		a.failure = "；ai_request_failed：" + err.Error()
+		recordAIFailure(ctx, a.filename, err)
 		return
 	}
 	if hint == nil {
@@ -606,6 +629,7 @@ func (a *shareAIAssist) assist(ctx context.Context, scene string, q *ShareMediaQ
 	q.Titles = appendImportCandidate(q.Titles, hint.Title)
 	q.Titles = appendImportCandidate(q.Titles, hint.OriginalTitle)
 	result.QueryAfterAI = append([]string(nil), q.Titles...)
+	q.aiYear = hint.Year
 	if hint.Year > 0 && aiYearReplaceable(*q) {
 		q.Year, q.YearSource, q.YearFromDirectory = hint.Year, "ai", false
 	}

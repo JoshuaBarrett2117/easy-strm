@@ -270,6 +270,7 @@ func shareCandidateTitleScore(q ShareMediaQuery, c domain.TmdbSearchResult, alia
 	return 0
 }
 func selectShareEvidenceCandidate(q ShareMediaQuery, candidates []domain.TmdbSearchResult, aliases map[string][]string) *domain.TmdbSearchResult {
+	candidates = preferAIYearCandidates(q, candidates, aliases)
 	bestScore := 0
 	var best *domain.TmdbSearchResult
 	ambiguous := false
@@ -294,6 +295,39 @@ func selectShareEvidenceCandidate(q ShareMediaQuery, candidates []domain.TmdbSea
 		return nil
 	}
 	return best
+}
+
+// preferAIYearCandidates AI 给出年份时，若通过类型/年份/标题核验的电影候选里有与 AI 年份完全一致的，
+// 只在这些精确年份候选中挑选（例：我爱HK 2012 不再被 ±1 年的 2011 同系列片抢走）；没有精确命中时原样返回。
+func preferAIYearCandidates(q ShareMediaQuery, candidates []domain.TmdbSearchResult, aliases map[string][]string) []domain.TmdbSearchResult {
+	if q.aiYear <= 0 {
+		return candidates
+	}
+	exact := make([]domain.TmdbSearchResult, 0, len(candidates))
+	eligible := 0
+	for _, c := range candidates {
+		if c.MediaType != "movie" || q.MediaType != "unknown" && q.MediaType != "" && c.MediaType != q.MediaType || !shareCandidateYearMatches(q, c) {
+			continue
+		}
+		if shareCandidateTitleScore(q, c, aliases[shareCandidateIdentity(c)]) == 0 {
+			continue
+		}
+		eligible++
+		if c.Year == q.aiYear {
+			exact = append(exact, c)
+		}
+	}
+	if len(exact) == 0 || len(exact) == eligible {
+		return candidates
+	}
+	// 只收窄电影候选；剧集候选不受 AI 年份影响，保留参与比较。
+	out := exact
+	for _, c := range candidates {
+		if c.MediaType != "movie" {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 type shareRecognitionEvidence struct {

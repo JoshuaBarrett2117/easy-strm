@@ -133,3 +133,35 @@ func (d *ShareRecordDAO) ListReviewItems(ctx context.Context, statuses []string,
 	}
 	return out, nil
 }
+
+// ListReviewItemIDs 按手动核对中心的同一筛选条件（状态、关键字、分享）返回媒体 ID，排序与列表页一致，最多 limit 条。
+func (d *ShareRecordDAO) ListReviewItemIDs(ctx context.Context, statuses []string, keyword string, shareID, limit int) ([]int, error) {
+	where := []string{"f.available", "f.status = ANY($1::text[])", "NOT s.share_cancelled"}
+	args := []interface{}{pq.Array(statuses)}
+	if shareID > 0 {
+		args = append(args, shareID)
+		where = append(where, fmt.Sprintf("f.share_id=$%d", len(args)))
+	}
+	if keyword != "" {
+		args = append(args, "%"+keyword+"%")
+		placeholder := fmt.Sprintf("$%d", len(args))
+		where = append(where, fmt.Sprintf("(s.name ILIKE %s OR f.file_name ILIKE %s OR COALESCE(f.error,'') ILIKE %s OR COALESCE(f.result->>'title','') ILIKE %s)", placeholder, placeholder, placeholder, placeholder))
+	}
+	args = append(args, limit)
+	query := fmt.Sprintf(`SELECT f.id FROM t_share_media_file f JOIN t_share_record s ON s.id=f.share_id WHERE %s
+	 ORDER BY CASE WHEN f.status='failed' THEN 0 ELSE 1 END, f.updated_at DESC, f.id DESC LIMIT $%d`, strings.Join(where, " AND "), len(args))
+	rows, err := d.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := []int{}
+	for rows.Next() {
+		var id int
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}

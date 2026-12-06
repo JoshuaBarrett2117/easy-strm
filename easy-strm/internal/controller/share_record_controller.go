@@ -270,6 +270,26 @@ func (c *ShareRecordController) Batch(x *gin.Context) {
 	SuccessResp(x, gin.H{"task_id": taskID, "message": "批量识别任务已创建"})
 }
 
+// AIIdentify 为手动核对中心创建“AI 核对”任务：选中项优先，否则按当前筛选（状态/关键字/分享）取全部待核对媒体。
+// POST /api/media/share-records/ai-identify
+func (c *ShareRecordController) AIIdentify(x *gin.Context) {
+	var r service.ShareAIIdentifyRequest
+	if x.ShouldBindJSON(&r) != nil {
+		ErrorResp(x, 400, "AI 核对参数无效")
+		return
+	}
+	if ok, reason := c.s.AIIdentifyReady(); !ok {
+		ErrorResp(x, 400, reason)
+		return
+	}
+	started, err := c.s.StartAIIdentify(x, r)
+	if err != nil {
+		ErrorResp(x, 400, err.Error())
+		return
+	}
+	SuccessResp(x, gin.H{"task_id": started.TaskID, "total": started.Total, "truncated": started.Truncated, "message": "AI 核对任务已创建"})
+}
+
 // BatchSync 为选中分享创建批量文件同步任务。
 func (c *ShareRecordController) BatchSync(x *gin.Context) {
 	var input struct {

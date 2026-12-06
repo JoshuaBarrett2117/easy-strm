@@ -22,3 +22,19 @@ func TestReviewFiltersAndPagination(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestReviewItemIDsFollowFilter(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	mock.ExpectQuery(`(?s)SELECT f.id FROM t_share_media_file f.*f.status = ANY.*NOT s.share_cancelled.*f.share_id=\$2.*s.name ILIKE \$3.*ORDER BY CASE WHEN f.status='failed' THEN 0 ELSE 1 END, f.updated_at DESC, f.id DESC LIMIT \$4`).WithArgs(`{"failed","pending"}`, 7, "%黑镜%", 1001).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(9).AddRow(3))
+	ids, err := NewShareRecordDAO(db).ListReviewItemIDs(context.Background(), []string{"failed", "pending"}, "黑镜", 7, 1001)
+	if err != nil || len(ids) != 2 || ids[0] != 9 || ids[1] != 3 {
+		t.Fatalf("%v %v", ids, err)
+	}
+	if err = mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

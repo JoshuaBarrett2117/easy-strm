@@ -275,7 +275,7 @@ func (s *AIRecognitionService) Assist(ctx context.Context, filename, scene strin
 	if !cfg.Enabled {
 		return nil, false, nil
 	}
-	selected := false
+	selected := aiAssistForced(ctx)
 	for _, v := range cfg.Scenes {
 		selected = selected || v == scene
 	}
@@ -293,9 +293,15 @@ func (s *AIRecognitionService) Assist(ctx context.Context, filename, scene strin
 			if err := ctx.Err(); err != nil {
 				return nil, fmt.Errorf("AI请求超时或已取消: %w", err)
 			}
+			if err := waitAIThrottle(ctx); err != nil {
+				return nil, fmt.Errorf("AI请求超时或已取消: %w", err)
+			}
 			hint, err := s.infer(ctx, cfg, filename, scene)
 			var transient *aiTransientError
 			if err == nil || attempt == 2 || !errors.As(err, &transient) {
+				if err != nil && isAIRateLimited(err) {
+					noteAIRateLimited(ctx)
+				}
 				return hint, err
 			}
 			timer := time.NewTimer(time.Second << attempt)

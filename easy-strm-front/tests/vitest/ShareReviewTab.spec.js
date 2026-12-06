@@ -7,21 +7,28 @@ const api = vi.hoisted(() => ({
   getShareRecords: vi.fn(),
   getShareReviewItems: vi.fn(),
   manualIdentifyShareMedia: vi.fn(),
-  searchTmdb: vi.fn()
+  searchTmdb: vi.fn(),
+  aiIdentifyShareReview: vi.fn()
 }))
-vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }) }))
+const aiApi = vi.hoisted(() => ({ getAIConfig: vi.fn() }))
+const router = vi.hoisted(() => ({ push: vi.fn() }))
+vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }), useRouter: () => router }))
 vi.mock('../../src/utils/api/media', () => api)
+vi.mock('../../src/utils/api/ai', () => aiApi)
 
 const { default: ShareReviewTab } = await import('../../src/views/share-hub/ShareReviewTab.vue')
 
 const item = { id: 10, share_id: 3, version: 1, share_name: '黑镜全集', file_name: '剧集/黑镜/Season 1/Black.Mirror.S01E01.mkv', status: 'failed', media_type: 'tv', parsed_title: 'Black Mirror', episodes: [{ season_number: 1, episode_number: 1 }] }
 const candidate = { tmdb_id: 42009, title: '黑镜', original_title: 'Black Mirror', year: 2011, media_type: 'tv' }
 
-const buttonByText = text => [...document.body.querySelectorAll('button')].find(b => b.textContent.includes(text))
+const syncBox = () => [...document.body.querySelectorAll('.n-checkbox')].find(b => b.textContent.includes('同步核对'))
+const buttonByText = text => [...document.body.querySelectorAll('button')].find(b => b.textContent.trim() === text || (text !== '核对' && b.textContent.includes(text)))
 
 describe('手动核对：同剧其他季集同步', () => {
   beforeEach(() => {
     Object.values(api).forEach(fn => fn.mockReset())
+    aiApi.getAIConfig.mockReset()
+    aiApi.getAIConfig.mockResolvedValue({ data: { data: { enabled: true, model: 'm', base_url: 'https://ai.example/v1' } } })
     document.body.innerHTML = ''
     api.getShareRecords.mockResolvedValue({ data: { data: { data: [] } } })
     api.getShareReviewItems.mockResolvedValue({ data: { data: { data: [item], total: 1 } } })
@@ -37,7 +44,7 @@ describe('手动核对：同剧其他季集同步', () => {
     buttonByText('搜索 TMDB').click(); await flushPromises()
     buttonByText('选择候选').click(); await flushPromises()
     expect(document.body.textContent).toContain('同步核对同一分享链接下同剧的其他季、集')
-    const box = document.body.querySelector('.n-checkbox')
+    const box = syncBox()
     expect(box.getAttribute('aria-checked')).toBe('true')
     const loadsBefore = api.getShareReviewItems.mock.calls.length
     buttonByText('保存核对结果').click(); await flushPromises()
@@ -58,7 +65,7 @@ describe('手动核对：同剧其他季集同步', () => {
     buttonByText('核对').click(); await flushPromises()
     buttonByText('搜索 TMDB').click(); await flushPromises()
     buttonByText('选择候选').click(); await flushPromises()
-    document.body.querySelector('.n-checkbox').click(); await flushPromises()
+    syncBox().click(); await flushPromises()
     buttonByText('保存核对结果').click(); await flushPromises()
     expect(api.manualIdentifyShareMedia.mock.calls[0][1].apply_to_series).toBe(false)
     wrapper.unmount()
@@ -74,6 +81,58 @@ describe('手动核对：同剧其他季集同步', () => {
     buttonByText('选择候选').click(); await flushPromises()
     buttonByText('保存核对结果').click(); await flushPromises()
     expect(document.body.textContent).toContain('未找到可同步的同剧其他季集')
+    wrapper.unmount()
+  })
+})
+
+describe('手动核对：AI 核对按钮', () => {
+  const Host = defineComponent({ render: () => h(NMessageProvider, null, { default: () => h(ShareReviewTab) }) })
+  const aiButton = () => [...document.body.querySelectorAll('button')].find(b => b.textContent.includes('AI 核对'))
+  beforeEach(() => {
+    Object.values(api).forEach(fn => fn.mockReset())
+    aiApi.getAIConfig.mockReset()
+    document.body.innerHTML = ''
+    api.getShareRecords.mockResolvedValue({ data: { data: { data: [] } } })
+    api.getShareReviewItems.mockResolvedValue({ data: { data: { data: [item, { ...item, id: 11 }], total: 1234 } } })
+    api.aiIdentifyShareReview.mockResolvedValue({ data: { data: { task_id: 'share_identify_1', total: 1000, truncated: true } } })
+  })
+
+  it('AI 未启用时按钮禁用', async () => {
+    aiApi.getAIConfig.mockResolvedValue({ data: { data: { enabled: false, model: 'm', base_url: 'x' } } })
+    const wrapper = mount(Host, { attachTo: document.body })
+    await flushPromises()
+    expect(aiButton().disabled).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('未选中时确认对话框显示筛选数量，确认后按当前筛选创建任务', async () => {
+    aiApi.getAIConfig.mockResolvedValue({ data: { data: { enabled: true, model: 'm', base_url: 'x' } } })
+    const wrapper = mount(Host, { attachTo: document.body })
+    await flushPromises()
+    expect(aiButton().disabled).toBe(false)
+    aiButton().click(); await flushPromises()
+    expect(document.body.textContent).toContain('当前筛选的全部 1000 条')
+    expect(document.body.textContent).toContain('本次只处理前 1000 条')
+    expect(api.aiIdentifyShareReview).not.toHaveBeenCalled()
+    buttonByText('开始 AI 核对').click(); await flushPromises()
+    expect(api.aiIdentifyShareReview).toHaveBeenCalledWith({ status: 'failed,pending', keyword: '', share_id: 0 })
+    expect(document.body.textContent).toContain('AI 核对任务已创建（1000 项')
+    buttonByText('任务中心').click()
+    expect(router.push).toHaveBeenCalledWith({ path: '/dashboard/tasks', query: { task_id: 'share_identify_1' } })
+    wrapper.unmount()
+  })
+
+  it('选中行时只核对选中项', async () => {
+    aiApi.getAIConfig.mockResolvedValue({ data: { data: { enabled: true, model: 'm', base_url: 'x' } } })
+    const wrapper = mount(Host, { attachTo: document.body })
+    await flushPromises()
+    const boxes = document.body.querySelectorAll('.n-data-table-tbody .n-checkbox')
+    boxes[1].click(); await flushPromises()
+    expect(aiButton().textContent).toContain('已选 1')
+    aiButton().click(); await flushPromises()
+    expect(document.body.textContent).toContain('选中的 1 条')
+    buttonByText('开始 AI 核对').click(); await flushPromises()
+    expect(api.aiIdentifyShareReview).toHaveBeenCalledWith({ ids: [11] })
     wrapper.unmount()
   })
 })

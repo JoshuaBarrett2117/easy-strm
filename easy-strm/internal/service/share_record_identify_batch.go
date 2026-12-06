@@ -86,6 +86,9 @@ func (s *ShareRecordService) runBatchIdentify(ctx context.Context, taskID string
 	progress.start(ctx, plan.masked)
 
 	workers := identifyWorkerCount(settings, len(plan.items))
+	if aiAssistForced(ctx) {
+		workers = min(workers, shareAIIdentifyWorkers)
+	}
 	for outcome := range s.identifyConcurrently(ctx, taskID, plan.items, workers, retry) {
 		progress.record(ctx, outcome, workers)
 	}
@@ -95,6 +98,9 @@ func (s *ShareRecordService) runBatchIdentify(ctx context.Context, taskID string
 	}
 	sort.Ints(progress.identifiedFileIDs)
 	progress.summarize(ctx, "running")
+	if aiAssistForced(ctx) {
+		s.logAIIdentifyResult(ctx, taskID, progress)
+	}
 	if progress.failed > 0 {
 		_ = s.tasks.SetErrorContext(ctx, taskID, fmt.Sprintf("识别完成，但有 %d 项失败", progress.failed))
 		return

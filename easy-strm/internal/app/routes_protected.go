@@ -269,6 +269,7 @@ func registerProtectedRoutes(r *gin.Engine, h *protectedHandlers) {
 		auth.POST("/media/share-records/media/:mediaId/identify", h.shareRecordController.Identify)
 		auth.POST("/media/share-records/media/:mediaId/manual-identify", h.shareRecordController.ManualIdentify)
 		auth.POST("/media/share-records/batch-identify", h.shareRecordController.Batch)
+		auth.POST("/media/share-records/ai-identify", h.shareRecordController.AIIdentify)
 		auth.POST("/media/share-records/batch-sync", h.shareRecordController.BatchSync)
 		auth.GET("/media/tmdb/movie/:id", h.tmdbController.GetMovieDetail)
 		auth.GET("/media/tmdb/tv/:id", h.tmdbController.GetTVDetail)

@@ -112,6 +112,8 @@ export const identifyShareMedia = (id, data) => api.post(`/media/share-records/m
 export const manualIdentifyShareMedia = (id, data) => api.post(`/media/share-records/media/${id}/manual-identify`, data)
 export const deleteShareMedia = (shareId, mediaId) => api.delete(`/media/share-records/${shareId}/media/${mediaId}`)
 export const batchIdentifyShareRecords = (data) => api.post('/media/share-records/batch-identify', data)
+// AI 核对：ids 非空时只处理选中项，否则按核对中心当前筛选（status/keyword/share_id）取全部待核对媒体。
+export const aiIdentifyShareReview = (data) => api.post('/media/share-records/ai-identify', data)
 export const batchSyncShareRecords = (shareIds) => api.post('/media/share-records/batch-sync', { share_ids: shareIds })
 export const identifyShareRecord = (id, pendingOnly = false, failedOnly = false, forceRefresh = false) => api.post(`/media/share-records/${id}/identify`, null, {params: {pending_only: pendingOnly, failed_only: failedOnly, force_refresh: forceRefresh}})
 export const syncShareRecord = (id) => api.post(`/media/share-records/${id}/sync`)
