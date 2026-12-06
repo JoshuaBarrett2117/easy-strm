@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -97,18 +99,40 @@ func (s *ShareRecordService) runBatchIdentify(ctx context.Context, taskID string
 		return
 	}
 	sort.Ints(progress.identifiedFileIDs)
-	progress.summarize(ctx, "running")
 	if aiAssistForced(ctx) {
-		s.logAIIdentifyResult(ctx, taskID, progress)
+		if failures := s.logAIIdentifyResult(ctx, progress); len(failures) > 0 {
+			progress.sticky["ai_failures"] = failures
+		}
 	}
-	if progress.failed > 0 {
-		_ = s.tasks.SetErrorContext(ctx, taskID, fmt.Sprintf("识别完成，但有 %d 项失败", progress.failed))
-		return
+	switch status := identifyFinalStatus(progress.success, progress.failed); status {
+	case domain.TaskStatusFailed:
+		progress.summarize(ctx, "completed")
+		_ = s.tasks.SetErrorContext(ctx, taskID, fmt.Sprintf("识别完成，但 %d 项全部失败", progress.failed))
+	case domain.TaskStatusPartialSuccess:
+		// 部分成功不自动导出（未全部识别的作品等待 cron_81 处理脏作品），失败项写入 failed_items 便于导出与复核。
+		progress.summarize(ctx, "completed")
+		_ = s.tasks.UpdateStatusContext(ctx, taskID, status)
+	default:
+		for key, value := range s.autoExportIdentified(ctx, progress.identifiedFileIDs) {
+			progress.sticky[key] = value
+		}
+		progress.summarize(ctx, "completed")
+		_ = s.tasks.UpdateStatusContext(ctx, taskID, status)
 	}
-	s.autoExportIdentified(ctx, taskID, progress.identifiedFileIDs)
-	progress.summarize(ctx, "completed")
-	_ = s.tasks.UpdateStatusContext(ctx, taskID, "completed")
-	logger.WithContext(ctx, "share_identify").Log(logger.INFO, "分享识别完成", logger.Fields{"event": "identify_complete", "success": progress.success, "failed": progress.failed}, nil)
+	logger.WithContext(ctx, "share_identify").Log(logger.INFO, "分享识别完成", logger.Fields{"event": "identify_complete", "success": progress.success, "failed": progress.failed, "skipped": progress.skipped}, nil)
+}
+
+// identifyFinalStatus 批量识别终态：有失败且无成功为 failed，成功与失败并存为 partial_success，否则 completed。
+// 与任务中心展示状态（domain.TaskDisplayStatus）一致，避免原始状态 failed 而展示为部分成功。
+func identifyFinalStatus(success, failed int) string {
+	switch {
+	case failed > 0 && success > 0:
+		return domain.TaskStatusPartialSuccess
+	case failed > 0:
+		return domain.TaskStatusFailed
+	default:
+		return domain.TaskStatusCompleted
+	}
 }
 
 // shareIdentifySelection 描述本次批量识别挑选媒体的方式。
@@ -196,10 +220,16 @@ func identifyWorkerCount(settings ShareTaskSettings, items int) int {
 func (s *ShareRecordService) identifyConcurrently(ctx context.Context, taskID string, items []domain.ShareMedia, workers int, retry bool) <-chan shareIdentifyOutcome {
 	skip := func() bool { return s.tasks.IsCancelledContext(ctx, taskID) }
 	return runBoundedWorkers(ctx, items, workers, skip, func(media domain.ShareMedia) shareIdentifyOutcome {
-		ok, err := s.identifyOne(ctx, media, retry)
-		return shareIdentifyOutcome{media: media, ok: ok, err: err}
+		ok, reason, err := s.identifyOneDetailed(ctx, media, retry)
+		return shareIdentifyOutcome{media: media, ok: ok, err: err, reason: reason}
 	})
 }
+
+// shareIdentifyFailedItemLimit 任务元数据中保留的失败项上限，避免超大任务撑大 Redis/PG 任务记录。
+const shareIdentifyFailedItemLimit = 1000
+
+// shareIdentifyVolatileMetadata 每次进度写入都会重算的元数据键；其余键（ai_forced、record_ids 等）在写入间保留。
+var shareIdentifyVolatileMetadata = map[string]bool{"phase": true, "current_file": true, "steps": true, "success": true, "failed": true, "skipped": true, "worker_count": true}
 
 // batchIdentifyProgress 汇总批量识别计数，并把进度与步骤状态写入任务中心。
 type batchIdentifyProgress struct {
@@ -211,11 +241,24 @@ type batchIdentifyProgress struct {
 	total, processed         int
 	success, failed, skipped int
 	identifiedFileIDs        []int
+	failedItems              []map[string]interface{}
+	// sticky 是任务元数据中需要跨写入保留的键（UpdateMetadata 整体覆盖元数据）。
+	sticky map[string]interface{}
 }
 
 func (p *batchIdentifyProgress) start(ctx context.Context, masked int) {
+	p.sticky = map[string]interface{}{}
+	if task, err := p.tasks.GetContext(ctx, p.taskID); err == nil && task != nil {
+		if metadata, ok := task["metadata"].(map[string]interface{}); ok {
+			for key, value := range metadata {
+				if !shareIdentifyVolatileMetadata[key] {
+					p.sticky[key] = value
+				}
+			}
+		}
+	}
+	p.sticky["masked"] = masked
 	_ = p.tasks.UpdateProgressContext(ctx, p.taskID, p.total, 0, 0, 0)
-	_ = p.tasks.UpdateMetadataContext(ctx, p.taskID, map[string]interface{}{"timeout_minutes": p.timeoutMinutes, "cancelled_shares": p.cancelledShares, "masked": masked})
 	if p.total == 0 {
 		// 没有待识别媒体时任务仍是正常完成，进度应显示100%，避免出现“完成但0%”的误导状态。
 		_ = p.tasks.UpdateProgressPercentContext(ctx, p.taskID, 100)
@@ -232,6 +275,7 @@ func (p *batchIdentifyProgress) record(ctx context.Context, outcome shareIdentif
 		p.skipped++
 	case outcome.err != nil || !outcome.ok:
 		p.failed++
+		p.addFailedItem(ctx, outcome)
 	default:
 		p.success++
 		p.identifiedFileIDs = append(p.identifiedFileIDs, outcome.media.ID)
@@ -243,15 +287,54 @@ func (p *batchIdentifyProgress) record(ctx context.Context, outcome shareIdentif
 	}))
 }
 
-// summarize 写入汇总阶段的计数；summaryStatus 为汇总步骤自身的状态。
+// addFailedItem 记录单个失败媒体（媒体 ID、分享 ID、文件名、原因），超过上限只计数。
+func (p *batchIdentifyProgress) addFailedItem(ctx context.Context, outcome shareIdentifyOutcome) {
+	if len(p.failedItems) >= shareIdentifyFailedItemLimit {
+		return
+	}
+	reason := strings.TrimSpace(outcome.reason)
+	if reason == "" && outcome.err != nil {
+		reason = outcome.err.Error()
+	}
+	if reason == "" {
+		reason = "识别失败"
+	}
+	item := map[string]interface{}{
+		"file_id": strconv.Itoa(outcome.media.ID), "media_id": outcome.media.ID, "share_id": outcome.media.ShareID,
+		"file_name": outcome.media.FileName, "category": "identify_failed", "reason": reason,
+	}
+	if aiAssistForced(ctx) {
+		item["ai_used"] = true
+	}
+	p.failedItems = append(p.failedItems, item)
+}
+
+// summarize 写入汇总阶段的计数与失败项；summaryStatus 为汇总步骤自身的状态。
 func (p *batchIdentifyProgress) summarize(ctx context.Context, summaryStatus string) {
-	_ = p.tasks.UpdateMetadataContext(ctx, p.taskID, p.baseMetadata("汇总结果", "", map[string]interface{}{
+	extra := map[string]interface{}{
 		"success": p.success, "failed": p.failed, "skipped": p.skipped, "steps": identifySteps("completed", "", summaryStatus),
-	}))
+		"result_summary": fmt.Sprintf("成功 %d，失败 %d，跳过 %d", p.success, p.failed, p.skipped),
+	}
+	if len(p.failedItems) > 0 {
+		items := make([]interface{}, len(p.failedItems))
+		for i, item := range p.failedItems {
+			items[i] = item
+		}
+		extra["failed_items"] = items
+		if p.failed > len(p.failedItems) {
+			extra["failed_items_truncated"] = true
+		}
+	}
+	_ = p.tasks.UpdateMetadataContext(ctx, p.taskID, p.baseMetadata("汇总结果", "", extra))
 }
 
 func (p *batchIdentifyProgress) baseMetadata(phase, currentFile string, extra map[string]interface{}) map[string]interface{} {
-	metadata := map[string]interface{}{"timeout_minutes": p.timeoutMinutes, "cancelled_shares": p.cancelledShares, "phase": phase, "current_file": currentFile}
+	metadata := map[string]interface{}{}
+	for key, value := range p.sticky {
+		metadata[key] = value
+	}
+	metadata["timeout_minutes"], metadata["cancelled_shares"] = p.timeoutMinutes, p.cancelledShares
+	metadata["phase"], metadata["current_file"] = phase, currentFile
 	for key, value := range extra {
 		metadata[key] = value
 	}
@@ -271,21 +354,23 @@ func identifySteps(identifyStatus, identifyMessage, summaryStatus string) []map[
 	}
 }
 
-// autoExportIdentified 识别全部成功后为新识别的文件自动导出 STRM；导出失败只记录，不影响识别结果。
-func (s *ShareRecordService) autoExportIdentified(ctx context.Context, taskID string, fileIDs []int) {
+// autoExportIdentified 识别全部成功后为新识别的文件自动导出 STRM，返回需写入任务元数据的导出结果；
+// 导出失败只记录，不影响识别结果。
+func (s *ShareRecordService) autoExportIdentified(ctx context.Context, fileIDs []int) map[string]interface{} {
 	autoExport := s.autoExport
 	if s.autoExportContext != nil {
 		autoExport = func(ids []int) (string, bool, error) { return s.autoExportContext(ctx, ids) }
 	}
 	if autoExport == nil || len(fileIDs) == 0 {
-		return
+		return nil
 	}
 	exportID, started, err := autoExport(fileIDs)
 	switch {
 	case err != nil:
 		logger.WithContext(ctx, "share_identify").Log(logger.WARN, "自动导出 STRM 失败", nil, err)
-		_ = s.tasks.UpdateMetadataContext(ctx, taskID, map[string]interface{}{"strm_export_error": err.Error()})
+		return map[string]interface{}{"strm_export_error": err.Error()}
 	case started:
-		_ = s.tasks.UpdateMetadataContext(ctx, taskID, map[string]interface{}{"strm_export_task_id": exportID, "strm_export_file_count": len(fileIDs)})
+		return map[string]interface{}{"strm_export_task_id": exportID, "strm_export_file_count": len(fileIDs)}
 	}
+	return nil
 }

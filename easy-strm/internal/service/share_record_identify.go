@@ -450,36 +450,43 @@ func shareSeasonFromDir(fileName string) int {
 }
 
 func (s *ShareRecordService) identifyOne(ctx context.Context, m domain.ShareMedia, retry bool) (bool, error) {
+	ok, _, err := s.identifyOneDetailed(ctx, m, retry)
+	return ok, err
+}
+
+// identifyOneDetailed 同 identifyOne，额外返回识别未成功时写入媒体的失败原因（供任务中心失败项导出）；
+// 未写入原因的失败（如媒体已变更、资源获取失败）返回空原因，由调用方回退到 err。
+func (s *ShareRecordService) identifyOneDetailed(ctx context.Context, m domain.ShareMedia, retry bool) (bool, string, error) {
 	if isMaskedSharePath(m.FileName) {
-		return false, fmt.Errorf("目录名称已脱敏，已跳过识别")
+		return false, "", fmt.Errorf("目录名称已脱敏，已跳过识别")
 	}
 	if m.ID <= 0 {
-		return false, fmt.Errorf("文件ID无效")
+		return false, "", fmt.Errorf("文件ID无效")
 	}
 
 	if m.ShareID <= 0 {
 		parent, err := s.dao.FileShareID(ctx, m.ID)
 		if err != nil {
-			return false, err
+			return false, "", err
 		}
 		m.ShareID = parent
 	}
 	settings, err := s.unitSettings(ctx)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	release, err := s.Coordinator().acquire(ctx, []int{m.ShareID}, shareResource{key: shareKey(m.ShareID)}, shareResource{key: fileKey(m.ID), exclusive: true}, shareResource{key: "budget:identify", limit: settings.WorkerCount})
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	defer release()
 	if _, background := ctx.Value(shareEpochContext{}).(map[int]uint64); background {
 		records, err := s.dao.ListIdentifyMedia(ctx, dao.ShareIdentifyFilter{RecordIDs: []int{m.ShareID}, MediaIDs: []int{m.ID}, ForceRefresh: true})
 		if err != nil {
-			return false, err
+			return false, "", err
 		}
 		if len(records) == 0 || len(records[0].Media) == 0 {
-			return false, ErrShareUnitSkipped
+			return false, "", ErrShareUnitSkipped
 		}
 		m = records[0].Media[0]
 		m.ShareID = records[0].ID
@@ -487,10 +494,10 @@ func (s *ShareRecordService) identifyOne(ctx context.Context, m domain.ShareMedi
 	} else {
 		fresh, err := s.dao.FileCandidate(ctx, m.ID)
 		if err != nil {
-			return false, err
+			return false, "", err
 		}
 		if fresh.ShareID != m.ShareID || m.Version > 0 && fresh.Version != m.Version {
-			return false, fmt.Errorf("媒体已更新或删除，请刷新后重试")
+			return false, "", fmt.Errorf("媒体已更新或删除，请刷新后重试")
 		}
 		source := m.MetadataSource
 		m = fresh
@@ -500,34 +507,34 @@ func (s *ShareRecordService) identifyOne(ctx context.Context, m domain.ShareMedi
 	}
 
 	if isMaskedSharePath(m.FileName) {
-		return false, fmt.Errorf("目录名称已脱敏，已跳过识别")
+		return false, "", fmt.Errorf("目录名称已脱敏，已跳过识别")
 	}
 	if !retry && m.Status == "identified" && (m.MediaType == "" || m.MediaType == "auto" || (m.Result != nil && m.Result.MediaType == m.MediaType)) {
-		return true, nil
+		return true, "", nil
 	}
 	if s.tmdb == nil {
-		return false, fmt.Errorf("元数据识别服务未初始化")
+		return false, "", fmt.Errorf("元数据识别服务未初始化")
 	}
 	ctx = context.WithValue(ctx, shareWorkScopeKey{}, m.ShareID)
 	r, e := s.tmdb.IdentifyShareFile(ctx, m.FileName, m.MetadataSource, m.MediaType)
 	if e != nil {
 		logger.WithContext(ctx, "share_identify").Log(logger.ERROR, "元数据识别异常", logger.Fields{"file": m.FileName, "metadata_source": m.MetadataSource}, e)
-		return false, s.dao.RecordIdentifyError(ctx, m, e.Error())
+		return false, e.Error(), s.dao.RecordIdentifyError(ctx, m, e.Error())
 	}
 	// 作品识别内部按作品补全详情；失败结果不能进入详情补全。
 	if !r.Success {
-		return false, s.dao.Identify(ctx, m, "failed", r, r.Message)
+		return false, r.Message, s.dao.Identify(ctx, m, "failed", r, r.Message)
 	}
 	episodes, episodeErr := shareIdentifiedEpisodes(r, s.tmdb.ParseFilename(m.FileName))
 	if episodeErr != nil {
-		return false, s.dao.Identify(ctx, m, "failed", r, episodeErr.Error())
+		return false, episodeErr.Error(), s.dao.Identify(ctx, m, "failed", r, episodeErr.Error())
 	}
 	if len(episodes) > 0 {
 		r.SeasonNumber = episodes[0].SeasonNumber
 		r.EpisodeNumber = episodes[0].EpisodeNumber
 	}
 	logger.WithContext(ctx, "share_identify").Log(logger.DEBUG, "元数据识别结果", logger.Fields{"file": m.FileName, "success": r.Success, "media_type": r.MediaType, "tmdb_id": r.TmdbID, "title": r.Title, "year": r.Year, "episodes": len(episodes)}, nil)
-	return true, s.dao.Identify(ctx, m, "identified", r, "", episodes...)
+	return true, "", s.dao.Identify(ctx, m, "identified", r, "", episodes...)
 }
 
 // shareIdentifiedEpisodes 自动识别成功后要保存的季集：识别结果给出集号时以它为准；

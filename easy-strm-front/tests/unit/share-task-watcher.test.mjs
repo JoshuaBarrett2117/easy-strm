@@ -39,3 +39,14 @@ test('任务持久化后短暂读取失败会自动重试，重复订阅仍复�
   assert.equal(warnings, 1)
   watcher.dispose()
 })
+
+test('识别部分成功（partial_success）视为终态，停止轮询并回调完成', async () => {
+  let calls = 0
+  const completed = []
+  const watcher = createShareTaskWatcher(async id => { calls++; return { task_id: id, status: 'partial_success', success_files: 1, failed_files: 3 } }, () => {}, task => completed.push(task), 1)
+  assert.equal((await watcher.watch('partial')).status, 'partial_success')
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(calls, 1)
+  assert.equal(completed.length, 1)
+  watcher.dispose()
+})

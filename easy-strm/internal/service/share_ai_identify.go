@@ -140,15 +140,15 @@ func (s *ShareRecordService) startAIIdentifyTask(ctx context.Context, ids []int)
 	return taskID, nil
 }
 
-// logAIIdentifyResult 记录 AI 核对结果（INFO），并把折叠后的 AI 请求失败原因写入任务元数据与 WARN 日志。
-func (s *ShareRecordService) logAIIdentifyResult(ctx context.Context, taskID string, progress *batchIdentifyProgress) {
+// logAIIdentifyResult 记录 AI 核对结果（INFO）与折叠后的 AI 请求失败原因（WARN），返回失败原因供写入任务元数据。
+func (s *ShareRecordService) logAIIdentifyResult(ctx context.Context, progress *batchIdentifyProgress) []string {
 	failures := aiFailureSummary(ctx)
 	fields := logger.Fields{"event": "ai_identify_result", "total": progress.total, "success": progress.success, "failed": progress.failed, "skipped": progress.skipped}
 	logger.WithContext(ctx, "share_identify").Log(logger.INFO, "AI 核对任务结果", fields, nil)
 	if len(failures) > 0 {
 		logger.WithContext(ctx, "share_identify").Log(logger.WARN, "AI 核对期间 AI 请求失败汇总", logger.Fields{"reasons": strings.Join(failures, "；")}, nil)
-		_ = s.tasks.UpdateMetadataContext(ctx, taskID, map[string]interface{}{"ai_failures": failures})
 	}
+	return failures
 }
 
 // forcedAIHintNote AI 核对任务中识别仍失败时，把 AI 建议附在原因后，便于人工核对。

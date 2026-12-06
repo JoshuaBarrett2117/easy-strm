@@ -1,5 +1,9 @@
 import { cancelVisibleTimeout, visibleTimeout } from '../../composables/usePolling.js'
 
+// 终态与 utils/tasks.js TERMINAL_TASK_STATUSES、后端 domain.TerminalTaskStatuses 一致（此处不引入 tasks.js，保持可在 node 测试中直接加载）。
+// 批量识别部分成功时原始状态为 partial_success，必须视为结束，否则会一直轮询。
+const TERMINAL_STATUSES = ['completed', 'success', 'failed', 'cancelled', 'partial_success', 'partial_failed', 'skipped', 'unknown']
+
 // 每个任务独立轮询，同一任务的重复订阅共享结果，卸载后忽略在途响应。
 export function createShareTaskWatcher(fetchTask, onState, onComplete, interval = 1000, onError = () => {}) {
   const watchers = new Map()
@@ -17,7 +21,7 @@ export function createShareTaskWatcher(fetchTask, onState, onComplete, interval 
         if (disposed) return
         entry.errors = 0
         onState(task)
-        if (['completed', 'failed', 'cancelled'].includes(task.status)) {
+        if (TERMINAL_STATUSES.includes(task.status)) {
           watchers.delete(id)
           resolve(task)
           onComplete(task)

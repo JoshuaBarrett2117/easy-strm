@@ -8,9 +8,10 @@ import (
 )
 
 type shareIdentifyOutcome struct {
-	media domain.ShareMedia
-	ok    bool
-	err   error
+	media  domain.ShareMedia
+	ok     bool
+	err    error
+	reason string // 识别未成功时写入媒体的失败原因；为空时用 err
 }
 
 // runShareIdentifyWorkers 限制在途文件数；单文件异常隔离，汇总回调始终串行执行。
