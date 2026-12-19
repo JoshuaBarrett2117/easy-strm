@@ -194,13 +194,13 @@ const source = item => {
 </script>
 
 <style scoped>
-.share-gallery { padding: 20px; background: var(--n-color, #f8fafc); color: var(--n-text-color, #263248); }
+.share-gallery { padding: 20px; background: var(--surface-muted); color: var(--text); }
 .gallery-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; font-size: 12px; }
 .gallery-heading strong { font-size: 14px; }
-.gallery-heading strong span { margin-left: 8px; color: #7265dc; }
+.gallery-heading strong span { margin-left: 8px; color: var(--brand); }
 .gallery-heading > span { opacity: .55; }
 .gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 18px; max-height: 720px; overflow-y: auto; padding: 2px 6px 8px 2px; align-items: start; }
-.media-card { min-width: 0; overflow: hidden; border: 1px solid rgba(128, 138, 158, .18); border-radius: 12px; background: var(--n-color, #fff); box-shadow: 0 3px 10px rgba(25, 40, 70, .04); }
+.media-card { min-width: 0; overflow: hidden; border: 1px solid rgba(128, 138, 158, .18); border-radius: 12px; background: var(--surface-solid); box-shadow: var(--shadow-xs); }
 .poster { position: relative; aspect-ratio: 2 / 3; background: rgba(128, 138, 158, .12); overflow: hidden; }
 .poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .poster-empty { height: 100%; display: grid; place-items: center; opacity: .5; font-size: 13px; }
@@ -211,8 +211,8 @@ const source = item => {
 .media-facts { display: flex; justify-content: space-between; margin: 8px 0; font-size: 12px; opacity: .75; }
 .card-actions { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; padding-top: 10px; margin-top: 10px; border-top: 1px solid rgba(128, 138, 158, .15); }
 .manual-path { overflow-wrap: anywhere; opacity: .65; }
-.recognition-note { font-size: 12px; line-height: 18px; color: var(--n-text-color); overflow-wrap: anywhere; }
-.manual-result { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid #ddd; }
+.recognition-note { font-size: 12px; line-height: 18px; color: var(--text); overflow-wrap: anywhere; }
+.manual-result { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .manual-result img { width: 48px; height: 72px; object-fit: cover; }
 .manual-result > div { flex: 1; min-width: 0; }
 .manual-result p { font-size: 12px; opacity: .65; }

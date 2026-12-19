@@ -159,12 +159,12 @@
 .season-sidebar {
   padding: 18px 14px;
   overflow: auto;
-  border-right: 1px solid #e3e8f1;
-  background: #fff;
+  border-right: 1px solid var(--line-strong);
+  background: var(--surface-solid);
 }
 .season-sidebar-title {
   padding: 0 10px 8px;
-  color: #98a2b3;
+  color: var(--text-subtle);
   font-size: 11px;
   font-weight: 800;
   letter-spacing: 1.2px;
@@ -185,9 +185,9 @@
   background: var(--surface-muted, #f5f7fb);
 }
 .season-nav-item.active {
-  border-color: #d8ddff;
+  border-color: var(--brand-ring);
   color: var(--brand, #4848c8);
-  background: linear-gradient(135deg, #ececff, #edfbff);
+  background: linear-gradient(135deg, var(--brand-soft), var(--cyan-soft));
 }
 .season-nav-item strong,
 .season-nav-item small {
@@ -195,7 +195,7 @@
 }
 .season-nav-item small {
   margin-top: 2px;
-  color: #8993a5;
+  color: var(--text-subtle);
 }
 .season-nav-item i {
   display: block;
@@ -203,7 +203,7 @@
   margin-top: 8px;
   overflow: hidden;
   border-radius: 3px;
-  background: #edf0f5;
+  background: var(--surface-sunken);
 }
 .season-nav-item em {
   display: block;
@@ -230,7 +230,7 @@
 }
 .season-content-header p {
   margin: 3px 0 0;
-  color: #7b8496;
+  color: var(--text-subtle);
   font-size: 12px;
 }
 .season-filters {
@@ -239,24 +239,24 @@
 }
 .season-filters span {
   padding: 6px 10px;
-  border: 1px solid #e0e5ee;
+  border: 1px solid var(--line-strong);
   border-radius: 9px;
-  color: #667085;
-  background: #fff;
+  color: var(--text-muted);
+  background: var(--surface-solid);
   font-size: 12px;
 }
 .season-filters .selected {
-  border-color: #d5d5ff;
+  border-color: var(--brand-ring);
   color: var(--brand, #4d4ed0);
-  background: #ececff;
+  background: var(--brand-soft);
 }
 .episode-row {
   margin-top: 10px;
   padding: 15px;
-  border: 1px solid #e1e6ef;
+  border: 1px solid var(--line-strong);
   border-radius: 14px;
-  background: #fff;
-  box-shadow: 0 5px 16px #3341550b;
+  background: var(--surface-solid);
+  box-shadow: var(--shadow-xs);
 }
 .episode-heading {
   display: grid;
@@ -270,8 +270,8 @@
   aspect-ratio: 16 / 9;
   overflow: hidden;
   border-radius: 11px;
-  color: #8993a5;
-  background: #eef1f6;
+  color: var(--text-subtle);
+  background: var(--surface-sunken);
   font-size: 11px;
   display: grid;
   place-items: center;
@@ -296,7 +296,7 @@
 }
 .episode-heading strong {
   display: block;
-  color: #303b55;
+  color: var(--text);
   font-size: 15px;
 }
 .episode-heading small {
@@ -304,7 +304,7 @@
   align-items: flex-end;
   flex-direction: column;
   gap: 5px;
-  color: #8993a5;
+  color: var(--text-subtle);
   white-space: nowrap;
 }
 .episode-file-grid {
@@ -316,9 +316,9 @@
 .episode-file {
   margin-top: 10px;
   padding: 11px 12px;
-  border: 1px solid #e5e9f1;
+  border: 1px solid var(--line-strong);
   border-radius: 11px;
-  background: #fafbfe;
+  background: var(--surface-muted);
 }
 .episode-file > div:first-child {
   display: flex;
@@ -337,7 +337,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  color: #8993a5;
+  color: var(--text-subtle);
   font-size: 11px;
 }
 .movie-detail-shell {
@@ -366,7 +366,7 @@
 }
 .movie-source-header p {
   margin: 3px 0 0;
-  color: #7b8496;
+  color: var(--text-subtle);
   font-size: 12px;
 }
 .movie-source-grid {
@@ -378,10 +378,10 @@
 .movie-source-card {
   min-width: 0;
   padding: 14px;
-  border: 1px solid #e1e6ef;
+  border: 1px solid var(--line-strong);
   border-radius: 13px;
-  background: #fff;
-  box-shadow: 0 5px 16px #3341550b;
+  background: var(--surface-solid);
+  box-shadow: var(--shadow-xs);
 }
 .episode-file-top {
   display: flex;
@@ -397,7 +397,7 @@
 }
 .movie-file-name {
   overflow-wrap: anywhere;
-  color: #667085;
+  color: var(--text-muted);
   font-size: 12px;
 }
 .movie-source-card > a {
@@ -454,7 +454,7 @@
     padding: 10px;
     overflow-x: auto;
     border-right: 0;
-    border-bottom: 1px solid #e3e8f1;
+    border-bottom: 1px solid var(--line-strong);
   }
   .season-sidebar-title {
     display: none;

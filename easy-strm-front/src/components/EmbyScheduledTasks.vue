@@ -5,7 +5,7 @@
     <p class="mb-3 text-sm text-slate-400">执行状态每 5 秒刷新。任务中心记录请求是否提交成功，实际执行结果以此处 Emby 返回结果为准。</p>
     <EmptyState v-if="!loading && !tasks.length && !error" title="暂无定时任务" />
     <div class="space-y-3">
-      <div v-for="task in tasks" :key="task.Id" class="rounded-xl border border-white/10 p-4">
+      <div v-for="task in tasks" :key="task.Id" class="rounded-xl border border-[var(--line-strong)] p-4">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div><strong>{{ task.Name }}</strong><span class="ml-2 text-sm text-slate-400">{{ task.Category }}</span></div>
           <div class="flex items-center gap-2">
@@ -24,7 +24,7 @@
   </PageCard>
   <n-modal :show="!!editing" preset="card" title="编辑触发规则" style="width: min(640px, 94vw)" :mask-closable="!saving" :closable="!saving" @update:show="value => { if (!value) closeEditor() }">
     <p class="mb-3">{{ editing?.Name }} · 时间以 Emby 服务器时区为准。删除全部规则后仅保留手动触发，当前执行不受影响。</p>
-    <div v-for="(rule, index) in draft" :key="index" class="rounded-xl border border-white/10 p-3 mb-3">
+    <div v-for="(rule, index) in draft" :key="index" class="rounded-xl border border-[var(--line-strong)] p-3 mb-3">
       <div class="flex flex-wrap gap-3 items-center">
         <n-select aria-label="触发类型" style="width: 150px" :value="rule.Type" :options="triggerTypes" :disabled="saving" @update:value="value => changeType(rule, value)" />
         <n-select v-if="rule.Type === 'WeeklyTrigger'" aria-label="星期" style="width: 120px" v-model:value="rule.DayOfWeek" :options="weekdays" :disabled="saving" />
