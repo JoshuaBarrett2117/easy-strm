@@ -60,6 +60,19 @@
   --sidebar-bg: rgba(255, 255, 255, 0.78);
   --header-bg: rgba(244, 246, 251, 0.72);
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --error-text: #b91c1c;
+
+  /* 兼容别名：旧组件使用的变量名统一映射到设计令牌，随 html.dark 自动切换 */
+  --border-color: var(--line-strong);
+  --border-subtle: var(--line);
+  --card-bg: var(--surface-solid);
+  --bg-subtle: var(--surface-muted);
+  --bg-hover: var(--surface-sunken);
+  --text-primary: var(--text);
+  --text-secondary: var(--text-muted);
+  --text-tertiary: var(--text-subtle);
+  --text-color-2: var(--text-muted);
+  --text-color-3: var(--text-subtle);
 }
 
 html.dark {
@@ -89,6 +102,7 @@ html.dark {
   --shadow-pop: 0 24px 60px -12px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.06);
   --sidebar-bg: rgba(10, 13, 21, 0.86);
   --header-bg: rgba(7, 9, 15, 0.66);
+  --error-text: #fca5a5;
 }
 
 /* =========================================================

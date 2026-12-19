@@ -489,7 +489,7 @@ loadPresetConfig()
 /* 预设配置区 */
 .preset-section {
   padding: 18px 20px;
-  border: 1px solid solid var(--border-color, #e5e7eb);
+  border: 1px solid var(--border-color, #e5e7eb);
   border-radius: 12px;
   background: var(--card-bg, #fff);
 }
@@ -565,14 +565,14 @@ loadPresetConfig()
   margin-top: 10px;
   padding: 12px;
   border-radius: 8px;
-  background: #fef2f2;
-  border: 1px solid #fecaca;
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.3);
 }
 
 .error-detail-title {
   font-size: 13px;
   font-weight: 700;
-  color: #991b1b;
+  color: var(--error-text);
   margin: 0 0 8px;
 }
 
@@ -583,13 +583,13 @@ loadPresetConfig()
   padding: 6px 8px;
   margin-bottom: 4px;
   border-radius: 6px;
-  background: #fff;
+  background: var(--surface-solid);
   font-size: 12px;
 }
 
 .error-item-name {
   font-weight: 600;
-  color: #374151;
+  color: var(--text);
   word-break: break-all;
 }
 

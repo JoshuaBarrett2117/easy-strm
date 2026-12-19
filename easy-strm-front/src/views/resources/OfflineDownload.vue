@@ -510,9 +510,9 @@ onMounted(() => {
 .rejected-list {
   margin-top: 8px;
   padding: 10px 12px;
-  border: 1px solid #fecaca;
+  border: 1px solid rgba(239, 68, 68, 0.3);
   border-radius: 8px;
-  background: #fef2f2;
+  background: rgba(239, 68, 68, 0.08);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -527,7 +527,7 @@ onMounted(() => {
 
 .rejected-url {
   font-weight: 600;
-  color: #374151;
+  color: var(--text);
   word-break: break-all;
 }
 

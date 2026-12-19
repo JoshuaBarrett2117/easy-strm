@@ -307,12 +307,12 @@ onUnmounted(() => {
   background: var(--card-bg, #fff);
 }
 
-.state-card.queued { border-color: #93c5fd66; background: #eff6ff; }
-.state-card.transferring { border-color: #fbbf2466; background: #fffbeb; }
-.state-card.completed { border-color: #6ee7b766; background: #f0fdf4; }
-.state-card.partial-failed { border-color: #fcd34d66; background: #fffbeb; }
-.state-card.failed { border-color: #fca5a566; background: #fef2f2; }
-.state-card.cancelled { border-color: #d1d5db66; background: #f9fafb; }
+.state-card.queued { border-color: rgba(59, 130, 246, 0.35); background: rgba(59, 130, 246, 0.08); }
+.state-card.transferring { border-color: rgba(245, 158, 11, 0.35); background: rgba(245, 158, 11, 0.08); }
+.state-card.completed { border-color: rgba(16, 185, 129, 0.35); background: rgba(16, 185, 129, 0.08); }
+.state-card.partial-failed { border-color: rgba(245, 158, 11, 0.35); background: rgba(245, 158, 11, 0.08); }
+.state-card.failed { border-color: rgba(239, 68, 68, 0.35); background: rgba(239, 68, 68, 0.08); }
+.state-card.cancelled { border-color: var(--line-strong); background: var(--surface-muted); }
 
 .state-header {
   display: flex;
@@ -361,14 +361,14 @@ onUnmounted(() => {
   text-align: center;
   padding: 10px 8px;
   border-radius: 10px;
-  background: rgba(255,255,255,0.7);
+  background: var(--surface);
   border: 1px solid var(--border-color, #e5e7eb);
 }
 
-.stat-item.success { background: #f0fdf4; border-color: #bbf7d0; }
-.stat-item.failed { background: #fef2f2; border-color: #fecaca; }
-.stat-item.skipped { background: #fffbeb; border-color: #fde68a; }
-.stat-item.total { background: #eff6ff; border-color: #bfdbfe; }
+.stat-item.success { background: rgba(16, 185, 129, 0.08); border-color: rgba(16, 185, 129, 0.3); }
+.stat-item.failed { background: rgba(239, 68, 68, 0.08); border-color: rgba(239, 68, 68, 0.3); }
+.stat-item.skipped { background: rgba(245, 158, 11, 0.08); border-color: rgba(245, 158, 11, 0.3); }
+.stat-item.total { background: rgba(59, 130, 246, 0.08); border-color: rgba(59, 130, 246, 0.3); }
 
 .stat-num {
   display: block;
@@ -427,7 +427,7 @@ onUnmounted(() => {
   justify-content: space-between;
   gap: 10px;
   padding: 8px 12px;
-  background: rgba(255,255,255,0.8);
+  background: var(--surface);
   border: 1px solid var(--border-color, #e5e7eb);
   border-radius: 8px;
   font-size: 13px;
