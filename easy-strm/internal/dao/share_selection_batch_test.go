@@ -15,6 +15,7 @@ import (
 func expectSelectionPreparation(mock sqlmock.Sqlmock, work string) {
 	mock.ExpectBegin()
 	mock.ExpectExec(regexp.QuoteMeta(shareSelectionLockSQL)).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(regexp.QuoteMeta(shareSelectionReleaseRemovedBatchSQL)).WithArgs(work).WillReturnResult(sqlmock.NewResult(0, 0))
 	for _, query := range shareSelectionPrepareSQL {
 		expect := mock.ExpectExec(regexp.QuoteMeta(query))
 		if strings.Contains(query, "$1") {
@@ -100,6 +101,7 @@ func TestSelectionBatchEveryMaterializationFailureRollsBack(t *testing.T) {
 		database, mock, _ := sqlmock.New()
 		mock.ExpectBegin()
 		mock.ExpectExec(regexp.QuoteMeta(shareSelectionLockSQL)).WillReturnResult(sqlmock.NewResult(0, 1))
+		mock.ExpectExec(regexp.QuoteMeta(shareSelectionReleaseRemovedBatchSQL)).WillReturnResult(sqlmock.NewResult(0, 0))
 		for index, query := range shareSelectionPrepareSQL {
 			expect := mock.ExpectExec(regexp.QuoteMeta(query))
 			if index == failure {
@@ -126,6 +128,7 @@ func TestSelectionBatchBlockedSQLCancellation(t *testing.T) {
 		mock.ExpectBegin()
 		if blocked != shareSelectionLockSQL {
 			mock.ExpectExec(regexp.QuoteMeta(shareSelectionLockSQL)).WillReturnResult(sqlmock.NewResult(0, 1))
+			mock.ExpectExec(regexp.QuoteMeta(shareSelectionReleaseRemovedBatchSQL)).WillReturnResult(sqlmock.NewResult(0, 0))
 		}
 		mock.ExpectExec(regexp.QuoteMeta(blocked)).WillDelayFor(time.Second).WillReturnResult(sqlmock.NewResult(0, 1))
 		mock.ExpectRollback()

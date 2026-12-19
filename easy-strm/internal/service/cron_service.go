@@ -26,11 +26,13 @@ type CronParameter struct {
 
 // CronHandler 将稳定标识绑定到实际代码方法。
 type CronHandler struct {
-	Key         string                                                          `json:"key"`
-	Name        string                                                          `json:"name"`
-	DefaultCron string                                                          `json:"default_cron,omitempty"`
-	Parameters  []CronParameter                                                 `json:"parameters"`
-	Execute     func(context.Context, *domain.CronTask, string) (string, error) `json:"-"`
+	Key         string          `json:"key"`
+	Name        string          `json:"name"`
+	DefaultCron string          `json:"default_cron,omitempty"`
+	Parameters  []CronParameter `json:"parameters"`
+	// ManualOnly 为 true 时只允许手动触发：即使任务启用且配置了 cron，也不进入调度器、不计算下次运行时间。
+	ManualOnly bool                                                            `json:"manual_only,omitempty"`
+	Execute    func(context.Context, *domain.CronTask, string) (string, error) `json:"-"`
 }
 
 // CronService 统一配置、调度和执行状态。
@@ -219,7 +221,8 @@ func (s *CronService) replaceLocked(t *domain.CronTask) error {
 	if err != nil {
 		return err
 	}
-	if _, ok := s.handlers[t.Handler]; !ok {
+	handler, ok := s.handlers[t.Handler]
+	if !ok {
 		return fmt.Errorf("处理器未注册: %s", t.Handler)
 	}
 	if entry, ok := s.entries[t.ID]; ok {
@@ -227,7 +230,7 @@ func (s *CronService) replaceLocked(t *domain.CronTask) error {
 		delete(s.entries, t.ID)
 	}
 	t.NextRunTime = nil
-	if t.Status == "enabled" {
+	if t.Status == "enabled" && !handler.ManualOnly {
 		id := t.ID
 		s.entries[id] = s.engine.Schedule(schedule, cron.FuncJob(func() {
 			if _, err := s.Run(id, "scheduled"); err != nil {
@@ -427,7 +430,7 @@ func (s *CronService) reserveRun(id int, trigger string) (*cronRun, error) {
 	if t == nil {
 		return nil, fmt.Errorf("任务不存在")
 	}
-	if t.Handler == "share_strm_full_reconciliation" && trigger != "manual" {
+	if h := s.handlers[t.Handler]; (h.ManualOnly || t.Handler == "share_strm_full_reconciliation") && trigger != "manual" {
 		return nil, fmt.Errorf("分享库全量对账仅允许手动触发，禁止定时全量")
 	}
 	if trigger == "scheduled" && t.Status != "enabled" {

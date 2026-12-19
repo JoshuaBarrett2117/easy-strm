@@ -337,7 +337,7 @@ func RegisterShareStrmCronHandlers(cron *CronService, exporter *ShareStrmService
 			key, name = "share_strm_full_reconciliation", "分享库 STRM 全量对账（仅手动）"
 			expression = ""
 		}
-		cron.Register(CronHandler{Key: key, Name: name, DefaultCron: expression, Parameters: []CronParameter{}, Execute: func(ctx context.Context, task *domain.CronTask, id string) (string, error) {
+		cron.Register(CronHandler{Key: key, Name: name, DefaultCron: expression, Parameters: []CronParameter{}, ManualOnly: mode == "reconciliation", Execute: func(ctx context.Context, task *domain.CronTask, id string) (string, error) {
 			if err := runner.Run(ctx, mode, id); err != nil {
 				return "", err
 			}

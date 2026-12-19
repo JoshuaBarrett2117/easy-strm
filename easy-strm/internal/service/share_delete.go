@@ -62,7 +62,7 @@ func (s *ShareRecordService) deleteShare(ctx context.Context, id int) error {
 	if len(entries) > 0 {
 		// 路径锁须持有到分享记录删除完成，防止其他导出在记录删除前重新写入同一路径。
 		var unlock func()
-		paths, unlock, err = s.deleteOwnedStrmFiles(ctx, entries)
+		paths, unlock, err = s.deleteOwnedStrmFiles(ctx, id, entries)
 		defer unlock()
 		if err != nil {
 			return err
@@ -71,9 +71,48 @@ func (s *ShareRecordService) deleteShare(ctx context.Context, id int) error {
 	return s.dao.DeleteWithStrm(ctx, id, entries, paths)
 }
 
+// shareDeletePathBatch 单次持有的路径锁上限。每个路径（含父目录）占用一个 PostgreSQL 咨询锁，
+// 数万文件的大分享一次性加锁会耗尽共享锁表（pq: out of shared memory），超过上限时改为分批删除。
+var shareDeletePathBatch = 2000
+
+// deleteOwnedStrmBatches 大分享先标记失效，再逐批“加锁→登记→删文件→清登记→释放”，
+// 失败时已完成批次保留，重试只处理剩余文件；全部完成后由调用方删除分享记录。
+func (s *ShareRecordService) deleteOwnedStrmBatches(ctx context.Context, id int, entry string, paths []string, ids map[string]bool) error {
+	if err := s.dao.FreezeShareForDelete(ctx, id); err != nil {
+		return err
+	}
+	for start := 0; start < len(paths); start += shareDeletePathBatch {
+		chunk := paths[start:min(start+shareDeletePathBatch, len(paths))]
+		if err := s.deleteOwnedStrmChunk(ctx, entry, chunk, ids); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *ShareRecordService) deleteOwnedStrmChunk(ctx context.Context, entry string, chunk []string, ids map[string]bool) error {
+	unlock, err := s.lockStrmDeletePaths(ctx, chunk)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err = s.dao.RememberShareDeletePaths(ctx, entry, chunk); err != nil {
+		return err
+	}
+	for _, p := range chunk {
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		if err = removeOwnedStrm(p, ids); err != nil {
+			return err
+		}
+	}
+	return s.dao.DeleteShareStrmPaths(ctx, chunk)
+}
+
 // deleteOwnedStrmFiles 先验证全部候选，再在路径锁内删除仍指向本分享的 STRM 文件。
 // 返回登记删除的路径与路径锁的释放函数；释放函数总是可调用，由调用方在删除记录后释放。
-func (s *ShareRecordService) deleteOwnedStrmFiles(ctx context.Context, entries []string) ([]string, func(), error) {
+func (s *ShareRecordService) deleteOwnedStrmFiles(ctx context.Context, id int, entries []string) ([]string, func(), error) {
 	noop := func() {}
 	ids := make(map[string]bool, len(entries))
 	for _, entry := range entries {
@@ -82,6 +121,10 @@ func (s *ShareRecordService) deleteOwnedStrmFiles(ctx context.Context, entries [
 	paths, err := s.ownedStrmPaths(ctx, entries, ids)
 	if err != nil {
 		return nil, noop, err
+	}
+	if len(paths) > shareDeletePathBatch {
+		// 分批路径的登记已逐批清理，返回空路径让最终事务只删除分享记录与映射。
+		return nil, noop, s.deleteOwnedStrmBatches(ctx, id, entries[0], paths, ids)
 	}
 	unlock, err := s.lockStrmDeletePaths(ctx, paths)
 	if err != nil {

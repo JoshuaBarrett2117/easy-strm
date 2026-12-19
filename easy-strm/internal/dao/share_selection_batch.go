@@ -34,6 +34,11 @@ const shareSelectionLiveJoin = ` FROM t_share_export_candidate_item i JOIN t_sha
 const shareSelectionLivePredicate = `NOT i.revoked AND c.available AND c.state='active' AND f.available AND NOT r.share_cancelled AND f.status='identified' AND live.work_key=i.work_key
  AND ((live.media_type='movie' AND i.season_number=0 AND i.episode_number=0) OR (live.media_type='tv' AND EXISTS(SELECT 1 FROM t_share_media_file_episode e WHERE e.file_id=f.id AND e.season_number=i.season_number AND e.episode_number=i.episode_number)))`
 
+// shareSelectionReleaseRemovedBatchSQL 手选候选已永久移除（源文件被删）时先降级为 auto，避免一条不可恢复的手选阻断整批导出。
+const shareSelectionReleaseRemovedBatchSQL = `UPDATE t_share_media_selection s SET selection_mode='auto',updated_at=now()
+ FROM t_share_export_candidate c WHERE s.source_kind='share' AND s.selection_mode='manual' AND ($1='' OR s.work_key=$1)
+ AND c.candidate_id=s.selected_candidate_id AND c.state='removed'`
+
 var shareSelectionPrepareSQL = []string{
 	`CREATE TEMP TABLE selection_valid_member ON COMMIT DROP AS
  SELECT i.candidate_id,i.work_key,i.season_number,i.episode_number,c.share_id,c.source_file_id,c.file_size` + shareSelectionLiveJoin + ` WHERE ($1='' OR i.work_key=$1) AND ` + shareSelectionLivePredicate,
@@ -69,7 +74,7 @@ func lockShareSelection(ctx context.Context, transaction *sql.Tx) error {
 }
 
 // ResolveSelections 原子解析全库或指定作品，单次物化有效成员，绝不为失效手选自动候补；
-// 失效手选整批回滚报错，无候补的自动选择跳过（不改、不删、不阻断）。
+// 候选已永久移除的手选先降级为 auto；其余失效手选整批回滚报错，无候补的自动选择跳过（不改、不删、不阻断）。
 func (store *ShareRecordDAO) ResolveSelections(ctx context.Context, work string) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
@@ -80,6 +85,9 @@ func (store *ShareRecordDAO) ResolveSelections(ctx context.Context, work string)
 	defer transaction.Rollback()
 	if err = lockShareSelection(ctx, transaction); err != nil {
 		return 0, err
+	}
+	if _, err = transaction.ExecContext(ctx, shareSelectionReleaseRemovedBatchSQL, work); err != nil {
+		return 0, fmt.Errorf("释放已移除来源的手选：%w", err)
 	}
 	for _, query := range shareSelectionPrepareSQL {
 		if err = ctx.Err(); err != nil {
