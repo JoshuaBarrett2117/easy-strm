@@ -73,6 +73,25 @@ func (d *ShareRecordDAO) RememberShareDeletePaths(ctx context.Context, entry str
 	return err
 }
 
+// FreezeShareForDelete 大分享分批删除前先标记失效，阻止导出在分批释放路径锁期间重新选择该分享的来源。
+func (d *ShareRecordDAO) FreezeShareForDelete(ctx context.Context, id int) error {
+	_, err := d.db.ExecContext(ctx, "UPDATE t_share_record SET share_cancelled=TRUE,version=version+1,updated_at=now() WHERE id=$1 AND NOT share_cancelled", id)
+	return err
+}
+
+// DeleteShareStrmPaths 在单个事务中清理一批已删除 STRM 的文件、历史与导出状态登记。
+func (d *ShareRecordDAO) DeleteShareStrmPaths(ctx context.Context, paths []string) error {
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = deleteShareStrmRecords(ctx, tx, nil, paths); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func deleteShareStrmRecords(ctx context.Context, tx *sql.Tx, entries, paths []string) error {
 	if len(paths) > 0 {
 		for _, query := range []string{

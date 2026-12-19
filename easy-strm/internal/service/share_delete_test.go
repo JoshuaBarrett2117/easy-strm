@@ -176,3 +176,49 @@ func expectShareDeletePathLock(mock sqlmock.Sqlmock, p string) {
 		mock.ExpectQuery(query).WithArgs(q).WillReturnRows(sqlmock.NewRows([]string{"ok"}).AddRow(true))
 	}
 }
+
+func TestDeleteLargeShareRemovesStrmInBatches(t *testing.T) {
+	db, mock, _ := sqlmock.New()
+	defer db.Close()
+	previous := shareDeletePathBatch
+	shareDeletePathBatch = 1
+	defer func() { shareDeletePathBatch = previous }()
+	dir := t.TempDir()
+	paths := []string{filepath.Join(dir, "a.strm"), filepath.Join(dir, "b.strm")}
+	for _, p := range paths {
+		if err := os.WriteFile(p, []byte("https://host/share-strm/entry-1"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mock.ExpectQuery("SELECT url FROM t_share_record").WillReturnRows(sqlmock.NewRows([]string{"url"}).AddRow("https://115.com/s/abc"))
+	mock.ExpectQuery("SELECT EXISTS").WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
+	mock.ExpectQuery("SELECT id FROM t_share_strm").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow("entry-1"))
+	mock.ExpectQuery("SELECT output_path").WillReturnRows(sqlmock.NewRows([]string{"path", "linked"}).AddRow(paths[0], true).AddRow(paths[1], true))
+	mock.ExpectExec("UPDATE t_share_record SET share_cancelled=TRUE").WithArgs(7).WillReturnResult(sqlmock.NewResult(0, 1))
+	for _, p := range paths {
+		expectShareDeletePathLock(mock, p)
+		mock.ExpectExec("INSERT INTO t_strm_export_history").WillReturnResult(sqlmock.NewResult(0, 1))
+		mock.ExpectBegin()
+		for _, table := range []string{"t_strm_file", "t_strm_export_history", "t_strm_export_state"} {
+			mock.ExpectExec("DELETE FROM " + table).WillReturnResult(sqlmock.NewResult(0, 1))
+		}
+		mock.ExpectCommit()
+		mock.ExpectExec("SELECT pg_advisory_unlock_all").WillReturnResult(sqlmock.NewResult(0, 0))
+	}
+	mock.ExpectBegin()
+	for _, table := range []string{"t_share_media_selection", "t_share_strm", "t_share_record", "t_share_media"} {
+		mock.ExpectExec("DELETE FROM " + table).WillReturnResult(sqlmock.NewResult(0, 1))
+	}
+	mock.ExpectCommit()
+	if err := NewShareRecordService(dao.NewShareRecordDAO(db), nil, nil, nil).Delete(context.Background(), 7); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range paths {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("STRM未删除: %s", p)
+		}
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

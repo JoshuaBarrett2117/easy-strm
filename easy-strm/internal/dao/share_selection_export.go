@@ -56,7 +56,14 @@ func (d *ShareRecordDAO) ResolveSelection(ctx context.Context, key string) (doma
 	}
 	if !selection.Valid {
 		if selection.Mode == "manual" {
-			return selection, 0, ErrShareSelectionUnavailable
+			released, releaseErr := releaseRemovedManualSelection(ctx, transaction, key)
+			if releaseErr != nil {
+				return selection, 0, releaseErr
+			}
+			if !released {
+				return selection, 0, ErrShareSelectionUnavailable
+			}
+			selection.Mode = "auto"
 		}
 		var candidate int64
 		err = transaction.QueryRowContext(ctx, `SELECT c.candidate_id`+shareSelectionLiveJoin+`
@@ -83,6 +90,21 @@ func (d *ShareRecordDAO) ResolveSelection(ctx context.Context, key string) (doma
 		return selection, 0, err
 	}
 	return selection, source, transaction.Commit()
+}
+
+// shareSelectionReleaseRemovedManualSQL 手选指向的候选已因源文件被删除而永久移除（state='removed'）时，
+// 原选择已不可能恢复，降级为 auto 交给确定性候补；仅暂时不可用（如分享失效、文件待识别）的手选仍保持报错。
+const shareSelectionReleaseRemovedManualSQL = `UPDATE t_share_media_selection s SET selection_mode='auto',updated_at=now()
+ FROM t_share_export_candidate c WHERE s.media_item_key=$1 AND s.source_kind='share' AND s.selection_mode='manual'
+ AND c.candidate_id=s.selected_candidate_id AND c.state='removed'`
+
+func releaseRemovedManualSelection(ctx context.Context, transaction *sql.Tx, key string) (bool, error) {
+	result, err := transaction.ExecContext(ctx, shareSelectionReleaseRemovedManualSQL, key)
+	if err != nil {
+		return false, err
+	}
+	affected, err := result.RowsAffected()
+	return affected == 1, err
 }
 
 // AnchorSelectionPath 在文件发布前固定路径，发布或凭证失败的重试仍使用同一路径。

@@ -11,7 +11,7 @@ import (
 )
 
 func TestSelectionResolveStickyAndFallback(t *testing.T) {
-	for _, scenario := range []string{"valid-auto", "valid-manual", "invalid-manual", "fallback", "zero-candidates"} {
+	for _, scenario := range []string{"valid-auto", "valid-manual", "invalid-manual", "removed-manual", "fallback", "zero-candidates"} {
 		t.Run(scenario, func(t *testing.T) {
 			database, mock, _ := sqlmock.New()
 			defer database.Close()
@@ -19,24 +19,31 @@ func TestSelectionResolveStickyAndFallback(t *testing.T) {
 			mock.ExpectExec(regexp.QuoteMeta(shareSelectionLockSQL)).WillReturnResult(sqlmock.NewResult(0, 1))
 			mode := "auto"
 			valid := scenario == "valid-auto" || scenario == "valid-manual"
-			if scenario == "valid-manual" || scenario == "invalid-manual" {
+			if scenario == "valid-manual" || scenario == "invalid-manual" || scenario == "removed-manual" {
 				mode = "manual"
 			}
 			mock.ExpectQuery("SELECT s.media_item_key").WithArgs("work:0:0").WillReturnRows(sqlmock.NewRows([]string{"key", "work", "season", "episode", "candidate", "mode", "revision", "exported", "path", "kind", "ref", "title", "valid"}).AddRow("work:0:0", "work", 0, 0, 7, mode, 3, 2, "fixed.strm", "share", "", "film", valid))
-			if !valid && mode == "auto" {
+			if !valid && mode == "manual" {
+				released := int64(0)
+				if scenario == "removed-manual" {
+					released = 1
+				}
+				mock.ExpectExec(regexp.QuoteMeta(shareSelectionReleaseRemovedManualSQL)).WithArgs("work:0:0").WillReturnResult(sqlmock.NewResult(0, released))
+			}
+			if !valid && (mode == "auto" || scenario == "removed-manual") {
 				rows := sqlmock.NewRows([]string{"candidate"})
-				if scenario == "fallback" {
+				if scenario == "fallback" || scenario == "removed-manual" {
 					rows.AddRow(9)
 				}
 				mock.ExpectQuery("SELECT c.candidate_id.*ORDER BY c.file_size DESC,c.share_id,c.source_file_id,c.candidate_id").WithArgs("work", 0, 0).WillReturnRows(rows)
-				if scenario == "fallback" {
+				if scenario == "fallback" || scenario == "removed-manual" {
 					mock.ExpectExec("UPDATE t_share_media_selection").WithArgs("work:0:0", int64(9)).WillReturnResult(sqlmock.NewResult(0, 1))
 					mock.ExpectExec("SELECT share_export_enqueue").WithArgs("work").WillReturnResult(sqlmock.NewResult(0, 1))
 				}
 			}
-			if valid || scenario == "fallback" {
+			if valid || scenario == "fallback" || scenario == "removed-manual" {
 				candidate := int64(7)
-				if scenario == "fallback" {
+				if scenario == "fallback" || scenario == "removed-manual" {
 					candidate = 9
 				}
 				mock.ExpectQuery("SELECT source_file_id").WithArgs(candidate).WillReturnRows(sqlmock.NewRows([]string{"source"}).AddRow(21))
@@ -45,7 +52,7 @@ func TestSelectionResolveStickyAndFallback(t *testing.T) {
 				mock.ExpectRollback()
 			}
 			selection, source, err := NewShareRecordDAO(database).ResolveSelection(context.Background(), "work:0:0")
-			if valid || scenario == "fallback" {
+			if valid || scenario == "fallback" || scenario == "removed-manual" {
 				if err != nil || source != 21 || selection.RelativePath != "fixed.strm" {
 					t.Fatalf("selection=%+v source=%d err=%v", selection, source, err)
 				}
