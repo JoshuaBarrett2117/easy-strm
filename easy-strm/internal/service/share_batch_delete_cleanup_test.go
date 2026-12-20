@@ -19,7 +19,7 @@ func expectBatchDeleteCascade(t *testing.T, mock sqlmock.Sqlmock, id int, code, 
 	mock.ExpectQuery("SELECT EXISTS").WithArgs(id, code).WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(shared))
 	if !shared {
 		mock.ExpectQuery("SELECT id FROM t_share_strm").WithArgs(code).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(code))
-		mock.ExpectQuery("SELECT output_path").WillReturnRows(sqlmock.NewRows([]string{"path", "linked"}).AddRow(path, true))
+		mock.ExpectQuery("SELECT output_path").WillReturnRows(sqlmock.NewRows([]string{"path", "linked", "claimed"}).AddRow(path, true, false))
 		expectShareDeletePathLock(mock, path)
 		mock.ExpectExec("INSERT INTO t_strm_export_history").WillReturnResult(sqlmock.NewResult(0, 1))
 	}

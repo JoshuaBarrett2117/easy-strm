@@ -6,10 +6,15 @@ import (
 	"github.com/lib/pq"
 )
 
-// ShareDeletePath 包含导出文件路径及是否有明确的播放映射关联。
+// ShareDeletePath 分享导出候选路径及数据库中的归属证据。
+//   - Linked：导出状态的播放映射属于待删分享，或此前删除已登记（share-delete:<映射ID>），数据库确定归属本分享；
+//   - Claimed：存在其他有效归属（同属分享库但映射不在待删集合、或其他导出 owner），且状态不是 missing。
+//
+// 两者都为 false 时数据库没有归属信息（历史改名路径、旧清单），由 Service 读取文件内容判定。
 type ShareDeletePath struct {
-	Path   string
-	Linked bool
+	Path    string
+	Linked  bool
+	Claimed bool
 }
 
 // ShareDeleteURL 获取待删除分享链接，用于兼容没有分享ID的历史播放映射。
@@ -41,13 +46,10 @@ func (d *ShareRecordDAO) ShareDeleteEntries(ctx context.Context, code string) ([
 	return ids, rows.Err()
 }
 
-// ShareDeletePaths 查询当前及历史分享导出清单，历史路径由Service校验文件内容后确定归属。
+// ShareDeletePaths 查询当前及历史分享导出清单，并按导出状态给出每个路径的归属证据（见 ShareDeletePath）。
+// 只返回分享库（share:default 状态/历史或 strm_config_id=-1 清单）中出现过的路径；其他 owner 的导出状态只用于标记 Claimed。
 func (d *ShareRecordDAO) ShareDeletePaths(ctx context.Context, entries []string) ([]ShareDeletePath, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT output_path,bool_or(linked) FROM (
- SELECT output_path,COALESCE(share_strm_id=ANY($1::text[]),FALSE) AS linked FROM t_strm_export_state WHERE owner_key='share:default'
- UNION ALL SELECT output_path,reason IN (SELECT 'share-delete:'||unnest($1::text[])) FROM t_strm_export_history WHERE owner_key='share:default'
- UNION ALL SELECT local_strm_path,FALSE FROM t_strm_file WHERE strm_config_id=-1
- ) paths WHERE COALESCE(output_path,'')<>'' GROUP BY output_path`, pq.Array(entries))
+	rows, err := d.db.QueryContext(ctx, shareDeletePathsSQL, pq.Array(entries))
 	if err != nil {
 		return nil, err
 	}
@@ -55,13 +57,25 @@ func (d *ShareRecordDAO) ShareDeletePaths(ctx context.Context, entries []string)
 	paths := []ShareDeletePath{}
 	for rows.Next() {
 		var p ShareDeletePath
-		if err = rows.Scan(&p.Path, &p.Linked); err != nil {
+		if err = rows.Scan(&p.Path, &p.Linked, &p.Claimed); err != nil {
 			return nil, err
 		}
 		paths = append(paths, p)
 	}
 	return paths, rows.Err()
 }
+
+// shareDeletePathsSQL 先按路径聚合分享库清单：linked=任一来源确定属于待删映射，claimed=分享库内其他映射仍有效持有；
+// 再对既非 linked 也非 claimed 的路径按 output_path 索引检查其他 owner 的有效导出状态。
+const shareDeletePathsSQL = `SELECT output_path,linked,claimed OR (NOT linked AND EXISTS(
+  SELECT 1 FROM t_strm_export_state o WHERE o.output_path=p.output_path AND o.owner_key<>'share:default' AND o.state<>'missing'))
+ FROM (SELECT output_path,bool_or(linked) AS linked,bool_or(claimed) AS claimed FROM (
+  SELECT output_path,COALESCE(share_strm_id=ANY($1::text[]),FALSE) AS linked,
+   state<>'missing' AND COALESCE(share_strm_id,'')<>'' AND NOT share_strm_id=ANY($1::text[]) AS claimed
+   FROM t_strm_export_state WHERE owner_key='share:default'
+  UNION ALL SELECT output_path,reason IN (SELECT 'share-delete:'||unnest($1::text[])),FALSE FROM t_strm_export_history WHERE owner_key='share:default'
+  UNION ALL SELECT local_strm_path,FALSE,FALSE FROM t_strm_file WHERE strm_config_id=-1
+ ) paths WHERE COALESCE(output_path,'')<>'' GROUP BY output_path) p`
 
 // RememberShareDeletePaths 在删除文件前登记清理归属，部分失败或事务失败后仍能找回历史路径。
 func (d *ShareRecordDAO) RememberShareDeletePaths(ctx context.Context, entry string, paths []string) error {
