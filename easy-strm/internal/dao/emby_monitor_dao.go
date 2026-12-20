@@ -106,7 +106,25 @@ func (d *EmbyMonitorDAO) CloseMissingSessions(serverID int, active []string, bef
 	return err
 }
 
+// embyMonitorUpsertSQL 批量 upsert 媒体扫描结果：新条目写入 first_seen_at/is_baseline，
+// 已有条目只在展示字段变化时更新（不改 first_seen_at/is_baseline）。
+const embyMonitorUpsertSQL = `INSERT INTO t_emby_monitor_item(server_id,item_id,item_type,name,series_name,production_year,image_tag,date_created,first_seen_at,is_baseline)
+			SELECT $2,item.item_id,item.item_type,item.name,COALESCE(item.series_name,''),COALESCE(item.year,0),COALESCE(item.image_tag,''),item.date_created,$3,$4
+			FROM jsonb_to_recordset($1::jsonb) AS item(item_id text,item_type text,name text,series_name text,year integer,image_tag text,date_created timestamptz)
+			ON CONFLICT(server_id,item_id) DO UPDATE SET item_type=EXCLUDED.item_type,name=EXCLUDED.name,
+			series_name=EXCLUDED.series_name,production_year=EXCLUDED.production_year,image_tag=EXCLUDED.image_tag,date_created=EXCLUDED.date_created
+			WHERE (t_emby_monitor_item.item_type,t_emby_monitor_item.name,t_emby_monitor_item.series_name,t_emby_monitor_item.production_year,t_emby_monitor_item.image_tag,t_emby_monitor_item.date_created)
+			IS DISTINCT FROM (EXCLUDED.item_type,EXCLUDED.name,EXCLUDED.series_name,EXCLUDED.production_year,EXCLUDED.image_tag,EXCLUDED.date_created)`
+
+// embyMonitorExistingSQL 一次读出该实例已存条目的比较字段，用于在 Go 侧跳过未变化条目。
+// 不用 item_id = ANY($2) 过滤：每轮扫描覆盖整个媒体库，按 server_id 顺序读比逐个探测主键更省（本地 9 万行约 90ms 对 250ms）。
+const embyMonitorExistingSQL = `SELECT item_id,item_type,name,series_name,production_year,image_tag,date_created
+			FROM t_emby_monitor_item WHERE server_id=$1`
+
 // UpsertItems 保存媒体扫描结果，首次基线不会被视为新入库。
+// 每 5 分钟的全量扫描里绝大多数条目没有变化：先在同一事务内一次查询已存字段，
+// 只把新条目和字段确有变化的条目交给批量 upsert；upsert 仍保留 ON CONFLICT 与 IS DISTINCT FROM 兜底，
+// 因此写入结果与逐条全部 upsert 完全一致，只是省掉了无效语句。
 func (d *EmbyMonitorDAO) UpsertItems(serverID int, items []domain.EmbyMonitorItem, baseline bool, now time.Time) error {
 	if len(items) == 0 {
 		return nil
@@ -125,29 +143,79 @@ func (d *EmbyMonitorDAO) UpsertItems(serverID int, items []domain.EmbyMonitorIte
 		return err
 	}
 	defer tx.Rollback()
-	const batchSize = 500
-	for start := 0; start < len(keys); start += batchSize {
-		batch := make([]domain.EmbyMonitorItem, 0, min(batchSize, len(keys)-start))
-		for _, key := range keys[start:min(start+batchSize, len(keys))] {
-			batch = append(batch, latest[key])
+	stored, err := loadEmbyMonitorStoredItems(tx, serverID, latest)
+	if err != nil {
+		return err
+	}
+	pending := make([]domain.EmbyMonitorItem, 0)
+	for _, key := range keys {
+		item := latest[key]
+		if existing, ok := stored[key]; ok && embyMonitorItemUnchanged(existing, item) {
+			continue
 		}
+		pending = append(pending, item)
+	}
+	const batchSize = 500
+	for start := 0; start < len(pending); start += batchSize {
+		batch := pending[start:min(start+batchSize, len(pending))]
 		payload, marshalErr := json.Marshal(batch)
 		if marshalErr != nil {
 			return marshalErr
 		}
-		_, err = tx.Exec(`INSERT INTO t_emby_monitor_item(server_id,item_id,item_type,name,series_name,production_year,image_tag,date_created,first_seen_at,is_baseline)
-			SELECT $2,item.item_id,item.item_type,item.name,COALESCE(item.series_name,''),COALESCE(item.year,0),COALESCE(item.image_tag,''),item.date_created,$3,$4
-			FROM jsonb_to_recordset($1::jsonb) AS item(item_id text,item_type text,name text,series_name text,year integer,image_tag text,date_created timestamptz)
-			ON CONFLICT(server_id,item_id) DO UPDATE SET item_type=EXCLUDED.item_type,name=EXCLUDED.name,
-			series_name=EXCLUDED.series_name,production_year=EXCLUDED.production_year,image_tag=EXCLUDED.image_tag,date_created=EXCLUDED.date_created
-			WHERE (t_emby_monitor_item.item_type,t_emby_monitor_item.name,t_emby_monitor_item.series_name,t_emby_monitor_item.production_year,t_emby_monitor_item.image_tag,t_emby_monitor_item.date_created)
-			IS DISTINCT FROM (EXCLUDED.item_type,EXCLUDED.name,EXCLUDED.series_name,EXCLUDED.production_year,EXCLUDED.image_tag,EXCLUDED.date_created)`,
-			string(payload), serverID, now, baseline)
-		if err != nil {
+		if _, err = tx.Exec(embyMonitorUpsertSQL, string(payload), serverID, now, baseline); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
+}
+
+// embyMonitorStoredItem 是参与“是否变化”判断的已存字段，与 upsert 的 IS DISTINCT FROM 列一一对应。
+type embyMonitorStoredItem struct {
+	itemType, name, seriesName, imageTag string
+	year                                 int
+	dateCreated                          time.Time
+}
+
+// loadEmbyMonitorStoredItems 读取实例已存条目，只保留本轮扫描里出现的 item_id（已从 Emby 删除的旧行不参与比较）。
+func loadEmbyMonitorStoredItems(tx *sql.Tx, serverID int, wanted map[string]domain.EmbyMonitorItem) (map[string]embyMonitorStoredItem, error) {
+	rows, err := tx.Query(embyMonitorExistingSQL, serverID)
+	if err != nil {
+		return nil, fmt.Errorf("读取已入库 Emby 媒体失败: %w", err)
+	}
+	defer rows.Close()
+	stored := make(map[string]embyMonitorStoredItem, len(wanted))
+	for rows.Next() {
+		var id string
+		var item embyMonitorStoredItem
+		if err = rows.Scan(&id, &item.itemType, &item.name, &item.seriesName, &item.year, &item.imageTag, &item.dateCreated); err != nil {
+			return nil, err
+		}
+		if _, ok := wanted[id]; ok {
+			stored[id] = item
+		}
+	}
+	return stored, rows.Err()
+}
+
+// embyMonitorItemUnchanged 判断扫描结果写入后是否与已存行完全相同（即 upsert 的 WHERE 会过滤掉）。
+// 只在能确定相同时返回 true；无法确定时返回 false，交给数据库侧 IS DISTINCT FROM 判断，保证语义不变。
+func embyMonitorItemUnchanged(stored embyMonitorStoredItem, item domain.EmbyMonitorItem) bool {
+	if stored.itemType != item.ItemType || stored.name != item.Name || stored.seriesName != item.SeriesName ||
+		stored.year != item.Year || stored.imageTag != item.ImageTag {
+		return false
+	}
+	dateCreated, ok := postgresMicrosecondTime(item.DateCreated)
+	return ok && stored.dateCreated.Equal(dateCreated)
+}
+
+// postgresMicrosecondTime 模拟 PostgreSQL timestamptz 把纳秒时间舍入到微秒；
+// 恰好落在半微秒（PG 用 rint 银行家舍入，结果依赖浮点解析）时返回 false，表示无法在 Go 侧确定。
+func postgresMicrosecondTime(value time.Time) (time.Time, bool) {
+	remainder := value.Nanosecond() % int(time.Microsecond)
+	if remainder == int(time.Microsecond)/2 {
+		return time.Time{}, false
+	}
+	return value.Round(time.Microsecond), true
 }
 
 // GetState 查询实例监控状态。
