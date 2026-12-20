@@ -381,7 +381,7 @@ func (s *TelegramBotService) sendStatus(ctx context.Context, instance *telegram.
 }
 
 func (s *TelegramBotService) sendTasks(ctx context.Context, instance *telegram.Bot) {
-	tasks, err := s.tasks.GetUnified()
+	tasks, err := s.tasks.GetRecent(botRecentTaskLimit)
 	if err != nil {
 		s.sendError(ctx, instance, "读取任务失败", err)
 		return

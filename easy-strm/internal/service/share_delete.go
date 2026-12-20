@@ -144,7 +144,12 @@ func (s *ShareRecordService) deleteOwnedStrmFiles(ctx context.Context, id int, e
 	return paths, unlock, nil
 }
 
-// ownedStrmPaths 返回排序后的待删除路径：文件内容指向本分享播放 ID，或清单记录为已关联；历史改名文件也通过播放URL精确匹配。
+// ownedStrmPaths 返回排序后的待删除路径。归属优先按数据库导出状态判定，只有数据库没有归属信息的路径才读取文件内容：
+//   - Linked（导出状态/删除登记确定属于本分享）：直接列入，删除前仍在路径锁内复核文件内容（removeOwnedStrm）；
+//   - Claimed（其他映射或 owner 仍有效持有）：跳过且不读取文件，绝不删除；
+//   - 两者皆无（历史改名路径、旧清单）：读取文件内容，播放 ID 属于本分享才列入。
+//
+// 这样大分享删除不再逐个读取整个分享库输出目录中其他分享的 STRM。
 func (s *ShareRecordService) ownedStrmPaths(ctx context.Context, entries []string, ids map[string]bool) ([]string, error) {
 	candidates, err := s.dao.ShareDeletePaths(ctx, entries)
 	if err != nil {
@@ -155,12 +160,22 @@ func (s *ShareRecordService) ownedStrmPaths(ctx context.Context, entries []strin
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		matched, err := shareDeleteFileMatches(candidate.Path, ids)
-		if err != nil {
-			return nil, fmt.Errorf("检查STRM失败，分享尚未删除：%w", err)
-		}
-		if matched || candidate.Linked {
+		switch {
+		case candidate.Linked:
+			if err := validateShareDeletePath(candidate.Path); err != nil {
+				return nil, fmt.Errorf("检查STRM失败，分享尚未删除：%w", err)
+			}
 			paths = append(paths, candidate.Path)
+		case candidate.Claimed:
+			continue
+		default:
+			matched, err := shareDeleteFileMatches(candidate.Path, ids)
+			if err != nil {
+				return nil, fmt.Errorf("检查STRM失败，分享尚未删除：%w", err)
+			}
+			if matched {
+				paths = append(paths, candidate.Path)
+			}
 		}
 	}
 	sort.Strings(paths)
@@ -210,11 +225,18 @@ func removeOwnedStrm(p string, ids map[string]bool) error {
 	return nil
 }
 
-func shareDeleteFileMatches(p string, ids map[string]bool) (bool, error) {
+// validateShareDeletePath 只做路径格式校验（绝对路径、.strm 后缀、输出路径规范），不访问磁盘。
+func validateShareDeletePath(p string) error {
 	if !filepath.IsAbs(p) || !strings.EqualFold(filepath.Ext(p), ".strm") {
-		return false, fmt.Errorf("STRM清单路径无效：%s", p)
+		return fmt.Errorf("STRM清单路径无效：%s", p)
 	}
-	if _, err := NormalizeStrmOutputPath(p); err != nil {
+	_, err := NormalizeStrmOutputPath(p)
+	return err
+}
+
+// shareDeleteFileMatches 读取 STRM 内容，判断其播放地址是否指向 ids 中的映射；文件不存在返回 false。
+func shareDeleteFileMatches(p string, ids map[string]bool) (bool, error) {
+	if err := validateShareDeletePath(p); err != nil {
 		return false, err
 	}
 	info, err := os.Stat(p)

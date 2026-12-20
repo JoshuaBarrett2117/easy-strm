@@ -183,6 +183,25 @@ func (s *TaskService) GetUnifiedContext(ctx context.Context) ([]map[string]inter
 	return tasks, nil
 }
 
+// botRecentTaskLimit 机器人“最近任务”卡片展示条数。
+const botRecentTaskLimit = 5
+
+// GetRecent 返回最近 limit 条任务（排序与展示字段同 GetUnified）；PG 历史在 SQL 中限量，
+// 供只展示前几条的机器人卡片使用，避免读取 24 小时内全部历史。
+func (s *TaskService) GetRecent(limit int) ([]map[string]interface{}, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	tasks, err := s.taskRedisDAO.WithContext(ctx).GetRecent(limit)
+	if err != nil {
+		return nil, err
+	}
+	for index, task := range tasks {
+		task["display_status"] = taskDisplayStatus(task)
+		tasks[index] = buildPublicTask(task)
+	}
+	return tasks, nil
+}
+
 // ListPage 任务中心分页列表：活跃任务置顶 + 历史分页，返回摘要（不含失败项明细）。
 func (s *TaskService) ListPage(ctx context.Context, filter dao.TaskListFilter) (*dao.TaskListResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -323,8 +342,9 @@ func (s *TaskService) StartHistoryMaintenance(ctx context.Context, retentionDays
 }
 
 // RecoverInterruptedTasks 将服务重启后没有执行协程承接的任务标记为失败，避免任务永久停留在待执行/执行中。
+// 只有 Redis 中的任务可能处于 pending/running（PG 历史只归档终态任务），因此只读 Redis，不查询 PG 历史。
 func (s *TaskService) RecoverInterruptedTasks() {
-	tasks, err := s.taskRedisDAO.GetUnified()
+	tasks, err := s.taskRedisDAO.GetAll()
 	if err != nil {
 		logger.Warnf("TaskService[RecoverInterruptedTasks] 读取任务失败: %v", err)
 		return

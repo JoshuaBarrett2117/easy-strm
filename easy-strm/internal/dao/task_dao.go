@@ -358,6 +358,31 @@ const unifiedHistoryWindow = 24 * time.Hour
 // GetUnified 获取最近任务（Redis 中全部 + PG 中最近 24 小时更新过的历史，按创建时间降序）。
 // 历史部分不含 failed_items（附 failed_item_count），供仪表盘、通知、机器人等“最近任务”调用方使用。
 func (t *TaskRedisDAO) GetUnified() ([]map[string]interface{}, error) {
+	return t.unified(time.Time{}, 0)
+}
+
+// GetUnifiedSince 同 GetUnified，但 PG 历史只取 updated_at 不早于 since 的部分；
+// since 为零值或早于 24 小时窗口时按 24 小时截断，保证返回范围永远不超过 GetUnified。
+// 供高频轮询方（通知事件监控）按水位增量读取，避免每轮都回传 24 小时内全部历史。
+func (t *TaskRedisDAO) GetUnifiedSince(since time.Time) ([]map[string]interface{}, error) {
+	return t.unified(since, 0)
+}
+
+// GetRecent 返回 GetUnified 排序结果中的前 limit 条（limit<=0 等同 GetUnified）。
+// PG 历史部分在 SQL 中按同一排序取前 limit 条，与 Redis 合并后再截断，结果与 GetUnified()[:limit] 一致。
+func (t *TaskRedisDAO) GetRecent(limit int) ([]map[string]interface{}, error) {
+	tasks, err := t.unified(time.Time{}, limit)
+	if err != nil {
+		return nil, err
+	}
+	if limit > 0 && len(tasks) > limit {
+		tasks = tasks[:limit]
+	}
+	return tasks, nil
+}
+
+// unified 合并 Redis 全部任务与 PG 历史；since 限定历史 updated_at 下界，historyLimit 限定历史条数（0 表示默认上限）。
+func (t *TaskRedisDAO) unified(since time.Time, historyLimit int) ([]map[string]interface{}, error) {
 	tasks, err := t.GetAll()
 	if err != nil {
 		return nil, err
@@ -366,11 +391,15 @@ func (t *TaskRedisDAO) GetUnified() ([]map[string]interface{}, error) {
 		tasks = []map[string]interface{}{}
 	}
 	if t.history != nil {
+		windowStart := time.Now().Add(-unifiedHistoryWindow)
+		if since.IsZero() || since.Before(windowStart) {
+			since = windowStart
+		}
 		ids := make([]string, 0, len(tasks))
 		for _, task := range tasks {
 			ids = append(ids, fmt.Sprint(task["task_id"]))
 		}
-		archived, err := t.history.Recent(t.context(), time.Now().Add(-unifiedHistoryWindow), ids, 0)
+		archived, err := t.history.Recent(t.context(), since, ids, historyLimit)
 		if err != nil {
 			return nil, fmt.Errorf("TaskRedisDAO[GetUnified] %w", err)
 		}
