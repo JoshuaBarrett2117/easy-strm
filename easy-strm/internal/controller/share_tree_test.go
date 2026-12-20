@@ -48,7 +48,7 @@ func TestShareTreeController(t *testing.T) {
 	}
 
 	mock.ExpectQuery(`SELECT EXISTS`).WithArgs(1).WillReturnRows(sqlmock.NewRows([]string{"e"}).AddRow(true))
-	mock.ExpectQuery(`(?s)starts_with\(f.file_name,\$2::text\).*COLLATE "C"`).WithArgs(1, "剧集/S1/", 500, 0, 5000).
+	mock.ExpectQuery(`(?s)starts_with\(replace\(f.file_name,chr\(92\),'/'\),\$2::text\).*COLLATE "C"`).WithArgs(1, "剧集/S1/", 500, 0, 5000).
 		WillReturnRows(sqlmock.NewRows([]string{"a", "b", "c", "d"}).AddRow(1, 1,
 			[]byte(`[{"name":"花絮","path":"剧集/S1/花絮","file_count":2,"total_size":9}]`),
 			[]byte(`[{"id":5,"name":"e1.mkv","path":"剧集/S1/e1.mkv","file_size":3,"available":true,"status":"identified","media_id":7,"title":"T","year":2008,"media_type":"tv","episodes":[{"season_number":1,"episode_number":1}]}]`)))
@@ -89,7 +89,7 @@ func TestShareTreeController(t *testing.T) {
 func TestRevealShareTreeController(t *testing.T) {
 	r, mock := shareTreeRouter(t)
 	mock.ExpectQuery(`SELECT EXISTS`).WithArgs(1).WillReturnRows(sqlmock.NewRows([]string{"e"}).AddRow(true))
-	mock.ExpectQuery(`SELECT file_name FROM t_share_media_file`).WithArgs(42, 1).WillReturnRows(sqlmock.NewRows([]string{"f"}).AddRow("剧集/绝命毒师/Season 1/e2.mkv"))
+	mock.ExpectQuery(`SELECT replace\(file_name,chr\(92\),'/'\) FROM t_share_media_file`).WithArgs(42, 1).WillReturnRows(sqlmock.NewRows([]string{"f"}).AddRow("剧集/绝命毒师/Season 1/e2.mkv"))
 	mock.ExpectQuery(`(?s)SELECT count\(\*\).*id<\$4`).WithArgs(1, "剧集/绝命毒师/Season 1/", "e2.mkv", 42).WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(1))
 	w := serveShareTree(r, "/share-records/1/tree/reveal?file_id=42")
 	if w.Code != 200 {
@@ -111,7 +111,7 @@ func TestRevealShareTreeController(t *testing.T) {
 	}
 
 	mock.ExpectQuery(`SELECT EXISTS`).WithArgs(1).WillReturnRows(sqlmock.NewRows([]string{"e"}).AddRow(true))
-	mock.ExpectQuery(`SELECT file_name FROM t_share_media_file`).WithArgs(43, 1).WillReturnRows(sqlmock.NewRows([]string{"f"}))
+	mock.ExpectQuery(`SELECT replace\(file_name,chr\(92\),'/'\) FROM t_share_media_file`).WithArgs(43, 1).WillReturnRows(sqlmock.NewRows([]string{"f"}))
 	if w := serveShareTree(r, "/share-records/1/tree/reveal?file_id=43"); w.Code != 404 {
 		t.Fatal(w.Code, w.Body.String())
 	}
