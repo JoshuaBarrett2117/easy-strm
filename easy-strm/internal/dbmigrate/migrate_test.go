@@ -443,3 +443,71 @@ INSERT INTO t_strm_file_index(cloud115_id,file_id,parent_id,strm_path,is_dir) VA
 		t.Fatal("再次 Up 后全局唯一约束应已删除")
 	}
 }
+
+// TestDropUnusedPathIndexesMigration 00011：删除 share_media_file_path_idx 与（定义符合预期时）idx_strm_file_file_path，
+// 保留 share_media_selection_pending；定义不符的同名索引不动；Down 按原定义重建，再次 Up 可重复执行。
+func TestDropUnusedPathIndexesMigration(t *testing.T) {
+	create := isolatedPostgres(t)
+	ctx := context.Background()
+	indexDef := func(database *sql.DB, name string) string {
+		var def sql.NullString
+		if err := database.QueryRow(`SELECT pg_get_indexdef(to_regclass($1))`, name).Scan(&def); err != nil {
+			t.Fatal(err)
+		}
+		return def.String
+	}
+	for _, tc := range []struct {
+		name, legacyIndex string
+		dropped           bool
+	}{
+		{"drop_plain_db", `CREATE INDEX idx_strm_file_file_path ON t_strm_file(file_path)`, true},
+		{"keep_pattern_db", `CREATE INDEX idx_strm_file_file_path ON t_strm_file(file_path varchar_pattern_ops)`, false},
+	} {
+		database := create(tc.name)
+		provider, err := newProvider(database, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := provider.UpTo(ctx, 10); err != nil {
+			t.Fatal(err)
+		}
+		originalMD5 := indexDef(database, "share_media_file_path_idx")
+		if originalMD5 == "" {
+			t.Fatal("基线应含 share_media_file_path_idx")
+		}
+		if _, err := database.Exec(tc.legacyIndex); err != nil {
+			t.Fatal(err)
+		}
+		originalPath := indexDef(database, "idx_strm_file_file_path")
+		if _, err := provider.UpTo(ctx, 11); err != nil {
+			t.Fatal(err)
+		}
+		if indexDef(database, "share_media_file_path_idx") != "" {
+			t.Fatal("share_media_file_path_idx 应已删除")
+		}
+		if (indexDef(database, "idx_strm_file_file_path") == "") != tc.dropped {
+			t.Fatalf("%s: idx_strm_file_file_path 删除结果不符合预期", tc.name)
+		}
+		if indexDef(database, "share_media_selection_pending") == "" {
+			t.Fatal("share_media_selection_pending 必须保留")
+		}
+		if !tc.dropped {
+			continue
+		}
+		if _, err := provider.Down(ctx); err != nil {
+			t.Fatalf("Down 失败: %v", err)
+		}
+		if got := indexDef(database, "share_media_file_path_idx"); got != originalMD5 {
+			t.Fatalf("Down 重建定义不一致: %q vs %q", got, originalMD5)
+		}
+		if got := indexDef(database, "idx_strm_file_file_path"); got != originalPath {
+			t.Fatalf("Down 重建定义不一致: %q vs %q", got, originalPath)
+		}
+		if err := Up(ctx, database); err != nil {
+			t.Fatalf("Down 后再次 Up 失败: %v", err)
+		}
+		if indexDef(database, "share_media_file_path_idx") != "" || indexDef(database, "idx_strm_file_file_path") != "" {
+			t.Fatal("再次 Up 后索引应已删除")
+		}
+	}
+}
