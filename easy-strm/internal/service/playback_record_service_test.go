@@ -70,7 +70,8 @@ func TestPlaybackDisplayNameEpisodes(t *testing.T) {
 		{"龙珠", []domain.ShareEpisode{{SeasonNumber: 2, EpisodeNumber: 3}}, "龙珠 · 第 2 季 · 第 3 集"},
 		{"特别篇", []domain.ShareEpisode{{SeasonNumber: 0, EpisodeNumber: 1}}, "特别篇 · 第 0 季 · 第 1 集"},
 		{"合集", []domain.ShareEpisode{{SeasonNumber: 1, EpisodeNumber: 2}, {SeasonNumber: 1, EpisodeNumber: 3}, {SeasonNumber: 1, EpisodeNumber: 2}}, "合集 · 第 1 季 · 第 2 集 · 第 1 季 · 第 3 集"},
-		{"未知", []domain.ShareEpisode{{SeasonNumber: -1, EpisodeNumber: 3}, {SeasonNumber: 1, EpisodeNumber: 0}}, "未知"},
+		{"未知", []domain.ShareEpisode{{SeasonNumber: -1, EpisodeNumber: 3}, {SeasonNumber: 1, EpisodeNumber: -1}}, "未知"},
+		{"零集", []domain.ShareEpisode{{SeasonNumber: 1, EpisodeNumber: 0}}, "零集 · 第 1 季 · 第 0 集"},
 	} {
 		if got := playbackDisplayName(domain.PlaybackMetadata{Title: tt.name, Episodes: tt.episodes}); got != tt.want {
 			t.Fatalf("got %q, want %q", got, tt.want)

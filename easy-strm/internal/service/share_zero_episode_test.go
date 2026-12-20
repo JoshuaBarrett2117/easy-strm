@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -86,19 +87,61 @@ func TestShareZeroEpisodeMapsToSpecial(t *testing.T) {
 
 // TestShareZeroEpisodeStaysPending 对应不唯一时保持待核对，并写明原因，而不是静默跳过。
 func TestShareZeroEpisodeStaysPending(t *testing.T) {
-	service := latinTitleService(t, []latinShow{zeroVariety, zeroNoSpecials, zeroRealE00})
+	service := latinTitleService(t, []latinShow{zeroVariety, zeroNoSpecials})
 	for _, tc := range []struct{ file, reason string }{
 		{"综艺/中餐厅 (2017)/Season 4/中餐厅 - S04E00 - 第0集.mp4", "第 1 集播出前 14 天内有 2 个特别篇"},
 		{"综艺/爸爸去哪儿 (2013)/Season 4/爸爸去哪儿 - S04E00 - 第0集.mp4", "没有特别篇"},
-		{"国产剧/零号剧 (2020)/Season 1/零号剧 - S01E00 - 序章.mp4", "收录了第 0 集"},
 	} {
 		result := identifyZero(t, service, tc.file)
 		if result.Success || !strings.Contains(result.Message, "第0集待核对") || !strings.Contains(result.Message, tc.reason) || result.FailureReason != result.Message {
 			t.Fatalf("file=%s result=%+v", tc.file, result)
 		}
-		if _, err := shareIdentifiedEpisodes(result, service.ParseFilename(tc.file)); err == nil {
-			t.Fatalf("file=%s pending E00 must not produce episodes", tc.file)
+		if result.SeasonNumber != 4 || result.EpisodeNumber != 0 {
+			t.Fatalf("file=%s pending E00 must keep S04E00: %+v", tc.file, result)
 		}
+	}
+}
+
+// TestShareZeroEpisodeKeepsTMDBEpisodeZero TMDB 该季真的收录了第 0 集时，SxxE00 / 第0集 直接保存为本季第 0 集，
+// 不再对应到特别篇，也不进入待核对。
+func TestShareZeroEpisodeKeepsTMDBEpisodeZero(t *testing.T) {
+	for _, file := range []string{
+		"国产剧/零号剧 (2020)/Season 1/零号剧 - S01E00 - 序章.mp4",
+		"国产剧/零号剧 (2020)/Season 1/第0集.mp4",
+		"国产剧/零号剧 (2020)/Season 1/零号剧.EP00.mp4",
+	} {
+		service := latinTitleService(t, []latinShow{zeroRealE00})
+		result := identifyZero(t, service, file)
+		if !result.Success || result.TmdbID != 7001 || result.SeasonNumber != 1 || result.EpisodeNumber != 0 || !strings.Contains(result.Message, "第 1 季第 0 集") {
+			t.Fatalf("file=%s result=%+v", file, result)
+		}
+		episodes, err := shareIdentifiedEpisodes(result, service.ParseFilename(shareEpisodeInput(context.Background(), file, "")))
+		if err != nil || len(episodes) != 1 || episodes[0] != (domain.ShareEpisode{SeasonNumber: 1, EpisodeNumber: 0}) {
+			t.Fatalf("file=%s episodes=%v err=%v", file, episodes, err)
+		}
+	}
+	// 生产基线规则（review_chinese_episode 已放宽到 0）下的“片名 第0集”。
+	service := latinTitleService(t, []latinShow{zeroRealE00})
+	payload, err := json.Marshal(baselineFilenameRules(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.SetFilenameRecognitionRuleStore(&memoryFilenameRuleStore{value: string(payload)})
+	file := "国产剧/零号剧 (2020)/Season 1/零号剧 第0集.mp4"
+	result := identifyZero(t, service, file)
+	if !result.Success || result.SeasonNumber != 1 || result.EpisodeNumber != 0 {
+		t.Fatalf("file=%s result=%+v", file, result)
+	}
+	if episodes, err := shareIdentifiedEpisodes(result, service.ParseFilename(file)); err != nil || len(episodes) != 1 || episodes[0] != (domain.ShareEpisode{SeasonNumber: 1, EpisodeNumber: 0}) {
+		t.Fatalf("file=%s episodes=%v err=%v", file, episodes, err)
+	}
+	// 普通集与没有集号的文件不受影响：缺省的 0 不会变成第 0 集。
+	service = latinTitleService(t, []latinShow{zeroRealE00})
+	if result := identifyZero(t, service, "国产剧/零号剧 (2020)/Season 1/零号剧 - S01E02.mp4"); !result.Success || result.EpisodeNumber != 2 {
+		t.Fatalf("regular episode result=%+v", result)
+	}
+	if _, err := shareIdentifiedEpisodes(&domain.TmdbIdentifyResult{Success: true, MediaType: "tv", SeasonNumber: 1}, service.ParseFilename("零号剧.mp4")); err == nil {
+		t.Fatal("文件名没有集号时不能保存为第 0 集")
 	}
 }
 
@@ -149,7 +192,8 @@ func TestShareZeroEpisodeHelpers(t *testing.T) {
 	}
 }
 
-// TestShareZeroEpisodeExportPath 对应到特别篇的第 0 集导出到 Season 00，与同季第 1 集不冲突；集号 0 仍拒绝导出。
+// TestShareZeroEpisodeExportPath 对应到特别篇的第 0 集导出到 Season 00，与同季第 1 集不冲突；
+// 持久化映射里明确存在的 SxxE00 导出为 SxxE00，结果里缺省的集号 0 仍拒绝导出。
 func TestShareZeroEpisodeExportPath(t *testing.T) {
 	service := NewShareStrmService(nil, nil, nil, nil, &OrganizeService{}, nil, nil, nil, nil)
 	special := filesystemSource(1, 7, 100, filesystemEpisode(0, 1))
@@ -173,7 +217,16 @@ func TestShareZeroEpisodeExportPath(t *testing.T) {
 	zero := filesystemSource(3, 7, 100, filesystemEpisode(3, 1))
 	zero.Result.SeasonNumber, zero.Result.EpisodeNumber = 3, 0
 	if _, err := service.strmRelativePath(zero, domain.ShareFileInfo{}, nil); err == nil {
-		t.Fatal("episode 0 must not be exported")
+		t.Fatal("unmapped episode 0 must not be exported")
+	}
+	explicit := filesystemSource(4, 7, 100, filesystemEpisode(3, 0))
+	explicit.Result.SeasonNumber, explicit.Result.EpisodeNumber = 3, 0
+	c, err := service.strmRelativePath(explicit, domain.ShareFileInfo{}, nil)
+	if err != nil || filepath.Base(filepath.Dir(c)) != "Season 03" || !strings.HasSuffix(c, "S03E00.strm") {
+		t.Fatalf("explicit S03E00 path=%s err=%v", c, err)
+	}
+	if shareStrmIdentity(explicit, explicit.Episodes[0]) == shareStrmIdentity(regular, regular.Episodes[0]) {
+		t.Fatal("S03E00 and S03E01 item keys collide")
 	}
 }
 

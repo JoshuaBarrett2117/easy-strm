@@ -117,7 +117,7 @@ func parseFilenameWithRules(filename string, rules []compiledFilenameRecognition
 		if contextParsed.Year > 0 && result.Year == 0 {
 			result.Year = contextParsed.Year
 		}
-		if result.MediaType == "movie" && contextParsed.MediaType == "tv" && result.Season == 0 && result.Episode == 0 {
+		if result.MediaType == "movie" && contextParsed.MediaType == "tv" && result.Season == 0 && !result.HasEpisode() {
 			result.MediaType = contextParsed.MediaType
 			result.Season = contextParsed.Season
 			result.Episode = contextParsed.Episode
@@ -252,6 +252,12 @@ type ParsedFilename struct {
 	SearchTitles    []string `json:"search_titles"`
 	MatchedRuleID   string   `json:"matched_rule_id"`
 	MatchedRuleName string   `json:"matched_rule_name"`
+}
+
+// HasEpisode 报告文件名是否给出了明确集号（含第 0 集）。
+// 集号 0 是合法值（SxxE00、第0集），未知集号以 Episodes 为空表示，不能用 Episode == 0 判断。
+func (p *ParsedFilename) HasEpisode() bool {
+	return p != nil && (len(p.Episodes) > 0 || p.Episode > 0)
 }
 
 func splitPathSegments(input string) []string {

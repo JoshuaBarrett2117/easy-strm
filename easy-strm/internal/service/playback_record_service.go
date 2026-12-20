@@ -116,12 +116,12 @@ func (s *PlaybackRecordService) RecordShare(entryID, directURL, ip, method strin
 	s.bindSessionRecord(sessionKey, recordID, ip)
 }
 
-// playbackDisplayName 使用确定的文件级映射展示季集，未知季集不猜测。
+// playbackDisplayName 使用确定的文件级映射展示季集（含第 0 集），未知季集不猜测。
 func playbackDisplayName(metadata domain.PlaybackMetadata) string {
 	parts := []string{metadata.Title}
 	seen := map[domain.ShareEpisode]bool{}
 	for _, episode := range metadata.Episodes {
-		if episode.SeasonNumber < 0 || episode.EpisodeNumber <= 0 || seen[episode] {
+		if episode.SeasonNumber < 0 || episode.EpisodeNumber < 0 || seen[episode] {
 			continue
 		}
 		seen[episode] = true

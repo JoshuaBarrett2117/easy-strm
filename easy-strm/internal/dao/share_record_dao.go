@@ -402,9 +402,10 @@ func insertShareMedia(ctx context.Context, tx *sql.Tx, m *domain.ShareMedia) err
 }
 
 // insertShareEpisodes 将季集映射分块批量写入调用方事务，任何分块失败均由调用方整体回滚。
+// 集号 0（SxxE00）是合法映射，只拒绝负数季集。
 func insertShareEpisodes(ctx context.Context, tx *sql.Tx, fileID int, episodes []domain.ShareEpisode) error {
 	for _, episode := range episodes {
-		if episode.SeasonNumber < 0 || episode.EpisodeNumber <= 0 {
+		if episode.SeasonNumber < 0 || episode.EpisodeNumber < 0 {
 			return fmt.Errorf("季集信息无效")
 		}
 	}

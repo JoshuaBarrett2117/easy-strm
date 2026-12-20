@@ -11,8 +11,7 @@ import (
 	"easy-strm/internal/domain"
 )
 
-const shareSpecialEpisodeSkipReason = "特辑跳过：文件包含明确的第0集，当前不支持保存"
-
+// hasShareZeroEpisode 文件名是否明确包含第 0 集（SxxE00、第0集、E00E01 等）。
 func hasShareZeroEpisode(parsed *ParsedFilename) bool {
 	for _, episode := range parsed.Episodes {
 		if episode == 0 {
@@ -36,7 +35,7 @@ func shareBareEpisode(filename string) (string, int, bool) {
 		return "", 0, false
 	}
 	n, _ := strconv.Atoi(m[2])
-	return strings.TrimSpace(m[1]), n, n > 0
+	return strings.TrimSpace(m[1]), n, true
 }
 
 func contextualShareEpisode(filename, title string, episode int) string {

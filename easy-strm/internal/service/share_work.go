@@ -58,7 +58,7 @@ func (s *TmdbService) analyzeShareQuery(filename, forcedType string) ShareMediaQ
 		q.Titles, q.Year = cleanShareTitles(strings.TrimSuffix(name, path.Ext(name)))
 	}
 	parsed := s.parseFilenameForMediaType(filename, forcedType)
-	if parsed.MediaType == "tv" && (parsed.Episode > 0 || len(parsed.Episodes) > 0) && parsed.Title != "" {
+	if parsed.MediaType == "tv" && parsed.HasEpisode() && parsed.Title != "" {
 		q.MediaType = "tv"
 		evidenceYear := q.Year
 		q.Titles, q.Year = cleanShareTitles(parsed.Title)
@@ -129,19 +129,18 @@ func (s *TmdbService) identifyShareWithAssist(ctx context.Context, filename, sou
 	parsed := s.parseFilenameForMediaType(filename, forcedType)
 	result.SeasonNumber, result.EpisodeNumber = parsed.Season, parsed.Episode
 	seasonKnown := containsSeason(attempt.value.Seasons, parsed.Season)
-	if result.Success && result.MediaType == "tv" && (parsed.Episode > 0 || len(parsed.Episodes) > 0) {
+	if result.Success && result.MediaType == "tv" && parsed.HasEpisode() {
 		if err := s.verifyEpisodeSeason(ctx, result, filename, forcedType, parsed.Season, seasonKnown); err != nil {
 			return nil, err
 		}
 	}
 	result.Quality, result.Source, result.Codec = parsed.Quality, parsed.Source, parsed.Codec
-	if result.MediaType == "tv" && parsed.Episode > 0 && !seasonKnown && result.Success {
+	if result.MediaType == "tv" && parsed.HasEpisode() && !seasonKnown && result.Success {
 		result.Message += fmt.Sprintf("；作品已识别，季信息待核对（S%02d）", parsed.Season)
 	}
-	if result.MediaType == "tv" && hasShareZeroEpisode(parsed) {
-		if !result.Success {
-			markSpecialEpisodeSkipped(result, parsed)
-		} else if err := s.resolveShareZeroEpisode(ctx, result, filename, parsed); err != nil {
+	// 作品未识别成功时第 0 集与普通集一样按原失败原因进入核对，不再单独标记“特辑跳过”。
+	if result.MediaType == "tv" && result.Success && hasShareZeroEpisode(parsed) {
+		if err := s.resolveShareZeroEpisode(ctx, result, filename, parsed); err != nil {
 			return nil, err
 		}
 	}
@@ -268,17 +267,6 @@ func (s *TmdbService) verifyEpisodeSeason(ctx context.Context, result *domain.Tm
 // needsSeasonVerification 文件带年份证据或标题不能直接对上作品时才需要读取剧集详情核验季号。
 func needsSeasonVerification(q ShareMediaQuery, candidate domain.TmdbSearchResult) bool {
 	return q.Year != 0 || q.fileYear != 0 || q.SeasonYear != 0 || q.rangeStart != 0 || shareCandidateTitleScore(q, candidate, nil) == 0
-}
-
-// markSpecialEpisodeSkipped 特别篇（第 0 集）不自动识别，保留原失败原因供参考。
-func markSpecialEpisodeSkipped(result *domain.TmdbIdentifyResult, parsed *ParsedFilename) {
-	message := shareSpecialEpisodeSkipReason
-	if !result.Success && result.Message != "" {
-		message += "；" + result.Message
-	}
-	result.Success = false
-	result.SeasonNumber, result.EpisodeNumber = parsed.Season, parsed.Episode
-	result.Message, result.FailureReason = message, message
 }
 
 func (s *TmdbService) resolveShareWork(ctx context.Context, filename, source, forcedType, key string, bypass bool) (*dao.ShareWorkIdentity, error) {

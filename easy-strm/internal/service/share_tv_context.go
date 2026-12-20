@@ -172,7 +172,7 @@ func fmtShareNumber(n int) string {
 }
 
 func applyShareTVContext(q *ShareMediaQuery, filename string, p *ParsedFilename) {
-	if q.MediaType != "tv" || p.Episode <= 0 && len(p.Episodes) == 0 {
+	if q.MediaType != "tv" || !p.HasEpisode() {
 		return
 	}
 	q.Season = p.Season

@@ -14,13 +14,13 @@ import (
 	"easy-strm/internal/pkg/logger"
 )
 
-// 第 0 集（SxxE00）的保守对应规则：
-//  1. TMDB 第 xx 季若真的收录第 0 集，系统仍以集号 0 表示“未知集”，无法安全保存 → 待核对并说明原因；
-//  2. 否则只在 TMDB 特别篇（第 0 季）里找唯一对应：
+// 第 0 集（SxxE00 / 第0集）的对应规则：
+//  1. TMDB 第 xx 季真的收录了第 0 集 → 直接保存为 SxxE00（集号 0 是合法集号，未知集号用空季集列表表示）；
+//  2. 否则只有单个第 0 集（不含多集合一、不是 S00E00）才在 TMDB 特别篇（第 0 季）里找唯一对应：
 //     a. 文件名中的关键词（去掉片名、季集号与压制信息后）只命中一个特别篇名称；
 //     b. 或该季第 1 集播出前 14 天内（不含首播当天）只播出过一个特别篇（第 0 集通常是先导片/面试篇）；
 //     标了别的季（“第三季 先导片”“Season 2”）的特别篇不参与；
-//  3. 都不唯一时保持待核对，提示具体原因，不再静默跳过。
+//  3. 都不唯一、或非 TMDB 数据源无法核验时保持待核对并写明原因，用户可在手动核对中直接保存集号 0 或指定特别篇。
 const shareZeroEpisodePremiereWindow = 14 * 24 * time.Hour
 
 // shareExplicitSeasonRE 文件名（不含目录）里明确写了季号：S03E00 / S03 / 第三季 / Season 3。
@@ -64,7 +64,8 @@ type shareSpecialEpisode struct {
 	label  int
 }
 
-// resolveShareZeroEpisode 作品已识别、文件为单个 SxxE00 时尝试对应到特别篇；对应不上则标记待核对并写明原因。
+// resolveShareZeroEpisode 作品已识别、文件含明确第 0 集时核验并对应：TMDB 该季有第 0 集则保留 SxxE00，
+// 否则尝试对应到唯一特别篇；对应不上则标记待核对并写明原因。
 func (s *TmdbService) resolveShareZeroEpisode(ctx context.Context, result *domain.TmdbIdentifyResult, filename string, parsed *ParsedFilename) error {
 	pending := func(reason string) {
 		markZeroEpisodePending(result, parsed, reason)
@@ -73,8 +74,12 @@ func (s *TmdbService) resolveShareZeroEpisode(ctx context.Context, result *domai
 	zero := *parsed
 	zero.Season = shareZeroEpisodeSeason(filename, parsed)
 	parsed = &zero
-	if result.MetadataProvider != "" || result.TmdbID <= 0 || parsed.Season < 1 || len(parsed.Episodes) > 1 {
-		markSpecialEpisodeSkipped(result, parsed)
+	if result.MetadataProvider != "" || result.TmdbID <= 0 {
+		pending("当前数据源无法核验第 0 集")
+		return nil
+	}
+	if parsed.Season < 0 {
+		pending("季号无效")
 		return nil
 	}
 	seasonDetail, err := s.getTVSeasonDetailContext(ctx, result.TmdbID, parsed.Season)
@@ -88,9 +93,19 @@ func (s *TmdbService) resolveShareZeroEpisode(ctx context.Context, result *domai
 	regular := shareSpecialEpisodes(seasonDetail)
 	for _, ep := range regular {
 		if ep.number == 0 {
-			pending(fmt.Sprintf("TMDB 第 %d 季收录了第 0 集，但系统暂不支持保存集号 0", parsed.Season))
+			result.SeasonNumber, result.EpisodeNumber = parsed.Season, 0
+			result.Message += fmt.Sprintf("；第0集与 TMDB 第 %d 季第 0 集「%s」对应", parsed.Season, ep.name)
+			logger.Debugf("[ShareIdentify] 第0集对应本季第0集 | file=%q | tmdb_id=%d | season=%d", filename, result.TmdbID, parsed.Season)
 			return nil
 		}
+	}
+	if parsed.Season == 0 {
+		pending("TMDB 特别篇（第 0 季）没有第 0 集")
+		return nil
+	}
+	if len(parsed.Episodes) > 1 {
+		pending(fmt.Sprintf("多集文件包含第 0 集，但 TMDB 第 %d 季没有第 0 集", parsed.Season))
+		return nil
 	}
 	specialDetail, err := s.getTVSeasonDetailContext(ctx, result.TmdbID, 0)
 	if errors.Is(err, errTVSeasonNotFound) {
@@ -146,9 +161,9 @@ func (s *TmdbService) resolveShareZeroEpisode(ctx context.Context, result *domai
 	return nil
 }
 
-// markZeroEpisodePending 第 0 集无法唯一对应时保留为待核对，原因写入提示（不同于旧的“特辑跳过”静默失败）。
+// markZeroEpisodePending 第 0 集无法核验或唯一对应时保留为待核对，原因写入提示。
 func markZeroEpisodePending(result *domain.TmdbIdentifyResult, parsed *ParsedFilename, reason string) {
-	message := fmt.Sprintf("第0集待核对：%s，请手动核对（可手动指定特别篇 S00Exx）", reason)
+	message := fmt.Sprintf("第0集待核对：%s，请手动核对（可直接保存集号 0，或指定特别篇 S00Exx）", reason)
 	result.Success = false
 	result.SeasonNumber, result.EpisodeNumber = parsed.Season, parsed.Episode
 	result.Message, result.FailureReason = message, message

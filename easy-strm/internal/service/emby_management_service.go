@@ -63,9 +63,9 @@ func NewEmbyManagementService(servers *dao.EmbyServerDAO, tasks *TaskService, co
 // ListServers 返回脱敏后的实例列表。
 func (s *EmbyManagementService) ListServers() ([]*domain.EmbyServer, error) { return s.servers.List() }
 
-// PlaybackLinks 先定位剧集，再查询指定季集；上游失败不能伪装成未入库。
+// PlaybackLinks 先定位剧集，再查询指定季集（集号 0 合法）；上游失败不能伪装成未入库。
 func (s *EmbyManagementService) PlaybackLinks(title string, tmdbID, season, episode int) ([]map[string]string, error) {
-	if season < 0 || episode <= 0 || tmdbID < 0 || (tmdbID == 0 && strings.TrimSpace(title) == "") {
+	if season < 0 || episode < 0 || tmdbID < 0 || (tmdbID == 0 && strings.TrimSpace(title) == "") {
 		return nil, fmt.Errorf("媒体身份或季集参数无效")
 	}
 	servers, err := s.servers.List()
@@ -222,7 +222,7 @@ func (s *EmbyManagementService) findEpisodeLinks(server *domain.EmbyServer, titl
 			Items []struct {
 				ID                string `json:"Id"`
 				Name              string `json:"Name"`
-				IndexNumber       int    `json:"IndexNumber"`
+				IndexNumber       *int   `json:"IndexNumber"`
 				ParentIndexNumber *int   `json:"ParentIndexNumber"`
 			} `json:"Items"`
 		}
@@ -231,7 +231,8 @@ func (s *EmbyManagementService) findEpisodeLinks(server *domain.EmbyServer, titl
 			return nil, err
 		}
 		for _, item := range episodes.Items {
-			if item.ID == "" || item.IndexNumber != episode || (item.ParentIndexNumber != nil && *item.ParentIndexNumber != season) {
+			// Emby 未编号的分集不返回 IndexNumber，不能当作第 0 集匹配。
+			if item.ID == "" || item.IndexNumber == nil || *item.IndexNumber != episode || (item.ParentIndexNumber != nil && *item.ParentIndexNumber != season) {
 				continue
 			}
 			links = append(links, map[string]string{"server_name": server.Name, "item_id": item.ID, "name": item.Name, "url": s.embyItemURL(server, item.ID)})
