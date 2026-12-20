@@ -71,3 +71,34 @@ func TestPlaybackLinksSeriesIdentity(t *testing.T) {
 		})
 	}
 }
+
+// TestPlaybackLinksEpisodeZero 第 0 集可查询；Emby 未编号（缺少 IndexNumber）的分集不能被当作第 0 集；负数集号拒绝。
+func TestPlaybackLinksEpisodeZero(t *testing.T) {
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/emby/System/Info":
+			w.Write([]byte(`{"Id":"server"}`))
+		case "/emby/Items":
+			w.Write([]byte(`{"Items":[{"Id":"series","ProviderIds":{"Tmdb":"7001"}}]}`))
+		case "/emby/Shows/series/Episodes":
+			w.Write([]byte(`{"Items":[{"Id":"unnumbered","ParentIndexNumber":1},{"Id":"first","IndexNumber":1,"ParentIndexNumber":1},{"Id":"zero","Name":"序章","IndexNumber":0,"ParentIndexNumber":1}]}`))
+		default:
+			t.Errorf("意外路径 %s", r.URL.Path)
+		}
+	}))
+	defer remote.Close()
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	mock.ExpectQuery("SELECT id, name, base_url").WillReturnRows(sqlmock.NewRows([]string{"id", "name", "base_url", "api_key", "enabled", "is_default", "create_time", "update_time", "proxy_port"}).AddRow(1, "test", remote.URL, "secret", true, true, time.Now(), time.Now(), 0))
+	svc := NewEmbyManagementService(dao.NewEmbyServerDAO(db), nil, nil, remote.Client())
+	links, err := svc.PlaybackLinks("零号剧", 7001, 1, 0)
+	if err != nil || len(links) != 1 || links[0]["item_id"] != "zero" {
+		t.Fatalf("links=%#v err=%v", links, err)
+	}
+	if _, err := svc.PlaybackLinks("零号剧", 7001, 1, -1); err == nil {
+		t.Fatal("负数集号必须拒绝")
+	}
+}

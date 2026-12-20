@@ -567,3 +567,68 @@ func TestDropUnusedPathIndexesMigration(t *testing.T) {
 		}
 	}
 }
+
+// TestShareEpisodeAllowZeroMigration 00012：t_share_media_file_episode 的集号约束从 > 0 放宽为 >= 0；
+// 存量库里名称不同的同义约束也会被替换；整段重复执行幂等，Down 恢复 > 0 后再次 Up 可恢复。
+func TestShareEpisodeAllowZeroMigration(t *testing.T) {
+	create := isolatedPostgres(t)
+	ctx := context.Background()
+	const checks = `SELECT COALESCE(string_agg(conname || '=' || pg_get_constraintdef(oid), ';' ORDER BY conname), '') FROM pg_constraint WHERE conrelid = 't_share_media_file_episode'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%episode_number%'`
+	const relaxed = "t_share_media_file_episode_episode_number_check=CHECK ((episode_number >= 0))"
+	for _, legacyName := range []string{"", "legacy_episode_positive"} {
+		database := create("share_episode_zero_db" + legacyName)
+		provider, err := newProvider(database, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := provider.UpTo(ctx, 11); err != nil {
+			t.Fatal(err)
+		}
+		if legacyName != "" {
+			// 模拟存量库：约束名与基线不同。
+			if _, err := database.Exec(`ALTER TABLE t_share_media_file_episode DROP CONSTRAINT t_share_media_file_episode_episode_number_check; ALTER TABLE t_share_media_file_episode ADD CONSTRAINT ` + legacyName + ` CHECK (episode_number > 0)`); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := scalar[string](t, database, checks); !strings.Contains(got, "episode_number > 0") {
+			t.Fatalf("00012 之前应为 > 0 约束: %s", got)
+		}
+		if _, err := provider.UpTo(ctx, 12); err != nil {
+			t.Fatal(err)
+		}
+		if got := scalar[string](t, database, checks); got != relaxed {
+			t.Fatalf("00012 未放宽约束: %s", got)
+		}
+		content, err := fs.ReadFile(migrationFiles, "migrations/00012_share_episode_allow_zero.sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		up := strings.SplitN(string(content), "-- +goose Down", 2)[0]
+		tx, err := database.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(up); err != nil {
+			_ = tx.Rollback()
+			t.Fatalf("重复执行失败: %v", err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if got := scalar[string](t, database, checks); got != relaxed {
+			t.Fatalf("重复执行后约束不符: %s", got)
+		}
+		if _, err := provider.Down(ctx); err != nil {
+			t.Fatalf("Down 失败: %v", err)
+		}
+		if got := scalar[string](t, database, checks); got != "t_share_media_file_episode_episode_number_check=CHECK ((episode_number > 0))" {
+			t.Fatalf("Down 未恢复约束: %s", got)
+		}
+		if err := Up(ctx, database); err != nil {
+			t.Fatalf("Down 后再次 Up 失败: %v", err)
+		}
+		if got := scalar[string](t, database, checks); got != relaxed {
+			t.Fatalf("再次 Up 后约束不符: %s", got)
+		}
+	}
+}

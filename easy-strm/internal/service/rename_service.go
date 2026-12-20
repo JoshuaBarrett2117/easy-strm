@@ -196,7 +196,7 @@ func normalizeRenameMediaType(requestedMediaType string, parsed *ParsedEpisode) 
 		return strings.ToLower(strings.TrimSpace(requestedMediaType))
 	}
 
-	if parsed != nil && (parsed.Season > 0 || parsed.Episode > 0) {
+	if parsed != nil && (parsed.Season > 0 || parsed.HasEpisode) {
 		return "tv"
 	}
 	return "movie"

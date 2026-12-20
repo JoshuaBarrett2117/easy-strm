@@ -301,7 +301,7 @@ func TestRound2ExplicitZeroParsing(t *testing.T) {
 	}
 }
 
-// TestRound2SpecialSkipIdentificationAndCache 验证复用作品身份后仍逐文件跳过零集，且普通集不受影响。
+// TestRound2SpecialSkipIdentificationAndCache 验证复用作品身份后仍逐文件核验零集（TMDB 无第 0 集时待核对），且普通集不受影响。
 func TestRound2SpecialSkipIdentificationAndCache(t *testing.T) {
 	service := round2TVService(t, []round2TVFixture{{1920, "双峰", "Twin Peaks", "1990-04-08", "2017-09-03", "1990-04-08", "Season 1", 1}})
 	parent := "剧集/[双峰][全3季]Twin.Peaks.S01-S03.1990/Twin.Peaks.S01.1990.Repack/"
@@ -317,11 +317,8 @@ func TestRound2SpecialSkipIdentificationAndCache(t *testing.T) {
 				if strings.Contains(name, "S00") {
 					season = 0
 				}
-				// 单个 SxxE00 改为尝试对应特别篇，对应不上时“第0集待核对”并写明原因；S00E00 与 E00E01 仍按特辑跳过。
-				prefix := "特辑跳过"
-				if season == 1 && !strings.Contains(name, "E00E") {
-					prefix = "第0集待核对"
-				}
+				// TMDB 第 1 季没有第 0 集、也没有特别篇：SxxE00、S00E00、E00E01 都保持“第0集待核对”并写明原因。
+				prefix := "第0集待核对"
 				if result.Success || result.SeasonNumber != season || result.EpisodeNumber != 0 || !strings.HasPrefix(result.FailureReason, prefix) || result.Title == "" || result.TmdbID != 1920 {
 					t.Fatalf("explicit zero not safely skipped: %+v", result)
 				}
@@ -336,32 +333,36 @@ func TestRound2SpecialSkipIdentificationAndCache(t *testing.T) {
 	}
 }
 
-// TestRound2SpecialSkipNormalization 区分明确零集、缺失季集与正常集号，不放宽持久化约束。
-func TestRound2SpecialSkipNormalization(t *testing.T) {
+// TestRound2ZeroEpisodeNormalization 明确的第 0 集（显式或文件名解析）可保存；缺省的 0 仍是未知集号；负数拒绝。
+func TestRound2ZeroEpisodeNormalization(t *testing.T) {
 	for _, test := range []struct {
 		name            string
 		explicit        []domain.ShareEpisode
 		season, episode int
 		more            []int
+		want            []domain.ShareEpisode
 		reason          string
 	}{
-		{"explicit", []domain.ShareEpisode{{SeasonNumber: 1, EpisodeNumber: 0}}, 1, 0, nil, "特辑跳过"},
-		{"parsed", nil, 1, 0, []int{0}, "特辑跳过"},
-		{"mixed", nil, 1, 0, []int{0, 1}, "特辑跳过"},
-		{"missing", nil, 1, 0, nil, "缺少季集信息"},
-		{"absent", nil, 0, 0, nil, "缺少季集信息"},
-		{"ordinary", nil, 1, 1, []int{1}, ""},
+		{"explicit", []domain.ShareEpisode{{SeasonNumber: 1, EpisodeNumber: 0}}, 1, 0, nil, []domain.ShareEpisode{{SeasonNumber: 1, EpisodeNumber: 0}}, ""},
+		{"parsed", nil, 1, 0, []int{0}, []domain.ShareEpisode{{SeasonNumber: 1, EpisodeNumber: 0}}, ""},
+		{"mixed", nil, 1, 0, []int{0, 1}, []domain.ShareEpisode{{SeasonNumber: 1, EpisodeNumber: 0}, {SeasonNumber: 1, EpisodeNumber: 1}}, ""},
+		{"special_zero", nil, 0, 0, []int{0}, []domain.ShareEpisode{{SeasonNumber: 0, EpisodeNumber: 0}}, ""},
+		{"missing", nil, 1, 0, nil, nil, "缺少季集信息"},
+		{"absent", nil, 0, 0, nil, nil, "缺少季集信息"},
+		{"negative_episode", []domain.ShareEpisode{{SeasonNumber: 1, EpisodeNumber: -1}}, 1, 0, nil, nil, "季集信息无效"},
+		{"negative_season", nil, -1, 0, []int{0}, nil, "季集信息无效"},
+		{"ordinary", nil, 1, 1, []int{1}, []domain.ShareEpisode{{SeasonNumber: 1, EpisodeNumber: 1}}, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			_, err := normalizeShareEpisodes("tv", test.explicit, test.season, test.episode, test.more...)
-			if test.reason == "" && err != nil || test.reason != "" && (err == nil || !strings.HasPrefix(err.Error(), test.reason)) {
-				t.Fatalf("err=%v want=%s", err, test.reason)
+			got, err := normalizeShareEpisodes("tv", test.explicit, test.season, test.episode, test.more...)
+			if test.reason == "" && (err != nil || !reflect.DeepEqual(got, test.want)) || test.reason != "" && (err == nil || !strings.HasPrefix(err.Error(), test.reason)) {
+				t.Fatalf("got=%v err=%v want=%v/%s", got, err, test.want, test.reason)
 			}
 		})
 	}
 }
 
-// TestRound2SpecialSkipManualAndReview 验证手动保存拦截零集，并在核对队列保留混合集信息。
+// TestRound2SpecialSkipManualAndReview 验证未填集号时不把缺省 0 当作第 0 集保存，并在核对队列保留混合集信息（含第 0 集）。
 func TestRound2SpecialSkipManualAndReview(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {
@@ -371,7 +372,7 @@ func TestRound2SpecialSkipManualAndReview(t *testing.T) {
 	service := NewShareRecordService(dao.NewShareRecordDAO(db), NewTmdbService("", nil), nil, nil)
 	media := domain.ShareMedia{ID: 9, ShareID: 7, Version: 2, FileName: "Twin.Peaks.S01E00E01.1990.mkv", Result: &domain.TmdbIdentifyResult{TmdbID: 1920, Title: "双峰", MediaType: "tv", SeasonNumber: 1}}
 	mock.ExpectQuery("SELECT f.share_id,f.version,f.file_name").WithArgs(9).WillReturnRows(sqlmock.NewRows([]string{"share_id", "version", "file_name", "metadata_source", "status", "available", "media_type", "result", "episodes"}).AddRow(7, 2, media.FileName, "tmdb", "failed", true, "tv", nil, `[]`))
-	if _, err := service.ManualIdentifyWithCount(context.Background(), media); err == nil || !strings.HasPrefix(err.Error(), "特辑跳过") {
+	if _, err := service.ManualIdentifyWithCount(context.Background(), media); err == nil || !strings.HasPrefix(err.Error(), "缺少季集信息：文件名为第 0 集") {
 		t.Errorf("manual err=%v", err)
 	}
 	mock.ExpectQuery("SELECT count").WithArgs(`{"failed","pending"}`).WillReturnRows(sqlmock.NewRows([]string{"total"}).AddRow(2))
@@ -454,8 +455,8 @@ func TestRound2ManualPositiveEpisodeCorrection(t *testing.T) {
 // TestRound2ManualUnresolvedEpisodes 仅按数据库文件名区分未修正的 E00 与普通缺失集号。
 func TestRound2ManualUnresolvedEpisodes(t *testing.T) {
 	for _, test := range []struct{ name, client, stored, reason string }{
-		{"zero", "Twin.Peaks.S01E01.mkv", "Twin.Peaks.S01E00.mkv", "特辑跳过"},
-		{"mixed_zero", "Twin.Peaks.S01E01.mkv", "Twin.Peaks.S01E00E01.mkv", "特辑跳过"},
+		{"zero", "Twin.Peaks.S01E01.mkv", "Twin.Peaks.S01E00.mkv", "缺少季集信息：文件名为第 0 集"},
+		{"mixed_zero", "Twin.Peaks.S01E01.mkv", "Twin.Peaks.S01E00E01.mkv", "缺少季集信息：文件名为第 0 集"},
 		{"positive_not_guessed", "Twin.Peaks.S01E00.mkv", "Twin.Peaks.S01E01.mkv", "缺少季集信息"},
 		{"missing", "Twin.Peaks.S01E00.mkv", "Twin.Peaks.mkv", "缺少季集信息"},
 	} {
@@ -479,18 +480,54 @@ func TestRound2ManualUnresolvedEpisodes(t *testing.T) {
 	}
 }
 
-// TestRound2ManualExplicitZeroEpisode 不允许结果中的正集号覆盖显式零集或混合零集列表。
+type round2ZeroResultArgument struct{}
+
+// Match 核验手动保存第 0 集后识别结果的季集为 S01E00（不被候选结果里的正集号覆盖）。
+func (round2ZeroResultArgument) Match(value driver.Value) bool {
+	data, ok := value.([]byte)
+	if !ok {
+		return false
+	}
+	var result domain.TmdbIdentifyResult
+	return json.Unmarshal(data, &result) == nil && result.Success && result.SeasonNumber == 1 && result.EpisodeNumber == 0
+}
+
+// TestRound2ManualExplicitZeroEpisode 手动核对可保存显式第 0 集或含第 0 集的多集列表，结果中的正集号不覆盖显式列表。
 func TestRound2ManualExplicitZeroEpisode(t *testing.T) {
-	for _, episodes := range [][]domain.ShareEpisode{
-		{{SeasonNumber: 1, EpisodeNumber: 0}},
-		{{SeasonNumber: 1, EpisodeNumber: 0}, {SeasonNumber: 1, EpisodeNumber: 1}},
+	for _, test := range []struct {
+		name     string
+		episodes []domain.ShareEpisode
+		args     []driver.Value
+	}{
+		{"single", []domain.ShareEpisode{{SeasonNumber: 1, EpisodeNumber: 0}}, []driver.Value{9, 1, 0}},
+		{"mixed", []domain.ShareEpisode{{SeasonNumber: 1, EpisodeNumber: 0}, {SeasonNumber: 1, EpisodeNumber: 1}}, []driver.Value{9, 1, 0, 9, 1, 1}},
 	} {
-		service := NewShareRecordService(nil, nil, nil, nil)
-		media := domain.ShareMedia{ID: 9, ShareID: 7, Version: 2, FileName: "Twin.Peaks.S01E01.mkv", Episodes: episodes, Result: &domain.TmdbIdentifyResult{TmdbID: 1920, Title: "双峰", MediaType: "tv", SeasonNumber: 1, EpisodeNumber: 1}}
-		count, err := service.ManualIdentifyWithCount(context.Background(), media)
-		if count != 0 || err == nil || !strings.HasPrefix(err.Error(), "特辑跳过") {
-			t.Fatalf("episodes=%+v count=%d err=%v", episodes, count, err)
-		}
+		t.Run(test.name, func(t *testing.T) {
+			db, mock, err := sqlmock.New()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			service := NewShareRecordService(dao.NewShareRecordDAO(db), NewTmdbService("", nil), nil, nil)
+			file := "Twin.Peaks.S01E00.mkv"
+			media := domain.ShareMedia{ID: 9, ShareID: 7, Version: 2, FileName: file, Episodes: test.episodes, Result: &domain.TmdbIdentifyResult{TmdbID: 1920, Title: "双峰", MediaType: "tv", SeasonNumber: 1, EpisodeNumber: 1}}
+			mock.ExpectQuery("SELECT f.share_id,f.version,f.file_name").WithArgs(9).WillReturnRows(sqlmock.NewRows([]string{"share_id", "version", "file_name", "metadata_source", "status", "available", "media_type", "result", "episodes"}).AddRow(7, 2, file, "tmdb", "failed", true, "tv", nil, `[]`))
+			mock.ExpectBegin()
+			mock.ExpectExec("UPDATE t_share_media_file SET status").WithArgs("identified", round2ZeroResultArgument{}, "", 9, 2).WillReturnResult(sqlmock.NewResult(0, 1))
+			mock.ExpectQuery("SELECT media_id").WithArgs(9).WillReturnRows(sqlmock.NewRows([]string{"media_id"}).AddRow(nil))
+			mock.ExpectQuery("INSERT INTO t_share_media").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(15))
+			mock.ExpectExec("UPDATE t_share_media_file SET media_id").WithArgs(15, "tmdb", 9).WillReturnResult(sqlmock.NewResult(0, 1))
+			mock.ExpectExec("DELETE FROM t_share_media_file_episode").WithArgs(9).WillReturnResult(sqlmock.NewResult(0, 0))
+			mock.ExpectExec("INSERT INTO t_share_media_file_episode").WithArgs(test.args...).WillReturnResult(sqlmock.NewResult(0, int64(len(test.episodes))))
+			mock.ExpectCommit()
+			count, err := service.ManualIdentifyWithCount(context.Background(), media)
+			if err != nil || count != 1 {
+				t.Fatalf("count=%d err=%v", count, err)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 
@@ -504,7 +541,7 @@ func (prefix round2PrefixArgument) Match(value driver.Value) bool {
 func TestRound2SpecialSkipPersistenceHandoff(t *testing.T) {
 	for _, test := range []struct{ filename, reason string }{
 		{"Twin.Peaks.S01E00.1990.mkv", "第0集待核对"},
-		{"Twin.Peaks.S01E00E01.1990.mkv", "特辑跳过"},
+		{"Twin.Peaks.S01E00E01.1990.mkv", "第0集待核对"},
 		{"Twin.Peaks.1990.mkv", "缺少季集信息"},
 	} {
 		t.Run(test.filename, func(t *testing.T) {

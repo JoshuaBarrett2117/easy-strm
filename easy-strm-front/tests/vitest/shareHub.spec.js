@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SHARE_HUB_TABS, resolveShareHubTab, shareHubBadges, shareHubLocation } from '../../src/utils/shareHub'
+import { SHARE_HUB_TABS, episodeTextFor, parseEpisodeNumbers, resolveShareHubTab, shareHubBadges, shareHubLocation } from '../../src/utils/shareHub'
 
 describe('分享库标签', () => {
   it('按流程排列：导入 → 识别 → 核对 → 资源库 → STRM', () => {
@@ -22,5 +22,26 @@ describe('分享库标签', () => {
   it('切换标签只保留 tab 与显式筛选', () => {
     expect(shareHubLocation('review', { share_id: '3', status: 'failed' })).toEqual({ path: '/dashboard/share-hub', query: { share_id: '3', status: 'failed', tab: 'review' } })
     expect(shareHubLocation('nope')).toEqual({ path: '/dashboard/share-hub', query: { tab: 'import' } })
+  })
+})
+
+describe('手动核对集号解析', () => {
+  it('集号 0 合法，去重保序，支持中文逗号与空白分隔', () => {
+    expect(parseEpisodeNumbers('0')).toEqual({ episodes: [0], valid: true })
+    expect(parseEpisodeNumbers('00')).toEqual({ episodes: [0], valid: true })
+    expect(parseEpisodeNumbers(' 0，1 2,1 ')).toEqual({ episodes: [0, 1, 2], valid: true })
+  })
+
+  it('空文本得到空列表，负数、小数和非数字无效', () => {
+    expect(parseEpisodeNumbers('')).toEqual({ episodes: [], valid: true })
+    expect(parseEpisodeNumbers(undefined)).toEqual({ episodes: [], valid: true })
+    for (const text of ['-1', '1.5', '1,a', 'E01']) expect(parseEpisodeNumbers(text).valid).toBe(false)
+  })
+
+  it('回填：已保存映射中的第 0 集原样回填，识别结果里缺省的 0 视为未知', () => {
+    expect(episodeTextFor({ episodes: [{ season_number: 1, episode_number: 0 }, { season_number: 1, episode_number: 1 }] })).toBe('0,1')
+    expect(episodeTextFor({ episodes: [], result: { episode_number: 0 } })).toBe('')
+    expect(episodeTextFor({ result: { episode_number: 3 } })).toBe('3')
+    expect(episodeTextFor(null)).toBe('')
   })
 })

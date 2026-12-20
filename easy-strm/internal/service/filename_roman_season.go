@@ -30,5 +30,5 @@ func parseRomanSeasonEpisode(input string) (string, int, int, bool) {
 	}
 	seasons := map[string]int{"Ⅰ": 1, "Ⅱ": 2, "Ⅲ": 3, "Ⅳ": 4, "Ⅴ": 5, "Ⅵ": 6, "Ⅶ": 7, "Ⅷ": 8, "Ⅸ": 9, "Ⅹ": 10, "Ⅺ": 11, "Ⅻ": 12, "I": 1, "II": 2, "III": 3, "IV": 4, "V": 5, "VI": 6, "VII": 7, "VIII": 8, "IX": 9, "X": 10, "XI": 11, "XII": 12}
 	episode, _ := strconv.Atoi(m[3])
-	return strings.Trim(title, " ._-"), seasons[strings.ToUpper(m[2])], episode, title != "" && episode > 0
+	return strings.Trim(title, " ._-"), seasons[strings.ToUpper(m[2])], episode, title != ""
 }

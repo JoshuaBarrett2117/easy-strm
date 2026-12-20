@@ -105,7 +105,7 @@ func ParseStrm115Item(work, filename string) (int, int, bool) {
 	}
 	season, seasonErr := strconv.Atoi(matches[0][1])
 	episode, episodeErr := strconv.Atoi(matches[0][2])
-	if seasonErr != nil || episodeErr != nil || season < 0 || episode <= 0 {
+	if seasonErr != nil || episodeErr != nil || season < 0 || episode < 0 {
 		return 0, 0, false
 	}
 	for _, part := range strings.Split(path.Dir(filename), "/") {

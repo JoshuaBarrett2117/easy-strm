@@ -53,7 +53,8 @@ func (s *ShareRecordService) ManualIdentifyWithCount(ctx context.Context, m doma
 	return 1, nil
 }
 
-// validateManualIdentify 校验用户选择的结果；未填集号的剧集文件若解析为特别篇（第 0 集）则拒绝。
+// validateManualIdentify 校验用户选择的结果；集号 0 是合法集号，必须通过 episodes 明确提交。
+// 未填集号的剧集文件若文件名是第 0 集，提示用户明确填写，而不是把缺省的 0 当作第 0 集保存。
 func (s *ShareRecordService) validateManualIdentify(ctx context.Context, m domain.ShareMedia) error {
 	if isMaskedSharePath(m.FileName) {
 		return fmt.Errorf("目录名称已脱敏，已跳过识别")
@@ -76,7 +77,7 @@ func (s *ShareRecordService) validateManualIdentify(ctx context.Context, m domai
 		parser = &TmdbService{}
 	}
 	if hasShareZeroEpisode(parser.parseFilenameForMediaType(shareEpisodeInput(ctx, fresh.FileName, "tv"), "tv")) {
-		return fmt.Errorf("%s", shareSpecialEpisodeSkipReason)
+		return fmt.Errorf("缺少季集信息：文件名为第 0 集，请在集号中明确填写 0 或对应的特别篇集号")
 	}
 	return nil
 }
@@ -414,10 +415,14 @@ func (s *ShareRecordService) buildManualSeriesBatch(target domain.ShareMedia, ep
 func (s *ShareRecordService) manualSeriesEpisode(fileName string, names map[string]bool, targetSeason int) (int, int, bool) {
 	parsed := s.tmdb.parseFilenameForMediaType(shareEpisodeInput(context.Background(), fileName, "tv"), "tv")
 	// 用户已手动确认作品身份，这里不再用文件名里的年份去否决：发布组写错年份（如 1883 标成 2018）会让整批静默跳过。
+	// 第 0 集可能对应本季第 0 集或某个特别篇，必须逐个核对，不随同剧批量推断。
+	if hasShareZeroEpisode(parsed) {
+		return 0, 0, false
+	}
 	if parsed.Season > 0 && parsed.Episode > 0 && names[canonicalShareTitle(parsed.Title)] {
 		return parsed.Season, parsed.Episode, true
 	}
-	if parsed.Episode > 0 {
+	if parsed.HasEpisode() {
 		return 0, 0, false
 	}
 	title, episode := shareTrailingEpisode(fileName)
@@ -525,7 +530,8 @@ func (s *ShareRecordService) identifyOneDetailed(ctx context.Context, m domain.S
 	if !r.Success {
 		return false, r.Message, s.dao.Identify(ctx, m, "failed", r, r.Message)
 	}
-	episodes, episodeErr := shareIdentifiedEpisodes(r, s.tmdb.ParseFilename(m.FileName))
+	// 与识别阶段使用同一上下文输入（季目录 + “第0集”等写法会被改写为 SxxEyy），保证保存的季集与识别结果一致。
+	episodes, episodeErr := shareIdentifiedEpisodes(r, s.tmdb.ParseFilename(shareEpisodeInput(ctx, m.FileName, m.MediaType)))
 	if episodeErr != nil {
 		return false, episodeErr.Error(), s.dao.Identify(ctx, m, "failed", r, episodeErr.Error())
 	}
@@ -538,17 +544,23 @@ func (s *ShareRecordService) identifyOneDetailed(ctx context.Context, m domain.S
 }
 
 // shareIdentifiedEpisodes 自动识别成功后要保存的季集：识别结果给出集号时以它为准；
-// SxxE00 已在识别阶段唯一对应到特别篇 S00Eyy 时，文件名里的第 0 集不再参与保存。
+// SxxE00 已在识别阶段唯一对应到特别篇 S00Eyy 时，文件名里的第 0 集不再参与保存；
+// 核验为本季第 0 集时保留文件名中的集号列表，季号以识别阶段（含季目录推断）为准。
 func shareIdentifiedEpisodes(r *domain.TmdbIdentifyResult, parsed *ParsedFilename) ([]domain.ShareEpisode, error) {
-	if r.EpisodeNumber > 0 {
-		if hasShareZeroEpisode(parsed) {
-			parsed.Episodes = nil
-		}
+	switch {
+	case r.EpisodeNumber > 0 && hasShareZeroEpisode(parsed):
+		parsed.Episodes = nil
 		parsed.Season, parsed.Episode = r.SeasonNumber, r.EpisodeNumber
+	case r.EpisodeNumber > 0:
+		parsed.Season, parsed.Episode = r.SeasonNumber, r.EpisodeNumber
+	case hasShareZeroEpisode(parsed):
+		parsed.Season = r.SeasonNumber
 	}
 	return normalizeShareEpisodes(r.MediaType, nil, parsed.Season, parsed.Episode, parsed.Episodes...)
 }
 
+// normalizeShareEpisodes 归一化要保存的季集列表：explicit 优先，其次 more（文件名解析出的明确集号，可含 0），
+// 最后才用正数 episode；单独的 episode == 0 表示未知，不会生成第 0 集。负数季集一律拒绝。
 func normalizeShareEpisodes(mediaType string, explicit []domain.ShareEpisode, season, episode int, more ...int) ([]domain.ShareEpisode, error) {
 	if mediaType == "movie" {
 		return nil, nil
@@ -571,9 +583,6 @@ func normalizeShareEpisodes(mediaType string, explicit []domain.ShareEpisode, se
 	for _, item := range items {
 		if item.SeasonNumber < 0 || item.EpisodeNumber < 0 {
 			return nil, fmt.Errorf("季集信息无效")
-		}
-		if item.EpisodeNumber == 0 {
-			return nil, fmt.Errorf("%s", shareSpecialEpisodeSkipReason)
 		}
 		if !seen[item] {
 			seen[item] = true

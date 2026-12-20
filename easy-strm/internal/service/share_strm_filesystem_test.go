@@ -284,7 +284,8 @@ func TestShareStrmFilesystemPartialFailureCounts(t *testing.T) {
 				case "registration":
 					service.store = &filesystemFaultStore{strmMemory: memory, failAt: 2, failure: registrationErr}
 				case "invalid-episode":
-					first.Episodes[len(first.Episodes)-1] = filesystemEpisode(2, 0)
+					// 集号 0 已是合法映射，用负数集号模拟无效季集。
+					first.Episodes[len(first.Episodes)-1] = filesystemEpisode(2, -1)
 					memory.sources[0] = first
 				}
 				if full {

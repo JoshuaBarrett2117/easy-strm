@@ -50,7 +50,7 @@ func (s *ShareRecordService) ListReviewItems(ctx context.Context, statuses, keyw
 			input := shareEpisodeInput(ctx, item.FileName, item.MediaType)
 			parsed := s.tmdb.ParseFilename(input)
 			item.ParsedTitle, item.ParsedYear = parsed.Title, parsed.Year
-			if len(item.Episodes) == 0 && parsed.MediaType == "tv" && (parsed.Episode > 0 || len(parsed.Episodes) > 0) {
+			if len(item.Episodes) == 0 && parsed.MediaType == "tv" && parsed.HasEpisode() {
 				numbers := parsed.Episodes
 				if len(numbers) == 0 {
 					numbers = []int{parsed.Episode}

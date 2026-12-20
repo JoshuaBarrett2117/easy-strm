@@ -220,3 +220,54 @@ func TestStartEmbyScheduledTaskController(t *testing.T) {
 		})
 	}
 }
+
+// TestEmbyPlaybackLinksEpisodeParams 集号 0 进入查询；缺省、非数字或负数集号在控制器层返回 400，不被当作第 0 集。
+func TestEmbyPlaybackLinksEpisodeParams(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		name, query string
+		status      int
+	}{
+		{"缺少集号", "title=零号剧&tmdb_id=7001&season_number=1", 400},
+		{"非数字集号", "title=零号剧&tmdb_id=7001&season_number=1&episode_number=x", 400},
+		{"负数集号", "title=零号剧&tmdb_id=7001&season_number=1&episode_number=-1", 400},
+		{"缺少季号", "title=零号剧&tmdb_id=7001&episode_number=0", 400},
+		{"第0集", "title=零号剧&tmdb_id=7001&season_number=1&episode_number=0", 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, mock, err := sqlmock.New()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/emby/System/Info":
+					w.Write([]byte(`{"Id":"server"}`))
+				case "/emby/Items":
+					w.Write([]byte(`{"Items":[{"Id":"series","ProviderIds":{"Tmdb":"7001"}}]}`))
+				case "/emby/Shows/series/Episodes":
+					w.Write([]byte(`{"Items":[{"Id":"zero","IndexNumber":0,"ParentIndexNumber":1}]}`))
+				}
+			}))
+			defer remote.Close()
+			if tc.status == 200 {
+				mock.ExpectQuery("SELECT id, name, base_url").WillReturnRows(sqlmock.NewRows([]string{"id", "name", "base_url", "api_key", "enabled", "is_default", "create_time", "update_time", "proxy_port"}).AddRow(1, "测试", remote.URL, "test-key", true, true, time.Now(), time.Now(), 0))
+			}
+			manager := service.NewEmbyManagementService(dao.NewEmbyServerDAO(db), nil, nil, remote.Client())
+			router := gin.New()
+			router.GET("/emby/playback-links", NewEmbyManagementController(manager).PlaybackLinks)
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/emby/playback-links?"+tc.query, nil))
+			if response.Code != tc.status {
+				t.Fatalf("状态码=%d body=%s", response.Code, response.Body.String())
+			}
+			if tc.status == 200 && !bytes.Contains(response.Body.Bytes(), []byte(`"item_id":"zero"`)) {
+				t.Fatalf("错误响应: %s", response.Body.String())
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

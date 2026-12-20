@@ -289,7 +289,8 @@ func (s *ShareStrmService) strmRelativePath(source domain.ShareStrmSource, file 
 	}
 	if r.MediaType == "tv" {
 		season, episode := r.SeasonNumber, r.EpisodeNumber
-		if episode <= 0 || season < 0 {
+		// 集号 0 只有在持久化季集映射里明确存在（SxxE00）时才导出；结果里缺省的 0 仍视为未知集号。
+		if episode < 0 || season < 0 || episode == 0 && !shareSourceHasEpisode(source, season, 0) {
 			return "", fmt.Errorf("文件缺少持久化季集映射：%s", file.Path)
 		}
 		name = fmt.Sprintf("%s - S%02dE%02d", title, season, episode)
@@ -536,4 +537,14 @@ func (s *ShareStrmService) Coordinator() *ShareOperationCoordinator {
 		}
 	})
 	return s.coordinator
+}
+
+// shareSourceHasEpisode 判断导出来源的持久化季集映射中是否明确包含指定季集。
+func shareSourceHasEpisode(source domain.ShareStrmSource, season, episode int) bool {
+	for _, item := range source.Episodes {
+		if item.SeasonNumber == season && item.EpisodeNumber == episode {
+			return true
+		}
+	}
+	return false
 }

@@ -17,6 +17,31 @@ const legacySxePattern = `(?i)^(?P<title>.+?)\s+S(?P<season>\d{1,2})E(?P<episode
 
 var filenameEpisodeToken = regexp.MustCompile(`(?i)E(\d{1,3})`)
 
+// reviewEpisodeZeroUpgrades 数据库基线写入的 review_ 系列规则曾用 0*[1-9] 排除第 0 集；
+// 加载时仅把未经用户修改的原始表达式升级为允许 0（第0集、EP00、S01 EP00），用户自定义的表达式保持不动。
+var reviewEpisodeZeroUpgrades = map[string][2]string{
+	"review_season_episode": {
+		`(?i)^(?P<title>.+?)\s+S(?P<season>\d{1,3})\s+EP?\s*(?P<episode>0*[1-9]\d{0,2})(?:\s+.*)?$`,
+		`(?i)^(?P<title>.+?)\s+S(?P<season>\d{1,3})\s+EP?\s*(?P<episode>0*\d{1,3})(?:\s+.*)?$`,
+	},
+	"review_chinese_episode": {
+		`^(?P<title>[^第]+?)\s*第(?P<episode>0*[1-9]\d{0,2})[集话話](?:\s+.*)?$`,
+		`^(?P<title>[^第]+?)\s*第(?P<episode>0*\d{1,3})[集话話](?:\s+.*)?$`,
+	},
+	"review_compact_ep": {
+		`(?i)^(?P<title>.+?)(?:\s+(?P<year>19\d{2}|20\d{2}))?\s*EP\s*(?P<episode>0*[1-9]\d{0,2})(?:\s+.*)?$`,
+		`(?i)^(?P<title>.+?)(?:\s+(?P<year>19\d{2}|20\d{2}))?\s*EP\s*(?P<episode>0*\d{1,3})(?:\s+.*)?$`,
+	},
+}
+
+// upgradeReviewEpisodeZeroPattern 返回升级后的 review_ 规则表达式；不在升级表或已被修改时原样返回。
+func upgradeReviewEpisodeZeroPattern(id, pattern string) string {
+	if upgrade, ok := reviewEpisodeZeroUpgrades[id]; ok && pattern == upgrade[0] {
+		return upgrade[1]
+	}
+	return pattern
+}
+
 // FilenameRecognitionRuleStore 定义文件名识别规则所需的配置读写能力。
 type FilenameRecognitionRuleStore interface {
 	GetByKey(key string) (*domain.SystemConfig, error)
@@ -170,6 +195,7 @@ func (s *TmdbService) loadFilenameRecognitionRules() ([]FilenameRecognitionRule,
 			if json.Unmarshal([]byte(config.ConfigVal), &stored) == nil {
 				// 仅升级未修改过的旧内置表达式，保留用户的开关、顺序及自定义规则。
 				for i := range stored {
+					stored[i].Pattern = upgradeReviewEpisodeZeroPattern(stored[i].ID, stored[i].Pattern)
 					for _, builtin := range rules {
 						if stored[i].ID != builtin.ID {
 							continue

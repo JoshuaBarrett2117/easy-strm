@@ -10,9 +10,11 @@ import (
 type ParsedEpisode struct {
 	Season  int
 	Episode int
-	Quality string
-	Source  string
-	Codec   string
+	// HasEpisode 表示文件名给出了明确季集标记；集号 0（S01E00、E00）合法，不能用 Episode > 0 判断。
+	HasEpisode bool
+	Quality    string
+	Source     string
+	Codec      string
 }
 
 // parseSeasonEpisode 解析文件名中的季集信息。
@@ -45,6 +47,7 @@ func (s *RenameService) parseSeasonEpisode(name string) *ParsedEpisode {
 		re := regexp.MustCompile(pattern.regex)
 		if matches := re.FindStringSubmatch(name); len(matches) > 0 {
 			pattern.handler(matches)
+			result.HasEpisode = true
 			break
 		}
 	}
