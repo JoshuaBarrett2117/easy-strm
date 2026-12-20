@@ -30,10 +30,13 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { NRadioButton, NRadioGroup } from 'naive-ui'
 import MediaWorkbench from './MediaWorkbench.vue'
-import DualPaneManager from './DualPaneManager.vue'
+import { lazyComponent } from '../../utils/ui/lazyComponent'
 import StrmOutputDrawer from '../../components/media/StrmOutputDrawer.vue'
 import { strmPanelFromQuery, strmPanelQuery } from '../../utils/filesLayout'
 import { normalizeFilesLayout, rememberFilesLayout, resolveFilesLayout } from '../../utils/filesLayout'
+
+// 双栏为非默认布局，切换后才加载其代码
+const DualPaneManager = lazyComponent(() => import('./DualPaneManager.vue'))
 
 const route = useRoute()
 const router = useRouter()
