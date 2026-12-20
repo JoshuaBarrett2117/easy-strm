@@ -31,3 +31,10 @@ export const shareHubBadges = (summary = {}) => {
 
 /** 切换标签时的 URL：只保留 tab，丢弃上一个标签自己的筛选参数（share_id、status、media_id 等）。 */
 export const shareHubLocation = (tab, query = {}) => ({ path: SHARE_HUB_PATH, query: { ...query, tab: resolveShareHubTab(tab) } })
+
+/** “查看该分享”跳转参数：按分享筛选列表，并打开目录树定位到文件（fileId 可缺省，仅打开目录树）。 */
+export const shareTreeQuery = (shareId, fileId) => {
+  const query = { share_id: String(shareId), tree_share: String(shareId) }
+  if (Number(fileId) > 0) query.tree_file = String(fileId)
+  return query
+}

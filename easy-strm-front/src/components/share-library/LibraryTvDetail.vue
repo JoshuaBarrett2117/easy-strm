@@ -135,7 +135,7 @@
                         ><n-button
                           text
                           size="small"
-                          @click="emit('open-share', file.share_id)"
+                          @click="emit('open-share', file.share_id, file.id)"
                           >查看该分享 →</n-button
                         >
                       </div>

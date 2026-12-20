@@ -35,6 +35,11 @@
     </n-card>
     <ShareImportDialog v-model:show="batchImportShow" @imported="load" />
     <ShareTaskSettingsDialog v-model:show="taskSettingsShow" />
+    <n-drawer :show="treeShareID > 0" :width="treeDrawerWidth" placement="right" @update:show="value => { if (!value) closeTree() }">
+      <n-drawer-content :title="treeTitle" closable :native-scrollbar="false">
+        <ShareTreeBrowser v-if="treeShareID > 0" :key="treeShareID" :share-id="treeShareID" :reveal-file-id="treeFileID" :reveal-path="treePath" height="calc(100vh - 170px)" />
+      </n-drawer-content>
+    </n-drawer>
     <n-modal v-model:show="show"><n-card :title="editing ? '编辑分享' : '新增分享'" style="width:720px">
       <n-form>
         <template v-if="!editing"><n-alert type="info" class="mb-4">新分享默认按单条媒体自动判断电影或电视剧。</n-alert><n-form-item label="分享内容"><n-input v-model:value="form.url" type="textarea" :autosize="{ minRows: 4, maxRows: 8 }" placeholder="粘贴115分享链接或完整分享文案，将自动识别链接和访问码" /></n-form-item></template>
@@ -53,8 +58,9 @@ import { dialog } from '../../utils/ui/feedback'
 import ShareImportDialog from '../../components/ShareImportDialog.vue'
 import ShareTaskSettingsDialog from '../../components/ShareTaskSettingsDialog.vue'
 import ShareMediaGallery from '../../components/ShareMediaGallery.vue'
+import ShareTreeBrowser from '../../components/share-hub/ShareTreeBrowser.vue'
 import ResponsiveTable from '../../components/common/ResponsiveTable.vue'
-import { NAlert, NButton, NCard, NCheckbox, NForm, NFormItem, NInput, NModal, NSpace, NProgress, NSelect, NTag, NUpload, useMessage } from 'naive-ui'
+import { NAlert, NButton, NCard, NCheckbox, NDrawer, NDrawerContent, NForm, NFormItem, NInput, NModal, NSpace, NProgress, NSelect, NTag, NUpload, useMessage } from 'naive-ui'
 import { getShareRecords,getUnsyncedShareRecordIDs, clearShareMedia, clearSelectedShareMedia, createShareRecord, updateShareRecord, deleteShareRecord, batchDeleteShareRecords, identifyShareMedia, identifyShareRecord, syncShareRecord, deleteShareMedia, batchIdentifyShareRecords, batchSyncShareRecords, getShareIdentifyTask } from '../../utils/api/media'
 import { createShareTaskWatcher } from '../../utils/ui/shareTaskWatcher'
 import { cancelTask, getUnifiedTaskList } from '../../utils/api/task'
@@ -66,6 +72,15 @@ const route=useRoute(), router=useRouter()
 const onlyUnsynced=ref(false)
 const toggleUnsynced=value=>{onlyUnsynced.value=value;page.value=1;load()}
 const clearShareFilter=()=>{const query={...route.query};delete query.share_id;router.replace({path:route.path,query})}
+// 目录树抽屉：状态写在 URL（tree_share、tree_file、tree_path），可直接分享链接；从资源库“查看该分享”跳转时带 tree_file 定位文件。
+const queryNumber=value=>{const n=Number(Array.isArray(value)?value[0]:value);return Number.isInteger(n)&&n>0?n:0}
+const treeShareID=computed(()=>queryNumber(route.query.tree_share))
+const treeFileID=computed(()=>queryNumber(route.query.tree_file))
+const treePath=computed(()=>String((Array.isArray(route.query.tree_path)?route.query.tree_path[0]:route.query.tree_path)||''))
+const treeTitle=computed(()=>{const row=rows.value.find(item=>Number(item.id)===treeShareID.value);return `目录 · ${row?.name||'分享 #'+treeShareID.value}`})
+const treeDrawerWidth=computed(()=>typeof window!=='undefined'&&window.innerWidth<820?'100%':760)
+const openTree=r=>router.push({path:route.path,query:{...route.query,tree_share:String(r.id),tree_file:undefined,tree_path:undefined}})
+const closeTree=()=>{const query={...route.query};delete query.tree_share;delete query.tree_file;delete query.tree_path;router.replace({path:route.path,query})}
 const msg=useMessage(),rows=ref([]),loading=ref(false),show=ref(false),editing=ref(false),batchImportShow=ref(false),page=ref(1),taskStates=ref({}),selectedShareIDs=ref([]),form=ref({name:'',url:'',password:'',note:'',media:[]}),pagination=ref({page:1,pageSize:20,itemCount:0,pageSizes:[10,20,50,100],showSizePicker:true})
 const galleryRevision=ref(0)
 const load=async()=>{loading.value=true;try{const r=await getShareRecords({page:page.value,page_size:pagination.value.pageSize,share_id:route.query.share_id,...(isImport.value&&onlyUnsynced.value?{only_unsynced:true}:{})});const payload=r.data?.data||r.data||{};galleryRevision.value++;rows.value=Array.isArray(payload)?payload:(payload.data||[]);pagination.value={...pagination.value,page:page.value,itemCount:payload.total||rows.value.length};emit('changed')}finally{loading.value=false}}
@@ -222,8 +237,9 @@ const openCreate=()=>{editing.value=false;form.value={name:'',url:'',password:''
 
 const nameColumn={title:'名称',key:'name',mobileTitle:true,render:r=>h(NSpace,{align:'center'},()=>[h('span',r.name),r.share_cancelled?h(NTag,{type:'error',size:'small'},()=> '分享已失效'):null])}
 const countColumn={title:'文件与媒体',key:'counts',render:r=>h('div',{},[h('div',{},`文件 ${r.file_count||0} · 媒体 ${r.media_count||0}`),h('div',{class:'text-xs text-slate-500'},'已识别 '+(r.identified_count||0)+' · 失败 '+(r.failed_count||0)+' · 待识别 '+(r.pending_count||0)+' · 失效 '+(r.unavailable_count||0))])}
-const importActions=r=>[h(NButton,{size:'small',type:'info',disabled:shareBusy(r.id)||r.share_cancelled,onClick:()=>syncRecord(r)},{default:()=>'同步分享文件'}),h(NButton,{size:'small',disabled:shareBusy(r.id),onClick:()=>openEdit(r)},{default:()=>'编辑'}),h(NButton,{size:'small',type:'warning',loading:clearingIDs.value.has(r.id),disabled:clearingIDs.value.has(r.id)||shareBusy(r.id),onClick:()=>clearMedia(r)},{default:()=>'清空文件记录'}),h(NButton,{size:'small',loading:deletingIDs.value.has(r.id),disabled:deletingIDs.value.has(r.id)||shareBusy(r.id),onClick:()=>remove(r)},{default:()=>'删除'})]
-const identifyActions=r=>[h(NButton,{size:'small',type:'primary',disabled:shareBusy(r.id)||r.share_cancelled||!r.file_count,onClick:()=>identifyRecord(r)},{default:()=>'识别媒体'}),h(NButton,{size:'small',type:'primary',secondary:true,disabled:shareBusy(r.id)||r.share_cancelled||!r.pending_count,onClick:()=>identifyRecord(r,true)},{default:()=>'识别待处理'}),h(NButton,{size:'small',type:'warning',secondary:true,disabled:shareBusy(r.id)||r.share_cancelled||!r.failed_count,onClick:()=>identifyRecord(r,false,true)},{default:()=>'重试失败'}),h(NButton,{size:'small',disabled:!r.failed_count,onClick:()=>emit('switch-tab','review',{share_id:String(r.id),status:'failed'})},{default:()=>'核对失败项'})]
+const treeAction=r=>h(NButton,{size:'small',secondary:true,disabled:!r.file_count,'data-testid':`share-tree-open-${r.id}`,onClick:()=>openTree(r)},{default:()=>'目录'})
+const importActions=r=>[h(NButton,{size:'small',type:'info',disabled:shareBusy(r.id)||r.share_cancelled,onClick:()=>syncRecord(r)},{default:()=>'同步分享文件'}),treeAction(r),h(NButton,{size:'small',disabled:shareBusy(r.id),onClick:()=>openEdit(r)},{default:()=>'编辑'}),h(NButton,{size:'small',type:'warning',loading:clearingIDs.value.has(r.id),disabled:clearingIDs.value.has(r.id)||shareBusy(r.id),onClick:()=>clearMedia(r)},{default:()=>'清空文件记录'}),h(NButton,{size:'small',loading:deletingIDs.value.has(r.id),disabled:deletingIDs.value.has(r.id)||shareBusy(r.id),onClick:()=>remove(r)},{default:()=>'删除'})]
+const identifyActions=r=>[h(NButton,{size:'small',type:'primary',disabled:shareBusy(r.id)||r.share_cancelled||!r.file_count,onClick:()=>identifyRecord(r)},{default:()=>'识别媒体'}),treeAction(r),h(NButton,{size:'small',type:'primary',secondary:true,disabled:shareBusy(r.id)||r.share_cancelled||!r.pending_count,onClick:()=>identifyRecord(r,true)},{default:()=>'识别待处理'}),h(NButton,{size:'small',type:'warning',secondary:true,disabled:shareBusy(r.id)||r.share_cancelled||!r.failed_count,onClick:()=>identifyRecord(r,false,true)},{default:()=>'重试失败'}),h(NButton,{size:'small',disabled:!r.failed_count,onClick:()=>emit('switch-tab','review',{share_id:String(r.id),status:'failed'})},{default:()=>'核对失败项'})]
 const columns=computed(()=>isImport.value
   ?[{type:'selection'},nameColumn,{title:'链接',key:'url',ellipsis:true},countColumn,{title:'操作',key:'actions',render:r=>h('div',{class:'flex flex-wrap gap-2'},importActions(r))}]
   :[{type:'selection'},{type:'expand',expandable:r=>(r.file_count||0)>0,renderExpand:r=>h(ShareMediaGallery,{shareId:r.id,revision:galleryRevision.value,onIdentify:identify,onSaved:load,blocked:shareBusy(r.id),busyFileIDs:busyFileIDs.value,onRemove:m=>removeFile(r,m)})},nameColumn,countColumn,{title:'操作',key:'actions',render:r=>h('div',{class:'flex flex-wrap gap-2'},identifyActions(r))}])

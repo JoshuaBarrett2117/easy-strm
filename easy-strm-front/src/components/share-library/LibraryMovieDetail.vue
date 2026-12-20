@@ -59,7 +59,7 @@
               ><n-button
                 text
                 size="small"
-                @click="emit('open-share', row.share_id)"
+                @click="emit('open-share', row.share_id, row.id)"
                 >查看该分享 →</n-button
               >
             </div>

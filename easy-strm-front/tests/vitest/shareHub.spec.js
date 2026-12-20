@@ -24,3 +24,11 @@ describe('分享库标签', () => {
     expect(shareHubLocation('nope')).toEqual({ path: '/dashboard/share-hub', query: { tab: 'import' } })
   })
 })
+
+describe('查看该分享跳转参数', async () => {
+  const { shareTreeQuery } = await import('../../src/utils/shareHub')
+  it('带文件时定位到文件，否则只打开目录树', () => {
+    expect(shareTreeQuery(5, 42)).toEqual({ share_id: '5', tree_share: '5', tree_file: '42' })
+    expect(shareTreeQuery(5)).toEqual({ share_id: '5', tree_share: '5' })
+  })
+})
