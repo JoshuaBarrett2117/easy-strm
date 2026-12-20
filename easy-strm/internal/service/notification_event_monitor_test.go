@@ -46,9 +46,13 @@ func (f *fakeNotificationSender) count() int {
 	return len(f.cards)
 }
 
-type fakeNotificationTaskStore struct{ tasks []map[string]interface{} }
+type fakeNotificationTaskStore struct {
+	tasks  []map[string]interface{}
+	sinces []time.Time
+}
 
-func (f *fakeNotificationTaskStore) GetUnified() ([]map[string]interface{}, error) {
+func (f *fakeNotificationTaskStore) GetUnifiedSince(since time.Time) ([]map[string]interface{}, error) {
+	f.sinces = append(f.sinces, since)
 	return f.tasks, nil
 }
 
@@ -226,4 +230,62 @@ func newNotificationTestRedis(t *testing.T) *redis.Client {
 		_ = client.Close()
 	})
 	return client
+}
+
+// 高频轮询只在首轮/新渠道建基线时读取完整 24h 历史，其余轮次按上一轮成功水位增量读取；
+// 任务通知发送失败时水位不前进，保证失败事件在下一轮仍能读到并重试。
+func TestNotificationEventMonitorReadsHistoryIncrementally(t *testing.T) {
+	client := newNotificationTestRedis(t)
+	reader := &fakeTelegramConfigReader{channels: []NotificationEventChannel{{Channel: "telegram", NotifyTaskCompleted: true}}}
+	sender := &fakeNotificationSender{}
+	tasks := &fakeNotificationTaskStore{tasks: []map[string]interface{}{{"task_id": "old", "status": "completed"}}}
+	monitor := NewNotificationEventMonitor(reader, sender, tasks, &fakeNotificationAccountStore{}, client, newNotificationTestScope())
+
+	before := time.Now()
+	if err := monitor.runOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(tasks.sinces) != 1 || !tasks.sinces[0].IsZero() {
+		t.Fatalf("首轮应读取完整窗口（since 为零值）: %v", tasks.sinces)
+	}
+	if err := monitor.runOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	second := tasks.sinces[1]
+	if second.IsZero() || second.Before(before.Add(-notificationHistoryOverlap)) || second.After(time.Now().Add(-notificationHistoryOverlap)) {
+		t.Fatalf("第二轮应从上一轮开始时间减去重叠时长增量读取: %v", second)
+	}
+
+	// 发送失败：水位保持不变
+	sender.sendErr = errors.New("发送失败")
+	tasks.tasks = append(tasks.tasks, map[string]interface{}{"task_id": "new", "task_name": "新任务", "status": "completed"})
+	if err := monitor.runOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	failedRoundSince := tasks.sinces[2]
+	if err := monitor.runOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !tasks.sinces[3].Equal(failedRoundSince) {
+		t.Fatalf("任务通知失败后水位不应前进: %v -> %v", failedRoundSince, tasks.sinces[3])
+	}
+	sender.sendErr = nil
+	if err := monitor.runOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if sender.count() != 1 {
+		t.Fatalf("失败事件应在后续轮次重试并只发送一次，实际 %d", sender.count())
+	}
+
+	// 新增渠道需要建立基线：本轮回到完整窗口
+	reader.channels = append(reader.channels, NotificationEventChannel{Channel: "wecom", NotifyTaskCompleted: true})
+	if err := monitor.runOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if last := tasks.sinces[len(tasks.sinces)-1]; !last.IsZero() {
+		t.Fatalf("新渠道建基线时应读取完整窗口: %v", last)
+	}
+	if sender.count() != 1 {
+		t.Fatalf("新渠道建基线不应补发历史通知，实际 %d", sender.count())
+	}
 }

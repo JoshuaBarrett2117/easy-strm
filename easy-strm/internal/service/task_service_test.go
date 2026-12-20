@@ -442,3 +442,35 @@ func TestTaskServiceMultiplePriorities(t *testing.T) {
 		t.Logf("Task: %s, Priority: %v", task["task_id"], task["priority"])
 	}
 }
+
+// GetRecent 与 GetUnified 排序一致并只返回前 N 条；RecoverInterruptedTasks 只依赖 Redis 中的活跃任务。
+func TestTaskServiceGetRecentAndRecoverInterrupted(t *testing.T) {
+	client := setupTaskRedisMock(t)
+	defer client.Close()
+
+	svc := NewTaskService(dao.NewTaskRedisDAO(client))
+	for _, id := range []string{"recent-1", "recent-2", "recent-3"} {
+		if err := svc.Create(id, "strm_generate", id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all, err := svc.GetUnified()
+	if err != nil {
+		t.Fatal(err)
+	}
+	recent, err := svc.GetRecent(2)
+	if err != nil || len(recent) != 2 {
+		t.Fatalf("GetRecent(2) 应返回 2 条: %d %v", len(recent), err)
+	}
+	for index := range recent {
+		if recent[index]["task_id"] != all[index]["task_id"] || recent[index]["display_status"] == nil {
+			t.Fatalf("GetRecent 应与 GetUnified 前 N 条一致且带展示状态: %v", recent[index])
+		}
+	}
+
+	svc.RecoverInterruptedTasks()
+	task, err := svc.Get("recent-1")
+	if err != nil || task["status"] != "failed" {
+		t.Fatalf("中断任务应标记失败: %v %v", task, err)
+	}
+}

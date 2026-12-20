@@ -17,6 +17,8 @@ const (
 	notificationNamespace     = "easy_strm:notification:"
 	notificationEventTTL      = 24 * time.Hour
 	notificationEventClaimTTL = time.Minute
+	// notificationHistoryOverlap 增量读取 PG 任务历史时向前回看的重叠时长，覆盖归档写入与本轮读取之间的时序误差。
+	notificationHistoryOverlap = 2 * time.Minute
 )
 
 // NotificationEventMonitor 统一观察 Redis 任务触发、终态和 115 账号状态变化。
@@ -31,6 +33,10 @@ type NotificationEventMonitor struct {
 
 	mu     sync.Mutex
 	cancel context.CancelFunc
+
+	// historySince 上一轮所有渠道都处理成功时的开始时间，作为下一轮读取 PG 历史的水位；
+	// 零值表示需要读取完整 24 小时窗口（进程刚启动或有渠道待初始化基线）。只由轮询协程读写。
+	historySince time.Time
 }
 
 type notificationEventConfigReader interface {
@@ -42,7 +48,8 @@ type notificationCardSender interface {
 }
 
 type notificationTaskStore interface {
-	GetUnified() ([]map[string]interface{}, error)
+	// GetUnifiedSince 返回 Redis 全部任务 + PG 中 updated_at 不早于 since 的历史（零值为最近 24 小时）。
+	GetUnifiedSince(since time.Time) ([]map[string]interface{}, error)
 }
 
 type notificationAccountStore interface {
@@ -109,12 +116,30 @@ func (m *NotificationEventMonitor) run(ctx context.Context) {
 	}
 }
 
+// runOnce 执行一轮检查。Redis 中的任务每轮全量读取；PG 历史只在首轮或有渠道需要初始化基线时读取完整 24 小时，
+// 其余轮次从上一轮成功的水位（减去重叠时长）增量读取。已归档任务在 Redis 中至少保留 1 小时，
+// 常规轮询已能从 Redis 观察到其终态，PG 增量只兜底 Redis 丢失的情况；任一渠道处理失败时水位不前进，下轮按旧水位重读。
 func (m *NotificationEventMonitor) runOnce(ctx context.Context) error {
 	channels, err := m.configService.GetNotificationEventChannels()
 	if err != nil || len(channels) == 0 {
 		return err
 	}
-	tasks, err := m.taskDAO.GetUnified()
+	initialized := make([]bool, len(channels))
+	needBaseline := false
+	for index, channel := range channels {
+		exists, checkErr := m.redis.Exists(ctx, notificationBaselineKey(channel.Channel)).Result()
+		if checkErr != nil {
+			return checkErr
+		}
+		initialized[index] = exists > 0
+		needBaseline = needBaseline || exists == 0
+	}
+	startedAt := time.Now()
+	since := time.Time{}
+	if !needBaseline && !m.historySince.IsZero() {
+		since = m.historySince.Add(-notificationHistoryOverlap)
+	}
+	tasks, err := m.taskDAO.GetUnifiedSince(since)
 	if err != nil {
 		return err
 	}
@@ -122,23 +147,24 @@ func (m *NotificationEventMonitor) runOnce(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, channel := range channels {
-		initialized, checkErr := m.redis.Exists(ctx, notificationBaselineKey(channel.Channel)).Result()
-		if checkErr != nil {
-			return checkErr
-		}
-		if initialized == 0 {
+	tasksProcessed := true
+	for index, channel := range channels {
+		if !initialized[index] {
 			if initErr := m.initializeBaseline(ctx, channel.Channel, tasks, accounts); initErr != nil {
 				return initErr
 			}
 			continue
 		}
 		if processErr := m.processTasks(ctx, channel, tasks); processErr != nil {
+			tasksProcessed = false
 			logger.Warnf("[NotificationEventMonitor] 渠道 %s 处理任务通知失败: %v", channel.Channel, processErr)
 		}
 		if processErr := m.processAccounts(ctx, channel, accounts); processErr != nil {
 			logger.Warnf("[NotificationEventMonitor] 渠道 %s 处理账号通知失败: %v", channel.Channel, processErr)
 		}
+	}
+	if tasksProcessed {
+		m.historySince = startedAt
 	}
 	return nil
 }

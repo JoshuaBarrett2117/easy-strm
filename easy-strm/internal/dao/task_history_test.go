@@ -352,3 +352,54 @@ func TestTaskHistoryListPageFilters(t *testing.T) {
 		t.Fatal("已恢复为活跃的任务的旧历史不应被批量清理")
 	}
 }
+
+// GetRecent 在 SQL 中限量读取历史，结果须与 GetUnified 的前 N 条一致；GetUnifiedSince 只取水位之后更新的历史。
+func TestTaskHistoryRecentLimitAndSince(t *testing.T) {
+	_, store, database := newHistoryStore(t)
+	now := time.Now()
+	for index := 0; index < 6; index++ {
+		created := now.Add(-time.Duration(60-index) * time.Minute).Format(TaskTimeLayout)
+		if _, err := database.Exec(`INSERT INTO t_task_history(id, task_type, status, effective_status, created_at, updated_at)
+VALUES($1, 'organize', 'completed', 'completed', $2::timestamp, $2::timestamp)`, fmt.Sprintf("h%d", index), created); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 过期历史不应进入任何结果
+	if _, err := database.Exec(`INSERT INTO t_task_history(id, status, created_at, updated_at) VALUES('stale', 'completed', $1::timestamp, $1::timestamp)`,
+		now.Add(-48*time.Hour).Format(TaskTimeLayout)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Create("active", "organize", "运行中"); err != nil {
+		t.Fatal(err)
+	}
+
+	all, err := store.GetUnified()
+	if err != nil || len(all) != 7 {
+		t.Fatalf("GetUnified 应含 Redis 1 条 + 24h 内历史 6 条: %d %v", len(all), err)
+	}
+	recent, err := store.GetRecent(3)
+	if err != nil || len(recent) != 3 {
+		t.Fatalf("GetRecent(3) 结果数错误: %d %v", len(recent), err)
+	}
+	for index := range recent {
+		if recent[index]["task_id"] != all[index]["task_id"] {
+			t.Fatalf("GetRecent 应与 GetUnified 前 N 条一致: %v vs %v", recent[index]["task_id"], all[index]["task_id"])
+		}
+	}
+
+	since, err := store.GetUnifiedSince(now.Add(-57*time.Minute - 30*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{}
+	for _, task := range since {
+		ids = append(ids, fmt.Sprint(task["task_id"]))
+	}
+	if strings.Join(ids, ",") != "active,h5,h4,h3" {
+		t.Fatalf("GetUnifiedSince 应只含 Redis 任务与水位后的历史: %v", ids)
+	}
+	wide, err := store.GetUnifiedSince(now.Add(-72 * time.Hour))
+	if err != nil || len(wide) != 7 {
+		t.Fatalf("since 早于 24h 时应按 24h 截断: %d %v", len(wide), err)
+	}
+}

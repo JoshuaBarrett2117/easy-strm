@@ -30,7 +30,7 @@ type weComDashboardReader interface {
 }
 
 type weComTaskReader interface {
-	GetUnified() ([]map[string]interface{}, error)
+	GetRecent(limit int) ([]map[string]interface{}, error)
 }
 
 type weComResourceExecutor interface {
@@ -236,7 +236,7 @@ func (s *WeComCallbackService) buildTasksCard() (NotificationCard, error) {
 	if s.tasks == nil {
 		return NotificationCard{}, fmt.Errorf("任务服务未初始化")
 	}
-	tasks, err := s.tasks.GetUnified()
+	tasks, err := s.tasks.GetRecent(botRecentTaskLimit)
 	if err != nil {
 		return NotificationCard{}, fmt.Errorf("读取任务失败: %v", err)
 	}
