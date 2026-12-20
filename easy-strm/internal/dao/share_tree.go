@@ -7,12 +7,13 @@ import (
 	"encoding/json"
 )
 
+// 历史同步写入的路径可能以反斜杠分隔（如分享 9 的旧记录），目录树统一按 "/" 归一化后再切分。
 // 目录树查询只按 share_id 取该分享的文件（idx_share_media_share_id），再用 starts_with 过滤路径前缀：
 // 一次请求只扫描单个分享的行，不需要额外的路径索引。排序统一使用 COLLATE "C"（按码点），
 // 保证列表顺序与 ShareTreeFileIndex 计算的下标一致、与数据库默认排序规则无关。
 const shareTreeChildrenSQL = `WITH scope AS MATERIALIZED (
- SELECT f.id,substr(f.file_name,char_length($2::text)+1) rest,f.file_size
- FROM t_share_media_file f WHERE f.share_id=$1 AND starts_with(f.file_name,$2::text)
+ SELECT f.id,substr(replace(f.file_name,chr(92),'/'),char_length($2::text)+1) rest,f.file_size
+ FROM t_share_media_file f WHERE f.share_id=$1 AND starts_with(replace(f.file_name,chr(92),'/'),$2::text)
 ), dirs AS (
  SELECT split_part(rest,'/',1) name,count(*) file_count,COALESCE(sum(file_size),0)::bigint total_size
  FROM scope WHERE strpos(rest,'/')>1 GROUP BY 1
@@ -27,7 +28,7 @@ const shareTreeChildrenSQL = `WITH scope AS MATERIALIZED (
 SELECT (SELECT count(*) FROM dirs),(SELECT count(*) FROM files),
  COALESCE((SELECT json_agg(d ORDER BY d.name COLLATE "C") FROM (SELECT name,$2::text||name path,file_count,total_size FROM dirs ORDER BY name COLLATE "C" LIMIT $5) d),'[]'::json),
  COALESCE((SELECT json_agg(p ORDER BY p.name COLLATE "C",p.id) FROM (
-  SELECT page.id,page.rest name,f.file_name path,f.file_size,f.available,COALESCE(f.status,'') status,COALESCE(f.media_id,0) media_id,
+  SELECT page.id,page.rest name,replace(f.file_name,chr(92),'/') path,f.file_size,f.available,COALESCE(f.status,'') status,COALESCE(f.media_id,0) media_id,
    COALESCE(m.title,'') title,COALESCE(m.media_year,0) AS "year",COALESCE(NULLIF(m.library_media_type,''),m.media_type,'') media_type,
    COALESCE(episodes.episodes,'[]'::json) episodes
   FROM page JOIN t_share_media_file f ON f.id=page.id LEFT JOIN t_share_media m ON m.id=f.media_id
@@ -57,7 +58,7 @@ func (d *ShareRecordDAO) ListShareTree(ctx context.Context, shareID int, prefix 
 // GetShareFilePath 返回分享内某文件记录的相对路径；文件不属于该分享时返回 sql.ErrNoRows。
 func (d *ShareRecordDAO) GetShareFilePath(ctx context.Context, shareID, fileID int) (string, error) {
 	var path string
-	err := d.db.QueryRowContext(ctx, `SELECT file_name FROM t_share_media_file WHERE id=$1 AND share_id=$2`, fileID, shareID).Scan(&path)
+	err := d.db.QueryRowContext(ctx, `SELECT replace(file_name,chr(92),'/') FROM t_share_media_file WHERE id=$1 AND share_id=$2`, fileID, shareID).Scan(&path)
 	return path, err
 }
 
@@ -65,8 +66,8 @@ func (d *ShareRecordDAO) GetShareFilePath(ctx context.Context, shareID, fileID i
 func (d *ShareRecordDAO) ShareTreeFileIndex(ctx context.Context, shareID int, prefix, name string, fileID int) (int, error) {
 	var index int
 	err := d.db.QueryRowContext(ctx, `SELECT count(*) FROM (
-	 SELECT f.id,substr(f.file_name,char_length($2::text)+1) rest FROM t_share_media_file f
-	 WHERE f.share_id=$1 AND starts_with(f.file_name,$2::text)) s
+	 SELECT f.id,substr(replace(f.file_name,chr(92),'/'),char_length($2::text)+1) rest FROM t_share_media_file f
+	 WHERE f.share_id=$1 AND starts_with(replace(f.file_name,chr(92),'/'),$2::text)) s
 	 WHERE strpos(rest,'/')=0 AND rest<>'' AND (rest COLLATE "C"<$3::text COLLATE "C" OR (rest=$3::text AND id<$4))`, shareID, prefix, name, fileID).Scan(&index)
 	return index, err
 }

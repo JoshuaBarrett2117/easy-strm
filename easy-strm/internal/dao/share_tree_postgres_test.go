@@ -19,7 +19,7 @@ func TestShareTreePostgres(t *testing.T) {
 		 (2,1,'剧集/绝命毒师/Season 1/S01E02.mkv',20,'identified',true,7),
 		 (3,1,'剧集/绝命毒师/Season 1/S01E01.mkv',10,'identified',true,7),
 		 (4,1,'剧集/绝命毒师/Season 2/S02E01.mkv',30,'failed',false,NULL),
-		 (5,1,'剧集/其他/a.mkv',5,'pending',true,NULL),
+		 (5,1,'剧集\其他\a.mkv',5,'pending',true,NULL), -- 历史反斜杠路径
 		 (6,1,'剧集_同前缀/x.mkv',1,'pending',true,NULL),
 		 (7,1,'剧集/绝命毒师/Season 1/S01E01.mkv.bak.mkv',1,'pending',true,NULL),
 		 (8,2,'剧集/绝命毒师/Season 1/S01E03.mkv',1,'pending',true,NULL)`,
