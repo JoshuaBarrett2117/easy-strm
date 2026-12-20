@@ -443,3 +443,59 @@ INSERT INTO t_strm_file_index(cloud115_id,file_id,parent_id,strm_path,is_dir) VA
 		t.Fatal("再次 Up 后全局唯一约束应已删除")
 	}
 }
+
+// TestShareExportSourceMediaIndexMigration 00010：为触发器按 media_id 反查 t_share_export_source_state 补索引；
+// 整段重复执行幂等，Down 删除索引后再次 Up 可恢复。
+func TestShareExportSourceMediaIndexMigration(t *testing.T) {
+	create := isolatedPostgres(t)
+	ctx := context.Background()
+	database := create("share_src_media_db")
+	provider, err := newProvider(database, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const exists = `SELECT EXISTS(SELECT 1 FROM pg_indexes WHERE tablename='t_share_export_source_state' AND indexname='idx_share_export_src_media')`
+	if _, err := provider.UpTo(ctx, 9); err != nil {
+		t.Fatal(err)
+	}
+	if scalar[bool](t, database, exists) {
+		t.Fatal("00010 之前不应存在 media_id 索引")
+	}
+	if _, err := provider.UpTo(ctx, 10); err != nil {
+		t.Fatal(err)
+	}
+	if !scalar[bool](t, database, exists) {
+		t.Fatal("00010 未创建 idx_share_export_src_media")
+	}
+	if def := scalar[string](t, database, `SELECT indexdef FROM pg_indexes WHERE indexname='idx_share_export_src_media'`); !strings.Contains(def, "(media_id)") {
+		t.Fatalf("索引定义不符: %s", def)
+	}
+	content, err := fs.ReadFile(migrationFiles, "migrations/00010_share_export_source_media_index.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	up := strings.SplitN(string(content), "-- +goose Down", 2)[0]
+	tx, err := database.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(up); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("重复执行失败: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.Down(ctx); err != nil {
+		t.Fatalf("Down 失败: %v", err)
+	}
+	if scalar[bool](t, database, exists) {
+		t.Fatal("Down 未删除索引")
+	}
+	if err := Up(ctx, database); err != nil {
+		t.Fatalf("Down 后再次 Up 失败: %v", err)
+	}
+	if !scalar[bool](t, database, exists) {
+		t.Fatal("再次 Up 后索引应存在")
+	}
+}
