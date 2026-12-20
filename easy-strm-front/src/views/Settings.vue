@@ -89,18 +89,18 @@ const sectionComponent = computed(() => components[current.value])
   cursor: pointer;
 }
 .settings-nav-item:hover {
-  background: rgba(99, 102, 241, 0.08);
+  background: var(--brand-soft);
 }
 .settings-nav-item.active {
-  background: rgba(99, 102, 241, 0.14);
-  color: var(--brand, #4f46e5);
+  background: var(--brand-ring);
+  color: var(--brand);
   font-weight: 700;
 }
 .dirty-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #f59e0b;
+  background: var(--warning);
 }
 @media (max-width: 1023px) {
   .settings-nav {

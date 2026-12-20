@@ -20,7 +20,7 @@
           :key="idx"
           class="conflict-item"
         >
-          <n-icon size="16" :component="DocumentOutline" color="#6b7280" />
+          <n-icon size="16" :component="DocumentOutline" color="var(--text-subtle)" />
           <div class="ci-info">
             <span class="ci-name">{{ item.name }}</span>
             <span class="ci-sizes" v-if="item.source_size && item.target_size">
@@ -148,7 +148,7 @@ const handleCancel = () => {
 .conflict-desc {
   margin: 0;
   font-size: 14px;
-  color: var(--text-secondary, #6b7280);
+  color: var(--text-secondary);
 }
 
 .conflict-list {
@@ -158,9 +158,9 @@ const handleCancel = () => {
   max-height: 200px;
   overflow-y: auto;
   padding: 10px 12px;
-  border: 1px solid var(--border-color, #e5e7eb);
+  border: 1px solid var(--border-color);
   border-radius: 8px;
-  background: var(--bg-subtle, #f9fafb);
+  background: var(--bg-subtle);
 }
 
 .conflict-item {
@@ -168,7 +168,7 @@ const handleCancel = () => {
   align-items: flex-start;
   gap: 8px;
   padding: 6px 0;
-  border-bottom: 1px solid var(--border-subtle, #f3f4f6);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .conflict-item:last-child {
@@ -189,12 +189,12 @@ const handleCancel = () => {
 
 .ci-sizes {
   font-size: 11px;
-  color: var(--text-tertiary, #9ca3af);
+  color: var(--text-tertiary);
 }
 
 .conflict-more {
   font-size: 12px;
-  color: var(--text-tertiary, #9ca3af);
+  color: var(--text-tertiary);
   text-align: center;
   padding: 4px 0;
 }
@@ -223,7 +223,7 @@ const handleCancel = () => {
 
 .radio-desc {
   font-size: 11px;
-  color: var(--text-tertiary, #9ca3af);
+  color: var(--text-tertiary);
 }
 
 .modal-footer {

@@ -103,6 +103,6 @@ watch(() => props.show, (show) => { if (show) { load(); refreshProgress() } else
 onBeforeUnmount(() => { revision++; stopProgress() })
 </script>
 <style scoped>
-.export-note { color: var(--text-color-3, #888); font-size: 13px; line-height: 1.7; }
-.switch-note { margin-left: 10px; color: var(--text-color-3, #888); font-size: 13px; }
+.export-note { color: var(--text-color-3); font-size: 13px; line-height: 1.7; }
+.switch-note { margin-left: 10px; color: var(--text-color-3); font-size: 13px; }
 </style>

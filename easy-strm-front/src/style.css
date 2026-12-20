@@ -62,6 +62,34 @@
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --error-text: #b91c1c;
 
+  /* 语义状态色：文字色保证在当前背景上可读，-soft 用于浅底，-line 用于描边 */
+  --success: #059669;
+  --success-soft: rgba(16, 185, 129, 0.08);
+  --success-line: rgba(16, 185, 129, 0.3);
+  --warning: #d97706;
+  --warning-soft: rgba(245, 158, 11, 0.08);
+  --warning-line: rgba(245, 158, 11, 0.32);
+  --danger: #dc2626;
+  --danger-soft: rgba(239, 68, 68, 0.08);
+  --danger-line: rgba(239, 68, 68, 0.3);
+  --info: #2563eb;
+  --info-soft: rgba(59, 130, 246, 0.08);
+  --info-line: rgba(59, 130, 246, 0.32);
+  --folder: #f59e0b;
+
+  /* 文件类型图标色 */
+  --kind-video: #8b5cf6;
+  --kind-audio: #ec4899;
+  --kind-image: #0891b2;
+
+  /* 图表色（ECharts 在渲染时读取，主题切换后重新生成 option） */
+  --chart-line: #14b8a6;
+  --chart-bar: #0ea5e9;
+  --chart-heat-empty: #eef2f7;
+  --chart-heat-mid: #5eead4;
+  --chart-heat-high: #0891b2;
+  --chart-cell-gap: #ffffff;
+
   /* 兼容别名：旧组件使用的变量名统一映射到设计令牌，随 html.dark 自动切换 */
   --border-color: var(--line-strong);
   --border-subtle: var(--line);
@@ -103,6 +131,31 @@ html.dark {
   --sidebar-bg: rgba(10, 13, 21, 0.86);
   --header-bg: rgba(7, 9, 15, 0.66);
   --error-text: #fca5a5;
+
+  --success: #34d399;
+  --success-soft: rgba(52, 211, 153, 0.1);
+  --success-line: rgba(52, 211, 153, 0.3);
+  --warning: #fbbf24;
+  --warning-soft: rgba(251, 191, 36, 0.09);
+  --warning-line: rgba(251, 191, 36, 0.3);
+  --danger: #f87171;
+  --danger-soft: rgba(248, 113, 113, 0.1);
+  --danger-line: rgba(248, 113, 113, 0.32);
+  --info: #60a5fa;
+  --info-soft: rgba(96, 165, 250, 0.1);
+  --info-line: rgba(96, 165, 250, 0.3);
+  --folder: #fbbf24;
+
+  --kind-video: #a78bfa;
+  --kind-audio: #f472b6;
+  --kind-image: #22d3ee;
+
+  --chart-line: #2dd4bf;
+  --chart-bar: #38bdf8;
+  --chart-heat-empty: #182033;
+  --chart-heat-mid: #0f766e;
+  --chart-heat-high: #5eead4;
+  --chart-cell-gap: #0e121c;
 }
 
 /* =========================================================

@@ -483,15 +483,15 @@ loadPresetConfig()
   font-size: 15px;
   font-weight: 700;
   margin: 0 0 12px;
-  color: var(--text-primary, #1f2937);
+  color: var(--text-primary);
 }
 
 /* 预设配置区 */
 .preset-section {
   padding: 18px 20px;
-  border: 1px solid var(--border-color, #e5e7eb);
+  border: 1px solid var(--border-color);
   border-radius: 12px;
-  background: var(--card-bg, #fff);
+  background: var(--card-bg);
 }
 
 .preset-grid {
@@ -525,7 +525,7 @@ loadPresetConfig()
 
 .preset-saved-hint {
   font-size: 12px;
-  color: #10b981;
+  color: var(--success);
   font-weight: 600;
 }
 
@@ -533,9 +533,9 @@ loadPresetConfig()
 .target-section,
 .progress-section {
   padding: 18px 20px;
-  border: 1px solid var(--border-color, #e5e7eb);
+  border: 1px solid var(--border-color);
   border-radius: 12px;
-  background: var(--card-bg, #fff);
+  background: var(--card-bg);
 }
 
 .target-row,
@@ -549,7 +549,7 @@ loadPresetConfig()
 .target-label {
   font-size: 13px;
   font-weight: 600;
-  color: var(--text-secondary, #6b7280);
+  color: var(--text-secondary);
   min-width: 80px;
 }
 
@@ -565,8 +565,8 @@ loadPresetConfig()
   margin-top: 10px;
   padding: 12px;
   border-radius: 8px;
-  background: rgba(239, 68, 68, 0.08);
-  border: 1px solid rgba(239, 68, 68, 0.3);
+  background: var(--danger-soft);
+  border: 1px solid var(--danger-line);
 }
 
 .error-detail-title {
@@ -594,7 +594,7 @@ loadPresetConfig()
 }
 
 .error-item-msg {
-  color: #dc2626;
+  color: var(--danger);
   word-break: break-all;
 }
 
@@ -603,12 +603,12 @@ loadPresetConfig()
   flex-wrap: wrap;
   gap: 12px 24px;
   font-size: 13px;
-  color: var(--text-secondary, #6b7280);
+  color: var(--text-secondary);
   margin-bottom: 14px;
 }
 
 .confirm-info strong {
-  color: var(--text-primary, #1f2937);
+  color: var(--text-primary);
 }
 
 .submit-hint {

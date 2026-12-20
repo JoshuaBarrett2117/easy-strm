@@ -70,7 +70,7 @@
             <div class="folder-header" @click="toggleFolder(node)">
               <n-spin v-if="node.loading" :size="14" />
               <n-icon v-else size="14" :component="node.expanded ? ChevronDownOutline : ChevronForwardOutline" />
-              <n-icon size="16" :component="FolderOutline" color="#f59e0b" />
+              <n-icon size="16" :component="FolderOutline" color="var(--folder)" />
               <n-checkbox
                 :checked="node.checked"
                 :indeterminate="node.indeterminate"
@@ -356,12 +356,12 @@ const getFileIcon = (type) => {
 
 const getFileIconColor = (type) => {
   switch (type) {
-    case 'video': return '#8b5cf6'
-    case 'audio': return '#ec4899'
-    case 'image': return '#06b6d4'
-    case 'folder': return '#f59e0b'
-    case 'document': return '#6b7280'
-    default: return '#6b7280'
+    case 'video': return 'var(--kind-video)'
+    case 'audio': return 'var(--kind-audio)'
+    case 'image': return 'var(--kind-image)'
+    case 'folder': return 'var(--folder)'
+    case 'document': return 'var(--text-subtle)'
+    default: return 'var(--text-subtle)'
   }
 }
 
@@ -528,10 +528,10 @@ onMounted(() => {
 
 <style scoped>
 .file-selector {
-  border: 1px solid var(--border-color, #e5e7eb);
+  border: 1px solid var(--border-color);
   border-radius: 12px;
   overflow: hidden;
-  background: var(--card-bg, #fff);
+  background: var(--card-bg);
 }
 
 .toolbar {
@@ -539,8 +539,8 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   padding: 10px 14px;
-  border-bottom: 1px solid var(--border-color, #e5e7eb);
-  background: var(--bg-subtle, #f9fafb);
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-subtle);
   flex-wrap: wrap;
   gap: 8px;
 }
@@ -574,11 +574,11 @@ onMounted(() => {
 .state-hint {
   margin: 0;
   font-size: 13px;
-  color: var(--text-secondary, #6b7280);
+  color: var(--text-secondary);
 }
 
 .folder-node {
-  border-bottom: 1px solid var(--border-subtle, #f3f4f6);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .folder-header {
@@ -591,7 +591,7 @@ onMounted(() => {
 }
 
 .folder-header:hover {
-  background: var(--bg-hover, #f3f4f6);
+  background: var(--bg-hover);
 }
 
 .folder-name {
@@ -606,13 +606,13 @@ onMounted(() => {
 
 .folder-count {
   font-size: 11px;
-  color: var(--text-tertiary, #9ca3af);
+  color: var(--text-tertiary);
 }
 
 .folder-error {
   max-width: 160px;
   overflow: hidden;
-  color: #ef4444;
+  color: var(--danger);
   font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -623,12 +623,12 @@ onMounted(() => {
   align-items: center;
   gap: 6px;
   padding: 5px 12px;
-  border-bottom: 1px solid var(--border-subtle, #f9fafb);
+  border-bottom: 1px solid var(--border-subtle);
   transition: background 0.1s;
 }
 
 .file-node:hover {
-  background: var(--bg-hover, #f9fafb);
+  background: var(--bg-hover);
 }
 
 .file-node.top-level {
@@ -646,7 +646,7 @@ onMounted(() => {
 
 .file-size {
   font-size: 11px;
-  color: var(--text-tertiary, #9ca3af);
+  color: var(--text-tertiary);
   white-space: nowrap;
 }
 
@@ -654,9 +654,9 @@ onMounted(() => {
 .sticky-footer {
   position: sticky;
   bottom: 0;
-  border-top: 1px solid var(--border-color, #e5e7eb);
+  border-top: 1px solid var(--border-color);
   padding: 10px 14px;
-  background: var(--bg-subtle, #f9fafb);
+  background: var(--bg-subtle);
 }
 
 .footer-stats {
@@ -664,19 +664,19 @@ onMounted(() => {
   align-items: center;
   gap: 8px;
   font-size: 13px;
-  color: var(--text-secondary, #6b7280);
+  color: var(--text-secondary);
 }
 
 .footer-stats strong {
   font-weight: 700;
-  color: var(--text-primary, #374151);
+  color: var(--text-primary);
 }
 
 .footer-stats .selected {
-  color: #2563eb;
+  color: var(--info);
 }
 
 .footer-sep {
-  color: var(--border-color, #d1d5db);
+  color: var(--border-color);
 }
 </style>

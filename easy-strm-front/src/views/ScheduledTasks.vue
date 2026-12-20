@@ -384,7 +384,7 @@ onBeforeUnmount(() => {
   padding: 24px;
 }
 .schedule-page p {
-  color: var(--text-color-3, #888);
+  color: var(--text-color-3);
 }
 @media (max-width: 600px) {
   .schedule-page {

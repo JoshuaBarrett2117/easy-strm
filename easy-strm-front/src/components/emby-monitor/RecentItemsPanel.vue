@@ -12,7 +12,7 @@
           <div v-else class="flex aspect-[2/3] items-center justify-center text-slate-400">暂无海报</div>
           <div class="p-3">
             <div class="line-clamp-2 font-bold">{{ item.name }}</div>
-            <div class="mt-1 text-xs text-slate-500">{{ item.year || '年份未知' }}</div>
+            <div class="mt-1 text-xs text-slate-500 dark:text-slate-400">{{ item.year || '年份未知' }}</div>
             <div class="mt-1 text-[11px] text-slate-400">{{ formatDateTime(basis === 'emby' ? item.date_created : item.first_seen_at) }}</div>
           </div>
         </div>
