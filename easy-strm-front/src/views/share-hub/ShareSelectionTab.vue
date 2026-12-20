@@ -40,7 +40,9 @@ const loading = ref(false), refreshing = ref(false), listError = ref('')
 const activeKey = ref(''), detail = ref(null), detailLoading = ref(false), detailError = ref(''), changingID = ref(null)
 let listRevision = 0, detailRevision = 0
 const errorText = error => error.response?.data?.error || error.response?.data?.message || error.message || '请求失败'
-const episodeLabel = row => row.season_number === 0 && row.episode_number === 0 ? '电影' : `S${String(row.season_number).padStart(2, '0')}E${String(row.episode_number).padStart(2, '0')}`
+// 电影的选择项季集固定为 0/0；剧集 S00E00 也是 0/0，按作品键（来源:类型:ID）里的类型区分。
+const isMovieSelection = row => row.work_key ? String(row.work_key).split(':')[1] === 'movie' : row.season_number === 0 && row.episode_number === 0
+const episodeLabel = row => isMovieSelection(row) ? '电影' : `S${String(row.season_number).padStart(2, '0')}E${String(row.episode_number).padStart(2, '0')}`
 const candidateKey = row => row.source_kind === 'strm115' ? `strm115:${row.external_ref}` : `share:${row.candidate_id ?? row.selected_candidate_id}`
 const sourceLabel = row => row.source_kind === 'strm115' ? `115目录 ${row.external_ref}` : `#${row.selected_candidate_id}`
 const sourceBadge = row => h(NTag, { type: row.source_kind === 'strm115' ? 'info' : 'success', size: 'small' }, { default: () => row.source_kind === 'strm115' ? '115目录' : '分享库' })

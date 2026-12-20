@@ -55,7 +55,7 @@
           </n-space>
           <n-space v-if="form.type === 'tv'">
             <n-form-item label="季号"><n-input-number v-model:value="form.season" :min="0" :precision="0" /></n-form-item>
-            <n-form-item label="集号"><n-input v-model:value="form.episodes" placeholder="例如 1,2" style="width:220px" /></n-form-item>
+            <n-form-item label="集号"><n-input v-model:value="form.episodes" placeholder="例如 1,2；第 0 集填 0" style="width:220px" /></n-form-item>
           </n-space>
         </n-form>
         <n-space><n-button type="primary" :loading="searching" :disabled="saving" @click="search">搜索 TMDB</n-button><n-button :disabled="saving" @click="reviewShow=false">取消</n-button></n-space>
@@ -82,6 +82,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { NAlert, NButton, NCard, NCheckbox, NDataTable, NDescriptions, NDescriptionsItem, NEmpty, NForm, NFormItem, NImage, NInput, NInputNumber, NList, NListItem, NModal, NSpace, NSelect, NThing, NTooltip, useMessage } from 'naive-ui'
 import { aiIdentifyShareReview, getShareRecords, getShareReviewItems, manualIdentifyShareMedia, searchTmdb } from '../../utils/api/media'
 import { getAIConfig } from '../../utils/api/ai'
+import { episodeTextFor, parseEpisodeNumbers } from '../../utils/shareHub'
 
 const emit = defineEmits(['changed'])
 const route = useRoute(), router = useRouter(), message = useMessage()
@@ -140,7 +141,7 @@ const openReview = item => {
   searchVersion++; searching.value=false; selected.value=null; target.value = item; candidates.value = []; searched.value = false; reviewShow.value = true
   form.keyword = item.result?.title || item.result?.original_title || item.parsed_title || item.file_name.split(/[\\/]/).pop().replace(/\.[^.]+$/, '')
   form.type = ['movie','tv'].includes(item.result?.media_type) ? item.result.media_type : (item.media_type==='tv'?'tv':'movie'); form.source = item.metadata_source === 'metatube' ? 'metatube' : 'tmdb'; form.year = item.result?.year || item.parsed_year || null
-  form.season = item.episodes?.[0]?.season_number ?? item.result?.season_number ?? 1; form.episodes = (item.episodes || []).map(e => e.episode_number).join(',') || String(item.result?.episode_number || '')
+  form.season = item.episodes?.[0]?.season_number ?? item.result?.season_number ?? 1; form.episodes = episodeTextFor(item)
 }
 const search = async () => {
   if (!form.keyword.trim() || searching.value) return
@@ -151,9 +152,9 @@ const search = async () => {
 }
 const save = async candidate => {
   if(saving.value)return
-  const tokens=form.episodes.trim().split(/[,，\s]+/)
-  if(form.type==='tv' && tokens.some(v=>!/^\d+$/.test(v)||Number(v)<=0)){ message.error('集号必须为正整数，多个用逗号分隔'); return }
-  const episodes = form.type === 'tv' ? [...new Set(form.episodes.split(/[,，\s]+/).map(Number).filter(v => Number.isInteger(v) && v > 0))] : []
+  const parsedEpisodes = parseEpisodeNumbers(form.episodes)
+  if(form.type==='tv' && !parsedEpisodes.valid){ message.error('集号必须为非负整数（第 0 集填 0），多个用逗号分隔'); return }
+  const episodes = form.type === 'tv' ? parsedEpisodes.episodes : []
   if (form.type === 'tv' && (!Number.isInteger(form.season) || form.season < 0 || !episodes.length)) { message.error('电视剧必须填写有效的季号和集号'); return }
   saving.value = true
   try { const response = await manualIdentifyShareMedia(target.value.id, { ...target.value, result: candidate, apply_to_series: form.type === 'tv' && applyToSeries.value, episodes: episodes.map(v => ({ season_number: form.season, episode_number: v })) }); const count = response.data?.data?.identified_count || 1; const synced = form.type === 'tv' && applyToSeries.value; message.success(count > 1 ? `已核对 ${count} 个文件（含同剧其他季集 ${count - 1} 个）` : (synced ? '已核对 1 个文件，未找到可同步的同剧其他季集' : '已核对 1 个文件')); reviewShow.value = false; emit('changed'); await load() }

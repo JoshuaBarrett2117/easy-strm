@@ -31,3 +31,23 @@ export const shareHubBadges = (summary = {}) => {
 
 /** 切换标签时的 URL：只保留 tab，丢弃上一个标签自己的筛选参数（share_id、status、media_id 等）。 */
 export const shareHubLocation = (tab, query = {}) => ({ path: SHARE_HUB_PATH, query: { ...query, tab: resolveShareHubTab(tab) } })
+
+/**
+ * 解析手动核对填写的集号文本（逗号/中文逗号/空白分隔），集号 0（SxxE00、第0集）合法。
+ * 返回 { episodes, valid }：valid=false 表示存在非整数或负数等无效片段；空文本得到空列表（由调用方提示必填）。
+ * 只按分隔符切分后的非空片段计算，避免首尾空白被 Number('') 误当成第 0 集。
+ */
+export const parseEpisodeNumbers = (text) => {
+  const tokens = String(text ?? '').split(/[,，\s]+/).filter(Boolean)
+  const valid = tokens.every(token => /^\d+$/.test(token))
+  const episodes = valid ? [...new Set(tokens.map(Number))] : []
+  return { episodes, valid }
+}
+
+/** 回填手动核对的集号文本：优先已保存的季集映射（含第 0 集）；只有识别结果里的正集号才回填，缺省的 0 视为未知。 */
+export const episodeTextFor = (item) => {
+  const mapped = (item?.episodes || []).map(value => value.episode_number).filter(Number.isInteger)
+  if (mapped.length) return mapped.join(',')
+  const fallback = Number(item?.result?.episode_number)
+  return Number.isInteger(fallback) && fallback > 0 ? String(fallback) : ''
+}

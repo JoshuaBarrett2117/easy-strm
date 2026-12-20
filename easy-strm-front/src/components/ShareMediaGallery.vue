@@ -42,7 +42,7 @@
         </n-space>
         <n-space v-if="mediaType === 'tv'">
           <n-input-number v-model:value="season" placeholder="季" :min="0" :precision="0" style="width:120px" />
-          <n-input v-model:value="episodeText" placeholder="集号，多个用逗号分隔，如 1,2" style="width:280px" />
+          <n-input v-model:value="episodeText" placeholder="集号，多个用逗号分隔，如 1,2；第 0 集填 0" style="width:280px" />
         </n-space>
         <div v-for="candidate in candidates" :key="`${candidate.media_type}-${candidate.tmdb_id}-${candidate.metadata_id}`" class="manual-result">
           <img v-if="candidate.poster_path" :src="candidate.poster_path" alt="候选海报" />
@@ -65,6 +65,7 @@ import { h, ref, watch, onBeforeUnmount } from 'vue'
 import { NPagination, NButton, NModal, NInput, NInputNumber, NSelect, NSpace, NDataTable, NTag, useMessage } from 'naive-ui'
 import { getShareMedia, getShareFiles, searchTmdb, manualIdentifyShareMedia } from '../utils/api/media'
 import { createImageRetry } from '../utils/image-retry'
+import { episodeTextFor, parseEpisodeNumbers } from '../utils/shareHub'
 
 const router = useRouter()
 const props = defineProps({ shareId: { type: Number, required: true }, revision: Number, blocked: Boolean, busyFileIDs: { type: Array, default: () => [] } })
@@ -134,7 +135,7 @@ const openManual = item => {
   year.value = null
   mediaType.value = item.result?.media_type || 'tv'
   season.value = item.episodes?.[0]?.season_number ?? item.result?.season_number ?? 1
-  episodeText.value = (item.episodes || []).map(value => value.episode_number).join(',') || String(item.result?.episode_number || '')
+  episodeText.value = episodeTextFor(item)
   candidates.value = []
   searched.value = false
   manualShow.value = true
@@ -153,8 +154,9 @@ const search = async () => {
 const saveManual = async candidate => {
   saving.value = true
   try {
-    const episodeNumbers = mediaType.value === 'tv' ? [...new Set(episodeText.value.split(/[,，\s]+/).map(Number).filter(value => Number.isInteger(value) && value > 0))] : []
-    if (mediaType.value === 'tv' && (!Number.isInteger(season.value) || season.value < 0 || !episodeNumbers.length)) {
+    const parsedEpisodes = parseEpisodeNumbers(episodeText.value)
+    const episodeNumbers = mediaType.value === 'tv' ? parsedEpisodes.episodes : []
+    if (mediaType.value === 'tv' && (!parsedEpisodes.valid || !Number.isInteger(season.value) || season.value < 0 || !episodeNumbers.length)) {
       message.error('电视剧必须填写有效的季号和集号')
       return
     }

@@ -136,3 +136,65 @@ describe('手动核对：AI 核对按钮', () => {
     wrapper.unmount()
   })
 })
+
+describe('手动核对：第 0 集', () => {
+  const Host = defineComponent({ render: () => h(NMessageProvider, null, { default: () => h(ShareReviewTab) }) })
+  const zeroItem = { ...item, id: 12, file_name: '剧集/零号剧/Season 1/零号剧.S01E00.mkv', parsed_title: '零号剧', episodes: [{ season_number: 1, episode_number: 0 }], result: { media_type: 'tv', season_number: 1, episode_number: 0 } }
+  const episodeInput = () => document.body.querySelector('input[placeholder^="例如 1,2"]')
+  const typeEpisodes = async value => {
+    const input = episodeInput()
+    input.value = value
+    input.dispatchEvent(new Event('input'))
+    await flushPromises()
+  }
+  const openAndPick = async () => {
+    buttonByText('核对').click(); await flushPromises()
+    buttonByText('搜索 TMDB').click(); await flushPromises()
+    buttonByText('选择候选').click(); await flushPromises()
+  }
+  beforeEach(() => {
+    Object.values(api).forEach(fn => fn.mockReset())
+    aiApi.getAIConfig.mockReset()
+    aiApi.getAIConfig.mockResolvedValue({ data: { data: { enabled: false } } })
+    document.body.innerHTML = ''
+    api.getShareRecords.mockResolvedValue({ data: { data: { data: [] } } })
+    api.getShareReviewItems.mockResolvedValue({ data: { data: { data: [zeroItem], total: 1 } } })
+    api.searchTmdb.mockResolvedValue({ data: { data: { data: [candidate] } } })
+    api.manualIdentifyShareMedia.mockResolvedValue({ data: { data: { identified_count: 1 } } })
+  })
+
+  it('列表显示 S01E00，回填集号 0 并原样提交', async () => {
+    const wrapper = mount(Host, { attachTo: document.body })
+    await flushPromises()
+    expect(document.body.textContent).toContain('S01E00')
+    await openAndPick()
+    expect(episodeInput().value).toBe('0')
+    buttonByText('保存核对结果').click(); await flushPromises()
+    expect(api.manualIdentifyShareMedia).toHaveBeenCalledTimes(1)
+    expect(api.manualIdentifyShareMedia.mock.calls[0][1].episodes).toEqual([{ season_number: 1, episode_number: 0 }])
+    wrapper.unmount()
+  })
+
+  it('手动填写 0 与多集 0,1 均可保存，首尾空白不会多出第 0 集', async () => {
+    api.getShareReviewItems.mockResolvedValue({ data: { data: { data: [item], total: 1 } } })
+    const wrapper = mount(Host, { attachTo: document.body })
+    await flushPromises()
+    await openAndPick()
+    await typeEpisodes(' 0, 1 ')
+    buttonByText('保存核对结果').click(); await flushPromises()
+    expect(api.manualIdentifyShareMedia.mock.calls[0][1].episodes).toEqual([{ season_number: 1, episode_number: 0 }, { season_number: 1, episode_number: 1 }])
+    wrapper.unmount()
+  })
+
+  it('负数或非数字集号被拒绝，不调用保存接口', async () => {
+    const wrapper = mount(Host, { attachTo: document.body })
+    await flushPromises()
+    await openAndPick()
+    for (const value of ['-1', '1,a', '']) {
+      await typeEpisodes(value)
+      buttonByText('保存核对结果').click(); await flushPromises()
+    }
+    expect(api.manualIdentifyShareMedia).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+})
