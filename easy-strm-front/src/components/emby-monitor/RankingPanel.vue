@@ -12,12 +12,12 @@
               <n-avatar :round="dimension !== 'media'" :size="48" :src="urls[item.id]">{{ (item.name || '?').slice(0, 1) }}</n-avatar>
               <div>
                 <div class="font-bold">{{ item.rank }}. {{ item.name || '未知' }}</div>
-                <div class="text-xs text-slate-500">{{ item.subtitle || (dimension === 'clients' ? '客户端' : '用户') }} · 播放 {{ item.play_count }} 次</div>
+                <div class="text-xs text-slate-500 dark:text-slate-400">{{ item.subtitle || (dimension === 'clients' ? '客户端' : '用户') }} · 播放 {{ item.play_count }} 次</div>
               </div>
             </div>
             <strong>{{ formatDuration(item.watched_seconds) }}</strong>
           </div>
-          <n-progress class="mt-2" :percentage="Math.round(item.percentage || 0)" :show-indicator="false" color="#22a6f2" />
+          <n-progress class="mt-2" :percentage="Math.round(item.percentage || 0)" :show-indicator="false" color="var(--chart-bar)" />
         </div>
       </div>
       <n-empty v-else description="当前范围没有播放记录" />

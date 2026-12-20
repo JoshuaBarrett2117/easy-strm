@@ -305,7 +305,7 @@ onBeforeUnmount(() => {
 .filters small {
   display: block;
   margin-top: 12px;
-  color: var(--text-color-3, #888);
+  color: var(--text-color-3);
 }
 .poster-wall {
   display: grid;
@@ -316,7 +316,7 @@ onBeforeUnmount(() => {
 .poster-card {
   padding: 0;
   text-align: left;
-  border: 1px solid #8883;
+  border: 1px solid var(--line-strong);
   border-radius: 12px;
   overflow: hidden;
   background: transparent;
@@ -324,11 +324,11 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 .poster-card:hover {
-  border-color: #18a058;
+  border-color: var(--success);
 }
 .poster-image {
   aspect-ratio: 2/3;
-  background: #8881;
+  background: var(--surface-sunken);
   display: flex;
   align-items: center;
   justify-content: center;

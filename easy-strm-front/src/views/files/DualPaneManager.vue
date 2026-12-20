@@ -4,7 +4,7 @@
       <div class="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
         <div>
           <div class="flex items-center gap-2">
-            <n-icon size="22" color="#6366f1" :component="SwapHorizontalOutline" />
+            <n-icon size="22" color="var(--brand)" :component="SwapHorizontalOutline" />
             <h2 class="text-base font-extrabold text-slate-800 dark:text-white">双栏文件管理器</h2>
           </div>
           <p class="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">左右两栏可独立选择本地媒体源或任意 115 账号。复制或剪切后，在另一栏进入目标目录并粘贴；目录位于某个媒体源下时，勾选后可直接识别或整理。</p>

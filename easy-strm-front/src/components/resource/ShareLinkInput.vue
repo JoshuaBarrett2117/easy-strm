@@ -262,15 +262,15 @@ onUnmounted(() => {
   align-items: center;
   gap: 12px;
   padding: 24px;
-  border: 1px solid var(--border-color, #e5e7eb);
+  border: 1px solid var(--border-color);
   border-radius: 12px;
-  background: var(--card-bg, #f9fafb);
+  background: var(--card-bg);
 }
 
 .parsing-hint {
   margin: 0;
   font-size: 14px;
-  color: var(--text-secondary, #6b7280);
+  color: var(--text-secondary);
 }
 
 .parsed-state {
@@ -283,9 +283,9 @@ onUnmounted(() => {
   align-items: center;
   gap: 12px;
   padding: 14px 18px;
-  border: 1px solid #10b98133;
+  border: 1px solid var(--success-line);
   border-radius: 12px;
-  background: #10b98108;
+  background: var(--success-soft);
 }
 
 .parsed-header {
@@ -301,7 +301,7 @@ onUnmounted(() => {
 .parsed-title {
   font-size: 14px;
   font-weight: 700;
-  color: #059669;
+  color: var(--success);
 }
 
 .parsed-info {
@@ -314,13 +314,13 @@ onUnmounted(() => {
 
 .info-item {
   font-size: 13px;
-  color: var(--text-primary, #374151);
+  color: var(--text-primary);
   font-weight: 500;
 }
 
 .info-separator {
   font-size: 13px;
-  color: var(--text-tertiary, #9ca3af);
+  color: var(--text-tertiary);
 }
 
 .parsed-actions {

@@ -200,8 +200,8 @@ const source = item => {
 .gallery-heading strong span { margin-left: 8px; color: var(--brand); }
 .gallery-heading > span { opacity: .55; }
 .gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 18px; max-height: 720px; overflow-y: auto; padding: 2px 6px 8px 2px; align-items: start; }
-.media-card { min-width: 0; overflow: hidden; border: 1px solid rgba(128, 138, 158, .18); border-radius: 12px; background: var(--surface-solid); box-shadow: var(--shadow-xs); }
-.poster { position: relative; aspect-ratio: 2 / 3; background: rgba(128, 138, 158, .12); overflow: hidden; }
+.media-card { min-width: 0; overflow: hidden; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface-solid); box-shadow: var(--shadow-xs); }
+.poster { position: relative; aspect-ratio: 2 / 3; background: var(--surface-sunken); overflow: hidden; }
 .poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .poster-empty { height: 100%; display: grid; place-items: center; opacity: .5; font-size: 13px; }
 .media-type { position: absolute; bottom: 10px; left: 10px; padding: 3px 8px; border-radius: 6px; background: rgba(15, 23, 42, .75); color: white; font-size: 11px; }
@@ -209,7 +209,7 @@ const source = item => {
 .card-body h3 { margin: 0 0 5px; font-size: 14px; line-height: 20px; height: 40px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .original-title, .directory { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; line-height: 18px; opacity: .55; }
 .media-facts { display: flex; justify-content: space-between; margin: 8px 0; font-size: 12px; opacity: .75; }
-.card-actions { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; padding-top: 10px; margin-top: 10px; border-top: 1px solid rgba(128, 138, 158, .15); }
+.card-actions { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; padding-top: 10px; margin-top: 10px; border-top: 1px solid var(--line); }
 .manual-path { overflow-wrap: anywhere; opacity: .65; }
 .recognition-note { font-size: 12px; line-height: 18px; color: var(--text); overflow-wrap: anywhere; }
 .manual-result { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }

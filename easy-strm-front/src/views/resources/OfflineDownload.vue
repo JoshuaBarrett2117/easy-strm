@@ -459,15 +459,15 @@ onMounted(() => {
   font-size: 15px;
   font-weight: 700;
   margin: 0 0 12px;
-  color: var(--text-primary, #1f2937);
+  color: var(--text-primary);
 }
 
 .submit-section,
 .records-section {
   padding: 18px 20px;
-  border: 1px solid var(--border-color, #e5e7eb);
+  border: 1px solid var(--border-color);
   border-radius: 12px;
-  background: var(--card-bg, #fff);
+  background: var(--card-bg);
 }
 
 .submit-grid {
@@ -486,7 +486,7 @@ onMounted(() => {
 .field-label {
   font-size: 13px;
   font-weight: 600;
-  color: var(--text-secondary, #6b7280);
+  color: var(--text-secondary);
 }
 
 .folder-picker {
@@ -496,7 +496,7 @@ onMounted(() => {
 
 .url-hint {
   font-size: 12px;
-  color: var(--text-secondary, #6b7280);
+  color: var(--text-secondary);
 }
 
 .submit-row {
@@ -510,9 +510,9 @@ onMounted(() => {
 .rejected-list {
   margin-top: 8px;
   padding: 10px 12px;
-  border: 1px solid rgba(239, 68, 68, 0.3);
+  border: 1px solid var(--danger-line);
   border-radius: 8px;
-  background: rgba(239, 68, 68, 0.08);
+  background: var(--danger-soft);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -532,7 +532,7 @@ onMounted(() => {
 }
 
 .rejected-msg {
-  color: #dc2626;
+  color: var(--danger);
 }
 
 .records-header {
@@ -575,7 +575,7 @@ onMounted(() => {
 
 :deep(.cell-name-url) {
   font-size: 12px;
-  color: var(--text-secondary, #6b7280);
+  color: var(--text-secondary);
   max-width: 100%;
 }
 </style>

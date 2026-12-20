@@ -38,10 +38,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { NBadge, NButton, NTab, NTabs } from 'naive-ui'
-import ShareRecordsTab from './ShareRecordsTab.vue'
-import ShareReviewTab from './ShareReviewTab.vue'
-import ShareLibraryTab from './ShareLibraryTab.vue'
-import ShareSelectionTab from './ShareSelectionTab.vue'
+import { lazyComponent } from '../../utils/ui/lazyComponent'
 import { getShareHubSummary } from '../../utils/api/media'
 import { SHARE_HUB_TABS, resolveShareHubTab, shareHubBadges, shareHubLocation } from '../../utils/shareHub'
 
@@ -51,6 +48,13 @@ const tabs = SHARE_HUB_TABS
 const activeTab = ref(resolveShareHubTab(route.query.tab))
 const badges = ref({})
 const summaryLoading = ref(false)
+
+// 各标签按需加载：只下载当前标签的代码；import() 由模块系统缓存，切回已加载过的标签不会重复下载。
+// 导入/识别两个标签共用同一个 ShareRecordsTab，切换时仍按 :key 重建实例，行为与静态引入一致。
+const ShareRecordsTab = lazyComponent(() => import('./ShareRecordsTab.vue'))
+const ShareReviewTab = lazyComponent(() => import('./ShareReviewTab.vue'))
+const ShareLibraryTab = lazyComponent(() => import('./ShareLibraryTab.vue'))
+const ShareSelectionTab = lazyComponent(() => import('./ShareSelectionTab.vue'))
 
 const components = {
   import: { component: ShareRecordsTab, props: { mode: 'import' } },

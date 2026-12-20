@@ -40,5 +40,5 @@ onMounted(async () => {
 </script>
 <style scoped>
 .cleanup-targets { display: grid; gap: 12px; }
-.cleanup-target { border: 1px solid var(--border-color, #ddd); border-radius: 6px; padding: 12px; }
+.cleanup-target { border: 1px solid var(--border-color); border-radius: 6px; padding: 12px; }
 </style>

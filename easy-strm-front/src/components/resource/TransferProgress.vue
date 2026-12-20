@@ -70,7 +70,7 @@
     <!-- completed: 全部成功 -->
     <div v-else-if="progressData.status === 'completed'" class="state-card completed">
       <div class="state-header">
-        <n-icon size="20" :component="CheckmarkCircleOutline" color="#059669" />
+        <n-icon size="20" :component="CheckmarkCircleOutline" color="var(--success)" />
         <span class="state-title">转存完成</span>
       </div>
       <div class="state-body">
@@ -91,7 +91,7 @@
     <!-- partial_failed: 部分失败 -->
     <div v-else-if="progressData.status === 'partial_failed'" class="state-card partial-failed">
       <div class="state-header">
-        <n-icon size="20" :component="AlertCircleOutline" color="#d97706" />
+        <n-icon size="20" :component="AlertCircleOutline" color="var(--warning)" />
         <span class="state-title">部分转存失败</span>
       </div>
       <div class="state-body">
@@ -133,7 +133,7 @@
     <!-- failed: 全部失败 -->
     <div v-else-if="progressData.status === 'failed'" class="state-card failed">
       <div class="state-header">
-        <n-icon size="20" :component="CloseCircleOutline" color="#dc2626" />
+        <n-icon size="20" :component="CloseCircleOutline" color="var(--danger)" />
         <span class="state-title">转存失败</span>
       </div>
       <div class="state-body">
@@ -164,7 +164,7 @@
     <!-- cancelled: 已取消 -->
     <div v-else-if="progressData.status === 'cancelled'" class="state-card cancelled">
       <div class="state-header">
-        <n-icon size="20" :component="BanOutline" color="#6b7280" />
+        <n-icon size="20" :component="BanOutline" color="var(--text-subtle)" />
         <span class="state-title">已取消</span>
       </div>
       <div class="state-body">
@@ -301,17 +301,17 @@ onUnmounted(() => {
 }
 
 .state-card {
-  border: 1px solid var(--border-color, #e5e7eb);
+  border: 1px solid var(--border-color);
   border-radius: 12px;
   padding: 18px 20px;
-  background: var(--card-bg, #fff);
+  background: var(--card-bg);
 }
 
-.state-card.queued { border-color: rgba(59, 130, 246, 0.35); background: rgba(59, 130, 246, 0.08); }
-.state-card.transferring { border-color: rgba(245, 158, 11, 0.35); background: rgba(245, 158, 11, 0.08); }
-.state-card.completed { border-color: rgba(16, 185, 129, 0.35); background: rgba(16, 185, 129, 0.08); }
-.state-card.partial-failed { border-color: rgba(245, 158, 11, 0.35); background: rgba(245, 158, 11, 0.08); }
-.state-card.failed { border-color: rgba(239, 68, 68, 0.35); background: rgba(239, 68, 68, 0.08); }
+.state-card.queued { border-color: var(--info-line); background: var(--info-soft); }
+.state-card.transferring { border-color: var(--warning-line); background: var(--warning-soft); }
+.state-card.completed { border-color: var(--success-line); background: var(--success-soft); }
+.state-card.partial-failed { border-color: var(--warning-line); background: var(--warning-soft); }
+.state-card.failed { border-color: var(--danger-line); background: var(--danger-soft); }
 .state-card.cancelled { border-color: var(--line-strong); background: var(--surface-muted); }
 
 .state-header {
@@ -339,7 +339,7 @@ onUnmounted(() => {
 }
 
 .stat-label {
-  color: var(--text-secondary, #6b7280);
+  color: var(--text-secondary);
 }
 
 .stat-value {
@@ -362,13 +362,13 @@ onUnmounted(() => {
   padding: 10px 8px;
   border-radius: 10px;
   background: var(--surface);
-  border: 1px solid var(--border-color, #e5e7eb);
+  border: 1px solid var(--border-color);
 }
 
-.stat-item.success { background: rgba(16, 185, 129, 0.08); border-color: rgba(16, 185, 129, 0.3); }
-.stat-item.failed { background: rgba(239, 68, 68, 0.08); border-color: rgba(239, 68, 68, 0.3); }
-.stat-item.skipped { background: rgba(245, 158, 11, 0.08); border-color: rgba(245, 158, 11, 0.3); }
-.stat-item.total { background: rgba(59, 130, 246, 0.08); border-color: rgba(59, 130, 246, 0.3); }
+.stat-item.success { background: var(--success-soft); border-color: var(--success-line); }
+.stat-item.failed { background: var(--danger-soft); border-color: var(--danger-line); }
+.stat-item.skipped { background: var(--warning-soft); border-color: var(--warning-line); }
+.stat-item.total { background: var(--info-soft); border-color: var(--info-line); }
 
 .stat-num {
   display: block;
@@ -377,29 +377,29 @@ onUnmounted(() => {
   line-height: 1.2;
 }
 
-.stat-item.success .stat-num { color: #059669; }
-.stat-item.failed .stat-num { color: #dc2626; }
-.stat-item.skipped .stat-num { color: #d97706; }
-.stat-item.total .stat-num { color: #2563eb; }
+.stat-item.success .stat-num { color: var(--success); }
+.stat-item.failed .stat-num { color: var(--danger); }
+.stat-item.skipped .stat-num { color: var(--warning); }
+.stat-item.total .stat-num { color: var(--info); }
 
 .stat-label {
   display: block;
   font-size: 11px;
-  color: var(--text-secondary, #6b7280);
+  color: var(--text-secondary);
   margin-top: 2px;
 }
 
 .current-file {
   font-size: 13px;
-  color: var(--text-secondary, #6b7280);
+  color: var(--text-secondary);
 }
 
 .cf-label { font-weight: 500; }
-.cf-name { color: var(--text-primary, #374151); }
+.cf-name { color: var(--text-primary); }
 
 .estimate {
   font-size: 12px;
-  color: var(--text-tertiary, #9ca3af);
+  color: var(--text-tertiary);
 }
 
 .action-row {
@@ -428,7 +428,7 @@ onUnmounted(() => {
   gap: 10px;
   padding: 8px 12px;
   background: var(--surface);
-  border: 1px solid var(--border-color, #e5e7eb);
+  border: 1px solid var(--border-color);
   border-radius: 8px;
   font-size: 13px;
 }
@@ -448,7 +448,7 @@ onUnmounted(() => {
 }
 
 .fi-error {
-  color: #dc2626;
+  color: var(--danger);
   font-size: 12px;
   white-space: nowrap;
   overflow: hidden;

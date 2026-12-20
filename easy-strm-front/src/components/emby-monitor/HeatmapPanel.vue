@@ -23,6 +23,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { NEmpty, NSelect, NSpin } from 'naive-ui'
 import { VChart } from './chart'
+import { axisStyle, tooltipStyle, useChartTheme } from '../../composables/useChartTheme'
 import { getEmbyMonitorHeatmap } from '../../utils/api/emby'
 import { EMBY_MONITOR_REFRESH_EVENT, formatDuration, payload } from '../../utils/embyMonitorFormat'
 
@@ -34,6 +35,7 @@ const range = ref('7d')
 const userId = ref('')
 const users = ref([])
 const busy = ref(false)
+const { palette } = useChartTheme()
 const userOptions = computed(() => [{ label: '全部用户', value: '' }, ...users.value.map(u => ({ label: u.user_name, value: u.user_id }))])
 
 const load = async () => {
@@ -48,16 +50,20 @@ const load = async () => {
   }
 }
 
+// 主题切换时 palette 变化，模板中的 optionFor 重新执行，热力图颜色同步更新
 const optionFor = user => {
   const cells = user.cells || []
   const dates = [...new Set(cells.map(c => c.date))].sort()
+  const colors = palette.value
+  const axis = axisStyle(colors)
+  const splitArea = { show: true, areaStyle: { color: colors.splitAreas } }
   return {
-    tooltip: { position: 'top', formatter: p => `${dates[p.value[1]]} ${p.value[0]}:00<br/>${formatDuration(p.value[2])}` },
+    tooltip: { position: 'top', ...tooltipStyle(colors), formatter: p => `${dates[p.value[1]]} ${p.value[0]}:00<br/>${formatDuration(p.value[2])}` },
     grid: { left: 56, right: 20, top: 18, bottom: 42, containLabel: true },
-    xAxis: { type: 'category', data: Array.from({ length: 24 }, (_, i) => i), splitArea: { show: true }, axisLabel: { interval: 0 } },
-    yAxis: { type: 'category', data: dates, splitArea: { show: true } },
-    visualMap: { type: 'continuous', min: 0, max: Math.max(60, ...cells.map(c => c.seconds)), show: false, inRange: { color: ['#eef2f7', '#5eead4', '#0891b2'] } },
-    series: [{ type: 'heatmap', data: cells.map(c => [c.hour, dates.indexOf(c.date), c.seconds]), itemStyle: { borderColor: '#fff', borderWidth: 1 } }]
+    xAxis: { type: 'category', data: Array.from({ length: 24 }, (_, i) => i), splitArea, ...axis, axisLabel: { ...axis.axisLabel, interval: 0 } },
+    yAxis: { type: 'category', data: dates, splitArea, ...axis },
+    visualMap: { type: 'continuous', min: 0, max: Math.max(60, ...cells.map(c => c.seconds)), show: false, inRange: { color: colors.heat } },
+    series: [{ type: 'heatmap', data: cells.map(c => [c.hour, dates.indexOf(c.date), c.seconds]), itemStyle: { borderColor: colors.cellGap, borderWidth: 1 } }]
   }
 }
 

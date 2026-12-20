@@ -3,7 +3,7 @@
     <div class="space-y-5">
       <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <div v-for="[key, label] in statLabels" :key="key" class="rounded-2xl border border-slate-200 p-4 dark:border-white/10">
-          <div class="text-xs text-slate-500">{{ label }}</div>
+          <div class="text-xs text-slate-500 dark:text-slate-400">{{ label }}</div>
           <div class="mt-2 text-xl font-extrabold">{{ statValue(key) }}</div>
         </div>
       </div>
@@ -26,7 +26,7 @@
               <div class="min-w-0 flex-1">
                 <div class="font-bold">{{ item.user_name || '未知用户' }}</div>
                 <div class="truncate text-sm text-slate-600 dark:text-slate-300">{{ item.series_name ? `${item.series_name} · ${item.item_name}` : item.item_name }}</div>
-                <div class="mt-1 text-xs text-slate-500">{{ item.client_name || '未知客户端' }} · {{ item.device_name || '未知设备' }} · {{ item.playback_method || '未知方式' }}</div>
+                <div class="mt-1 text-xs text-slate-500 dark:text-slate-400">{{ item.client_name || '未知客户端' }} · {{ item.device_name || '未知设备' }} · {{ item.playback_method || '未知方式' }}</div>
               </div>
             </div>
             <n-progress class="mt-3" :percentage="Math.min(100, Math.round(item.progress || 0))" :status="item.paused ? 'warning' : 'success'" show-indicator />
@@ -42,6 +42,7 @@
 import { computed } from 'vue'
 import { NAvatar, NEmpty, NProgress, NSpin } from 'naive-ui'
 import { VChart } from './chart'
+import { axisStyle, tooltipStyle, useChartTheme } from '../../composables/useChartTheme'
 import { formatDuration } from '../../utils/embyMonitorFormat'
 
 const props = defineProps({ data: Object, loading: Boolean, imageUrls: Object })
@@ -49,14 +50,19 @@ const props = defineProps({ data: Object, loading: Boolean, imageUrls: Object })
 const statLabels = [['today_seconds', '今日观影'], ['week_seconds', '本周观影'], ['month_seconds', '本月观影'], ['total_seconds', '历史总时长'], ['today_active_users', '今日活跃'], ['week_active_users', '本周活跃'], ['month_active_users', '本月活跃']]
 const statValue = key => (key.includes('seconds') ? formatDuration(props.data?.summary?.[key]) : String(props.data?.summary?.[key] || 0))
 
+const { palette } = useChartTheme()
+
+// 依赖 palette：主题切换后重新生成 option，折线与坐标轴颜色同步更新
 const trendOption = computed(() => {
   const trend = props.data?.trend || []
+  const colors = palette.value
+  const axis = axisStyle(colors)
   return {
-    tooltip: { trigger: 'axis' },
+    tooltip: { trigger: 'axis', ...tooltipStyle(colors) },
     grid: { left: 42, right: 18, top: 28, bottom: 42 },
-    xAxis: { type: 'category', data: trend.map(p => new Date(p.time).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit' })) },
-    yAxis: { type: 'value', minInterval: 1 },
-    series: [{ type: 'line', smooth: true, showSymbol: false, areaStyle: { opacity: 0.12 }, lineStyle: { width: 2, color: '#22c7b8' }, data: trend.map(p => p.active_users) }]
+    xAxis: { type: 'category', data: trend.map(p => new Date(p.time).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit' })), ...axis },
+    yAxis: { type: 'value', minInterval: 1, ...axis },
+    series: [{ type: 'line', smooth: true, showSymbol: false, itemStyle: { color: colors.lineColor }, areaStyle: { opacity: 0.12, color: colors.lineColor }, lineStyle: { width: 2, color: colors.lineColor }, data: trend.map(p => p.active_users) }]
   }
 })
 </script>
