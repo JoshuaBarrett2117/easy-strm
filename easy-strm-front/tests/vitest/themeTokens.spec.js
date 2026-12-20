@@ -37,6 +37,7 @@ describe('组件颜色使用设计令牌', () => {
     'src/components/resource/FileSelector.vue',
     'src/components/resource/ShareLinkInput.vue',
     'src/components/resource/TransferProgress.vue',
+    'src/components/share-hub/ShareTreeBrowser.vue',
     'src/views/Settings.vue',
     'src/views/files/DualPaneManager.vue',
     'src/views/resources/OfflineDownload.vue',

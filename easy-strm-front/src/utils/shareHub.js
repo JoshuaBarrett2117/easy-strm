@@ -51,3 +51,10 @@ export const episodeTextFor = (item) => {
   const fallback = Number(item?.result?.episode_number)
   return Number.isInteger(fallback) && fallback > 0 ? String(fallback) : ''
 }
+
+/** “查看该分享”跳转参数：按分享筛选列表，并打开目录树定位到文件（fileId 可缺省，仅打开目录树）。 */
+export const shareTreeQuery = (shareId, fileId) => {
+  const query = { share_id: String(shareId), tree_share: String(shareId) }
+  if (Number(fileId) > 0) query.tree_file = String(fileId)
+  return query
+}

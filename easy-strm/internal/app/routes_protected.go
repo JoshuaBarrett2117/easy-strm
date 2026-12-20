@@ -259,6 +259,8 @@ func registerProtectedRoutes(r *gin.Engine, h *protectedHandlers) {
 		auth.DELETE("/media/share-records/:id", h.shareRecordController.Delete)
 		auth.GET("/media/share-records/:id/media", h.shareRecordController.ListMedia)
 		auth.GET("/media/share-records/:id/files", h.shareRecordController.ListFiles)
+		auth.GET("/media/share-records/:id/tree", h.shareRecordController.ShareTree)
+		auth.GET("/media/share-records/:id/tree/reveal", h.shareRecordController.RevealShareTree)
 		auth.GET("/media/share-review", h.shareRecordController.ListReviewItems)
 		auth.GET("/media/share-summary", h.shareRecordController.Summary)
 		auth.DELETE("/media/share-records/:id/media", h.shareRecordController.ClearMedia)

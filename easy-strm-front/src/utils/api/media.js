@@ -118,6 +118,9 @@ export const batchSyncShareRecords = (shareIds) => api.post('/media/share-record
 export const identifyShareRecord = (id, pendingOnly = false, failedOnly = false, forceRefresh = false) => api.post(`/media/share-records/${id}/identify`, null, {params: {pending_only: pendingOnly, failed_only: failedOnly, force_refresh: forceRefresh}})
 export const syncShareRecord = (id) => api.post(`/media/share-records/${id}/sync`)
 export const getShareFiles = (id, params) => api.get(`/media/share-records/${id}/files`, { params })
+// 分享目录树：按目录懒加载（params: path、offset、limit），reveal 返回定位文件/目录需要展开的目录链（params: file_id 或 path）
+export const getShareTree = (id, params, signal) => api.get(`/media/share-records/${id}/tree`, { params, signal })
+export const revealShareTree = (id, params, signal) => api.get(`/media/share-records/${id}/tree/reveal`, { params, signal })
 export const getShareIdentifyTask = (taskId) => api.get(`/tasks/${taskId}`, { skipGlobalErrorMessage: true })
 
 // 获取电影详情

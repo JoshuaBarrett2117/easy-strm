@@ -111,6 +111,7 @@ import ShareStrmDialog from '../../components/ShareStrmDialog.vue'
 import LibraryTvDetail from '../../components/share-library/LibraryTvDetail.vue'
 import LibraryMovieDetail from '../../components/share-library/LibraryMovieDetail.vue'
 import { poster } from '../../utils/shareLibraryFormat'
+import { shareTreeQuery } from '../../utils/shareHub'
 import { createImageRetry } from '../../utils/image-retry'
 import {
   NAlert,
@@ -265,10 +266,10 @@ const openSources = (item) => {
   selected.value = item
   showSources.value = true
 }
-// 详情里“查看该分享”：切到识别标签并按分享筛选（可展开查看该分享的媒体）
-const openShare = (shareId) => {
+// 详情里“查看该分享”：切到识别标签并按分享筛选，同时打开该分享的目录树并定位到这个文件
+const openShare = (shareId, fileId) => {
   showSources.value = false
-  emit('switch-tab', 'identify', { share_id: String(shareId) })
+  emit('switch-tab', 'identify', shareTreeQuery(shareId, fileId))
 }
 const enrich = async () => {
   enriching.value = true
