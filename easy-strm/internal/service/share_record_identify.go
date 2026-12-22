@@ -533,7 +533,11 @@ func (s *ShareRecordService) identifyOneDetailed(ctx context.Context, m domain.S
 	// 与识别阶段使用同一上下文输入（季目录 + “第0集”等写法会被改写为 SxxEyy），保证保存的季集与识别结果一致。
 	episodes, episodeErr := shareIdentifiedEpisodes(r, s.tmdb.ParseFilename(shareEpisodeInput(ctx, m.FileName, m.MediaType)))
 	if episodeErr != nil {
-		return false, episodeErr.Error(), s.dao.Identify(ctx, m, "failed", r, episodeErr.Error())
+		reason := episodeErr.Error()
+		if special := shareSpecialRouteReason(m.FileName); special != "" && reason == "缺少季集信息" {
+			reason = special
+		}
+		return false, reason, s.dao.Identify(ctx, m, "failed", r, reason)
 	}
 	if len(episodes) > 0 {
 		r.SeasonNumber = episodes[0].SeasonNumber

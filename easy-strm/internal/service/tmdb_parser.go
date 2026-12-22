@@ -108,7 +108,11 @@ func (s *TmdbService) parseFilenameForMediaType(filename, mediaType string) *Par
 
 func parseFilenameWithRules(filename string, rules []compiledFilenameRecognitionRule) *ParsedFilename {
 	segments := splitPathSegments(filename)
-	result := parseMediaNameSegment(lastPathSegment(segments), true, rules)
+	leaf := lastPathSegment(segments)
+	if len(rules) > 0 {
+		leaf = withParentTitleForBareSxe(leaf, segments)
+	}
+	result := parseMediaNameSegment(leaf, true, rules)
 	searchTitles := make([]string, 0, 3)
 	searchTitles = appendUniqueNonEmpty(searchTitles, result.Title)
 
@@ -123,7 +127,7 @@ func parseFilenameWithRules(filename string, rules []compiledFilenameRecognition
 			result.Episode = contextParsed.Episode
 			result.Episodes = append([]int(nil), contextParsed.Episodes...)
 		}
-		searchTitles = appendUniqueNonEmpty(searchTitles, contextParsed.Title)
+		searchTitles = appendUniqueNonEmpty(searchTitles, strings.TrimSpace(emptyBracketRE.ReplaceAllString(contextParsed.Title, " ")))
 	}
 
 	if result.Title == "" && len(searchTitles) > 0 {
@@ -333,7 +337,9 @@ var (
 	// 字幕组命名常把季集号单独放在方括号里：[组][片名][S01E07][1080P]；或紧跟右括号：[片名 S01E07]。
 	bracketSxeTokenRE = regexp.MustCompile(`(?i)[\[【]\s*(S\d{1,3}E\d{1,4}(?:\s*E\d{1,4})*)\s*[\]】]`)
 	bracketSxeTailRE  = regexp.MustCompile(`(?i)\b(S\d{1,3}E\d{1,4}(?:\s*E\d{1,4})*)([\]】)）])`)
-	bracketGroupRE    = regexp.MustCompile(`^\s*[\[【]([^\[\]【】]*)[\]】]\s*`)
+	// 集号后直接跟标题或标签：S01E01「華焔の魔女」、S01E01[GB][1080P]、S01E01（国语）。
+	bracketSxeOpenRE = regexp.MustCompile(`(?i)\b(S\d{1,3}E\d{1,4}(?:\s*E\d{1,4})*)([「『\[【(（])`)
+	bracketGroupRE   = regexp.MustCompile(`^\s*[\[【]([^\[\]【】]*)[\]】]\s*`)
 )
 
 // unwrapBracketSeasonEpisode 把方括号包住或紧贴右括号的 SxxEyy 拆成独立词，让“集号后须为空白”的季集规则（含用户保存的旧规则）也能匹配。
@@ -341,6 +347,7 @@ var (
 func unwrapBracketSeasonEpisode(name string) (string, bool) {
 	out := bracketSxeTokenRE.ReplaceAllString(name, " $1 ")
 	out = bracketSxeTailRE.ReplaceAllString(out, "$1 $2")
+	out = bracketSxeOpenRE.ReplaceAllString(out, "$1 $2")
 	if out == name {
 		return name, false
 	}
