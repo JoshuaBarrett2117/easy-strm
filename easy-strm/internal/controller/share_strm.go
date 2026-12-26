@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/netip"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -185,7 +186,17 @@ func (c *ShareStrmController) Playback(x *gin.Context) {
 	}
 	x.Header("Cache-Control", "no-store")
 	x.Redirect(http.StatusFound, link)
-	if c.recordPlayback != nil && x.Writer.Status() == http.StatusFound {
+	if c.recordPlayback != nil && x.Writer.Status() == http.StatusFound && !sharePlaybackPrewarm(x) {
 		c.recordPlayback(id.String(), link, x.ClientIP(), x.Request.Method)
 	}
+}
+
+// sharePlaybackPrewarm 识别 Emby 代理在本机发起的预热请求：照常取链写缓存，但不算一次播放。
+// 只认不经 nginx 的直连回环请求（nginx 必带 X-Forwarded-For / X-Real-IP），外部请求带同名头也会正常记播放记录。
+func sharePlaybackPrewarm(x *gin.Context) bool {
+	if x.GetHeader("X-Easy-Strm-Prewarm") != "1" || x.GetHeader("X-Forwarded-For") != "" || x.GetHeader("X-Real-IP") != "" {
+		return false
+	}
+	address, err := netip.ParseAddr(x.RemoteIP())
+	return err == nil && address.IsLoopback()
 }
