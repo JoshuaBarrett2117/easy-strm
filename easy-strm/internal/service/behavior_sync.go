@@ -190,6 +190,10 @@ func (service *BehaviorSyncService) Run(ctx context.Context, strmConfigID, limit
 	if err != nil {
 		return stats, err
 	}
+	// 没有新事件时检查点不会变化，也无需解析配置目录：直接结束，省掉每个根目录一次限流的 115 getid 请求。
+	if len(batch) == 0 {
+		return stats, nil
+	}
 	run := &behaviorRun{service: service, store: store, account: account, cookie: cookie, stats: &stats, changed: map[string]bool{}}
 	defer run.logSkipSummary(ctx)
 	resolved, err := run.resolveRoots(ctx, configured)

@@ -189,7 +189,8 @@ func runBehaviorSync(ctx context.Context, t *domain.CronTask, id string) (string
 
 func newBehaviorSyncService() *service.BehaviorSyncService {
 	behaviorStore := dao.NewBehaviorDAO(store.DB())
-	remote := service.NewBehaviorHTTPClient(netproxy.NewHTTPClient(30 * time.Second))
+	// 每轮调度新建：同轮多个配置共享事件分页与路径解析结果，轮与轮之间不复用。
+	remote := service.NewBehaviorRemoteMemo(service.NewBehaviorHTTPClient(netproxy.NewHTTPClient(30 * time.Second)))
 	emby := service.NewEmbyService(dao.NewSystemConfigDAO(), netproxy.NewHTTPClient(15*time.Second))
 	refresher := service.NewEmbyBehaviorRefresher(emby)
 	return service.NewBehaviorSyncService(behaviorStore, remote, refresher, func() string { return config.Get().ServerURL })
