@@ -140,8 +140,8 @@ func TestShareStrmDirectLinkTTL(t *testing.T) {
 				t.Fatal(err)
 			}
 			ttl := lifetime - time.Minute
-			if ttl > time.Minute {
-				ttl = time.Minute
+			if ttl > shareDirectLinkCacheMax {
+				ttl = shareDirectLinkCacheMax
 			}
 			clock.advance(ttl - time.Nanosecond)
 			if _, err := cache.resolve(context.Background(), key, [32]byte{}, resolve); err != nil || calls != 1 {
@@ -352,6 +352,7 @@ func TestShareStrmDirectLinkAllWaitersGoneRetainsFlightUntilExit(t *testing.T) {
 
 func TestShareStrmDirectLinkLimiterQueueCancellationAndSlotLifetime(t *testing.T) {
 	cache, clock := shareTestCache(t)
+	cache.slots = make(chan struct{}, 2)
 	entered, release := make(chan struct{}, 3), make(chan struct{})
 	var active, maximum atomic.Int32
 	apply := func(context.Context) (string, error) {
@@ -409,7 +410,7 @@ func TestShareStrmDirectLinkBoundsAndPanicCleanup(t *testing.T) {
 	if len(cache.entries) != shareDirectLinkCapacity {
 		t.Fatal("cache not bounded")
 	}
-	clock.advance(time.Minute)
+	clock.advance(shareDirectLinkCacheMax)
 	key := sha256.Sum256([]byte("panic"))
 	if _, err := cache.resolve(context.Background(), key, [32]byte{}, func(context.Context) (shareDirectLinkResult, error) { panic("synthetic-private-body") }); err == nil || strings.Contains(err.Error(), "private") {
 		t.Fatal("panic cleanup failed")

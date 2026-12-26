@@ -103,7 +103,7 @@ type shareLinkRequestID struct{}
 func TestShareStrmDirectLinkPlaybackLimitsDistinctKeysAndCancelsQueue(t *testing.T) {
 	service, memory, client := strmFixture(t)
 	client.present = true
-	const requests = 6
+	const requests = shareDirectLinkSlots + 4
 	for request := 0; request < requests; request++ {
 		entry := memory.entries["entry"]
 		entry.ID = fmt.Sprint(request)
@@ -135,10 +135,13 @@ func TestShareStrmDirectLinkPlaybackLimitsDistinctKeysAndCancelsQueue(t *testing
 			_, results[request] = service.Playback(ctx, fmt.Sprint(request), "Player/1")
 		}(request)
 	}
-	first, second := <-entered, <-entered
+	running := map[int]bool{}
+	for slot := 0; slot < shareDirectLinkSlots; slot++ {
+		running[<-entered] = true
+	}
 	awaitShareLinkWaiters(t, service.directLinks(), requests)
 	queued := 0
-	for queued == first || queued == second {
+	for running[queued] {
 		queued++
 	}
 	cancels[queued]()
@@ -148,7 +151,7 @@ func TestShareStrmDirectLinkPlaybackLimitsDistinctKeysAndCancelsQueue(t *testing
 		defer cache.mu.Unlock()
 		return len(cache.flights) == requests-1
 	})
-	if active.Load() != 2 || len(entered) != 0 {
+	if active.Load() != shareDirectLinkSlots || len(entered) != 0 {
 		t.Fatal("excess URL applications did not queue")
 	}
 	close(release)
@@ -162,7 +165,7 @@ func TestShareStrmDirectLinkPlaybackLimitsDistinctKeysAndCancelsQueue(t *testing
 			t.Fatal(err)
 		}
 	}
-	if calls.Load() != requests-1 || maximum.Load() != 2 || len(service.directLinks().slots) != 0 {
+	if calls.Load() != requests-1 || maximum.Load() != shareDirectLinkSlots || len(service.directLinks().slots) != 0 {
 		t.Fatal("application count, concurrency or slots incorrect")
 	}
 }
