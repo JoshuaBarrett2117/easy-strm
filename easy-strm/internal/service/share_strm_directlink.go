@@ -29,6 +29,10 @@ const (
 	shareDirectLinkLifetime     = 2 * time.Minute
 	shareDirectLinkQueueTimeout = 10 * time.Second
 	shareDirectLinkCallTimeout  = 20 * time.Second
+	// shareDirectLinkCacheMax 直链缓存上限；115 直链有效期通常以小时计，仍以链接自身 t 减一分钟为准。
+	shareDirectLinkCacheMax = 20 * time.Minute
+	// shareDirectLinkSlots 同时向 115 取直链的请求数。
+	shareDirectLinkSlots = 4
 )
 
 var errShareDirectLinkBusy = errors.New("播放解析繁忙，请稍后重试")
@@ -65,7 +69,7 @@ type shareDirectLinks struct {
 }
 
 func newShareDirectLinks() *shareDirectLinks {
-	return &shareDirectLinks{entries: make(map[[32]byte]*shareDirectLinkEntry), flights: make(map[[32]byte]*shareDirectLinkFlight), slots: make(chan struct{}, 2), logSlot: make(chan struct{}, 1), now: time.Now}
+	return &shareDirectLinks{entries: make(map[[32]byte]*shareDirectLinkEntry), flights: make(map[[32]byte]*shareDirectLinkFlight), slots: make(chan struct{}, shareDirectLinkSlots), logSlot: make(chan struct{}, 1), now: time.Now}
 }
 
 // 115 Android 下载响应仅提供 URL；t 是 CDN 的 Unix 秒过期时间，不猜测其他字段或单位。
@@ -89,7 +93,7 @@ func shareDirectLinkDeadline(link string, now time.Time) (time.Time, error) {
 	if err != nil || !now.Before(until) {
 		return time.Time{}, errShareDirectLinkURL
 	}
-	if maximum := now.Add(time.Minute); maximum.Before(until) {
+	if maximum := now.Add(shareDirectLinkCacheMax); maximum.Before(until) {
 		until = maximum
 	}
 	return until, nil

@@ -410,3 +410,16 @@ func (c *Client) MkdirAll115(path string, cloud115ID int, cookie string) (string
 
 	return currentCID, nil
 }
+
+// Mkdir115 在父目录下新建一级目录并返回新目录 CID；同名目录已存在时 115 返回错误，由调用方回退逐级定位。
+func (c *Client) Mkdir115(parentCID, name string, cloud115ID int, cookie string) (string, error) {
+	d, metadata, err := c.playbackDriver(cloud115ID, cookie)
+	if err != nil {
+		return "", err
+	}
+	cid, err := d.Mkdir(parentCID, name)
+	if err = metadata.failure(err); err != nil {
+		return "", err
+	}
+	return cid, nil
+}

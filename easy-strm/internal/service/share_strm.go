@@ -6,6 +6,7 @@ import (
 	"easy-strm/internal/domain"
 	"easy-strm/internal/pkg/logger"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -387,82 +388,122 @@ func (s *ShareStrmService) resolvePlayback(ctx context.Context, id, ua string, k
 	if s.playbackClient != nil {
 		client = s.playbackClient(ctx)
 	}
-	cid, err := client.MkdirAll115(dir, account.ID, account.Cookie)
-	if err != nil {
-		return "", fmt.Errorf("创建转存目录失败：%w", err)
-	}
-	// 转存完成后缓存 PickCode，后续播放优先命中缓存，避免重复查询115目录。
+	// 转存完成后缓存 PickCode；命中时直接取链，不再访问 115 目录（转存目录可能有上万个子目录）。
 	cacheKey := shareTransferPickCodeKey(snapshot)
-	pick := s.getTransferPickCode(ctx, cacheKey)
-	if pick == "" {
-		// 每个映射独占目录，以列表查找精确文件名；网络错误不能被当成文件不存在。
-		pick, err = s.findTransferred(ctx, cid, entry.FileName, account, client)
-		if err != nil {
-			return "", err
+	if pick := s.getTransferPickCode(ctx, cacheKey); pick != "" {
+		link, err := s.applyPlaybackDirectLink(ctx, pick, account, ua)
+		if err == nil {
+			snapshot.entry = entry
+			*resolved = snapshot
+			return link, nil
 		}
+		if ctx.Err() != nil || isSharePlaybackTimeout(err) || errors.Is(err, errShareDirectLinkBusy) {
+			return "", fmt.Errorf("获取115直链失败：%w", err)
+		}
+		// 缓存的文件可能已被删除或失效：清掉缓存后按完整流程重新定位一次。
+		logger.WithContext(ctx, "share_playback").Log(logger.WARN, "缓存的转存文件取链失败，重新定位", logger.Fields{"source": "share_strm_playback"}, err)
+		s.deleteTransferPickCode(ctx, cacheKey)
 	}
-	if pick == "" {
-		// 等锁期间另一请求可能已经缓存文件ID，重新读取后再按需定位。
-		entry, err = s.store.GetStrmEntry(ctx, id)
-		if err != nil {
-			return "", err
-		}
-		if entry.FileID == "" {
-			entry.FileID, err = s.resolveStrmFileID(ctx, entry, client)
-			if err != nil {
-				return "", err
-			}
-			if err = s.store.SaveStrmEntry(ctx, entry); err != nil {
-				return "", err
-			}
-			entry, snapshot.revision, err = s.playbackEntry(ctx, id)
-			if err != nil {
-				return "", err
-			}
-		}
-		if err = client.ReceiveShare(entry.ShareCode, entry.Password, entry.FileID, cid, account.ID, account.Cookie); err != nil {
-			return "", fmt.Errorf("115分享转存失败：%w", err)
-		}
-		for attempt := 0; attempt < 5; attempt++ {
-			pick, err = s.findTransferred(ctx, cid, entry.FileName, account, client)
-			if err != nil {
-				return "", err
-			}
-			if pick != "" {
-				break
-			}
-			timer := time.NewTimer(time.Second)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return "", ctx.Err()
-			case <-timer.C:
-			}
-		}
-		if pick == "" {
-			return "", fmt.Errorf("115已接受转存，但文件暂未可见，请稍后重试")
-		}
+	pick, entry, err := s.locateOrTransfer(ctx, &snapshot, dir, client)
+	if err != nil {
+		return "", err
 	}
-	if pick != "" {
-		snapshot.entry = entry
-		s.saveTransferPickCode(ctx, shareTransferPickCodeKey(snapshot), pick)
-	}
+	snapshot.entry = entry
+	s.saveTransferPickCode(ctx, shareTransferPickCodeKey(snapshot), pick)
 	if err = ctx.Err(); err != nil {
 		return "", err
 	}
-	logger.WithContext(ctx, "share_playback").Log(logger.INFO, "解析播放来源", logger.Fields{"event": "resolve", "source": "share_strm_playback", "source_id": account.ID}, nil)
-	link, err := s.directLinks().apply(ctx, func(call context.Context) (string, error) {
-		if s.playbackDirectLink != nil {
-			return s.playbackDirectLink(call, pick, account.ID, account.Cookie, ua)
-		}
-		return s.directLink(pick, account.ID, account.Cookie, ua)
-	})
+	link, err := s.applyPlaybackDirectLink(ctx, pick, account, ua)
 	if err != nil {
 		return "", fmt.Errorf("获取115直链失败：%w", err)
 	}
 	snapshot.entry = entry
 	*resolved = snapshot
 	return link, nil
+}
+
+// applyPlaybackDirectLink 在全局取链并发槽内向 115 取直链。
+func (s *ShareStrmService) applyPlaybackDirectLink(ctx context.Context, pick string, account *domain.Cloud115, ua string) (string, error) {
+	logger.WithContext(ctx, "share_playback").Log(logger.INFO, "解析播放来源", logger.Fields{"event": "resolve", "source": "share_strm_playback", "source_id": account.ID}, nil)
+	return s.directLinks().apply(ctx, func(call context.Context) (string, error) {
+		if s.playbackDirectLink != nil {
+			return s.playbackDirectLink(call, pick, account.ID, account.Cookie, ua)
+		}
+		return s.directLink(pick, account.ID, account.Cookie, ua)
+	})
+}
+
+// locateOrTransfer 在映射独占目录里找已转存文件，找不到时从分享转存，返回文件 PickCode。
+func (s *ShareStrmService) locateOrTransfer(ctx context.Context, snapshot *sharePlaybackSnapshot, dir string, client Cloud115Client) (string, domain.ShareStrmEntry, error) {
+	cached := s.cachedTransferDir(ctx, snapshot.account.ID, dir) != ""
+	pick, entry, err := s.locateOrTransferOnce(ctx, snapshot, dir, client)
+	if err != nil && cached && ctx.Err() == nil && !isSharePlaybackTimeout(err) {
+		// 缓存的目录 CID 可能已被删除：清掉后按逐级定位重试一次。
+		s.forgetTransferDir(ctx, snapshot.account.ID, dir)
+		s.forgetTransferDir(ctx, snapshot.account.ID, path.Dir(dir))
+		return s.locateOrTransferOnce(ctx, snapshot, dir, client)
+	}
+	return pick, entry, err
+}
+
+func (s *ShareStrmService) locateOrTransferOnce(ctx context.Context, snapshot *sharePlaybackSnapshot, dir string, client Cloud115Client) (string, domain.ShareStrmEntry, error) {
+	entry, account := snapshot.entry, &snapshot.account
+	cid, err := s.ensureTransferDir(ctx, client, account, dir)
+	if err != nil {
+		return "", entry, fmt.Errorf("创建转存目录失败：%w", err)
+	}
+	// 每个映射独占目录，以列表查找精确文件名；网络错误不能被当成文件不存在。
+	pick, err := s.findTransferred(ctx, cid, entry.FileName, account, client)
+	if err != nil {
+		return "", entry, err
+	}
+	if pick != "" {
+		return pick, entry, nil
+	}
+	// 等锁期间另一请求可能已经缓存文件ID，重新读取后再按需定位。
+	entry, err = s.store.GetStrmEntry(ctx, snapshot.id)
+	if err != nil {
+		return "", entry, err
+	}
+	if entry.FileID == "" {
+		entry.FileID, err = s.resolveStrmFileID(ctx, entry, client)
+		if err != nil {
+			return "", entry, err
+		}
+		if err = s.store.SaveStrmEntry(ctx, entry); err != nil {
+			return "", entry, err
+		}
+		entry, snapshot.revision, err = s.playbackEntry(ctx, snapshot.id)
+		if err != nil {
+			return "", entry, err
+		}
+	}
+	if err = client.ReceiveShare(entry.ShareCode, entry.Password, entry.FileID, cid, account.ID, account.Cookie); err != nil {
+		return "", entry, fmt.Errorf("115分享转存失败：%w", err)
+	}
+	for attempt := 0; attempt < 5; attempt++ {
+		pick, err = s.findTransferred(ctx, cid, entry.FileName, account, client)
+		if err != nil {
+			return "", entry, err
+		}
+		if pick != "" {
+			return pick, entry, nil
+		}
+		timer := time.NewTimer(time.Second)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return "", entry, ctx.Err()
+		case <-timer.C:
+		}
+	}
+	return "", entry, fmt.Errorf("115已接受转存，但文件暂未可见，请稍后重试")
+}
+
+func (s *ShareStrmService) deleteTransferPickCode(ctx context.Context, key string) {
+	if client := dao.GetGlobalRedisClient(); client != nil {
+		client.Del(ctx, key)
+	}
 }
 
 func (s *ShareStrmService) getTransferPickCode(ctx context.Context, key string) string {
