@@ -632,3 +632,58 @@ func TestShareEpisodeAllowZeroMigration(t *testing.T) {
 		}
 	}
 }
+
+// TestStrmFileLocalPathIndexMigration 00013：t_strm_file 按 local_strm_path 等值查找的 hash 索引，可重复执行，Down 删除后可再次 Up。
+func TestStrmFileLocalPathIndexMigration(t *testing.T) {
+	create := isolatedPostgres(t)
+	ctx := context.Background()
+	database := create("strm_file_local_path_db")
+	provider, err := newProvider(database, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const exists = `SELECT EXISTS(SELECT 1 FROM pg_indexes WHERE tablename='t_strm_file' AND indexname='idx_strm_file_local_strm_path')`
+	if _, err := provider.UpTo(ctx, 12); err != nil {
+		t.Fatal(err)
+	}
+	if scalar[bool](t, database, exists) {
+		t.Fatal("00013 之前不应存在 local_strm_path 索引")
+	}
+	if _, err := provider.UpTo(ctx, 13); err != nil {
+		t.Fatal(err)
+	}
+	if !scalar[bool](t, database, exists) {
+		t.Fatal("00013 未创建 idx_strm_file_local_strm_path")
+	}
+	if def := scalar[string](t, database, `SELECT indexdef FROM pg_indexes WHERE indexname='idx_strm_file_local_strm_path'`); !strings.Contains(def, "USING hash (local_strm_path)") {
+		t.Fatalf("索引定义不符: %s", def)
+	}
+	content, err := fs.ReadFile(migrationFiles, "migrations/00013_strm_file_local_path_index.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	up := strings.SplitN(string(content), "-- +goose Down", 2)[0]
+	tx, err := database.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(up); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("重复执行失败: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.Down(ctx); err != nil {
+		t.Fatalf("Down 失败: %v", err)
+	}
+	if scalar[bool](t, database, exists) {
+		t.Fatal("Down 未删除索引")
+	}
+	if err := Up(ctx, database); err != nil {
+		t.Fatalf("Down 后再次 Up 失败: %v", err)
+	}
+	if !scalar[bool](t, database, exists) {
+		t.Fatal("再次 Up 后索引应存在")
+	}
+}
