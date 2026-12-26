@@ -38,6 +38,9 @@ type EmbyProxyService struct {
 	// directPlayCache 缓存 item 是否为远程（STRM）媒体源，避免每次 PlaybackInfo 都回查 Emby。
 	directPlayMu    sync.Mutex
 	directPlayCache map[string]embyDirectPlayVerdict
+	// localLink 把指向本服务的 STRM 播放入口改为本机回环取链，见 emby_proxy_local_link.go。
+	localLink *embyProxyLocalLink
+	prewarm   *embyProxyPrewarm
 }
 
 type embyProxyHandler struct{ http.Handler }
@@ -253,6 +256,7 @@ func (s *EmbyProxyService) buildHandler(server *domain.EmbyServer) http.Handler 
 			if s.options.ForceDirectPlay && embyDirectPlayForced(response.Request) {
 				forceEmbyDirectPlayResponse(response)
 			}
+			s.prewarmPlaybackInfo(response)
 			// 网页端播放：剥掉 <video> 的 crossOrigin，避免 115 CDN 的 CORS 阻断 302 直连
 			if !s.options.DisableWebCORSPatch && response.Request != nil {
 				if err := rewriteEmbyWebPlayerResponse(response); err != nil {
@@ -315,6 +319,7 @@ func (s *EmbyProxyService) buildHandler(server *domain.EmbyServer) http.Handler 
 			proxy.ServeHTTP(w, r)
 			return
 		}
+		location = s.localizePlaybackLocation(r, location)
 		if r.Header.Get("Origin") != "" && !s.options.BrowserRedirect {
 			s.relayMedia(&config, w, r, location)
 			return

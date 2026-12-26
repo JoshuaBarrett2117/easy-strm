@@ -95,6 +95,10 @@ func SetupProtectedRoutes(r *gin.Engine, deps Deps) *service.EmbyProxyService {
 	if proxyConfigErr != nil {
 		panic(proxyConfigErr.Error())
 	}
+	// STRM 指向本服务公网地址时，代理在本机回环取链后直接 302 到 115，省掉客户端经 CDN 的第二跳。
+	if err := embyProxyService.SetLocalPlaybackOrigin(func() string { return config.Get().ServerURL }, "http://127.0.0.1"+ListenAddr); err != nil {
+		panic(err.Error())
+	}
 	if err := embyProxyService.Start(); err != nil {
 		pkglogger.Error("Emby 反代启动异常: %v", err)
 	}
