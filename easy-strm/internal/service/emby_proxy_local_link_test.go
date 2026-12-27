@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"easy-strm/internal/domain"
 )
@@ -107,5 +108,39 @@ func TestEmbyProxyLocalizePlaybackLocation(t *testing.T) {
 	status.Store(http.StatusFound)
 	if got := service.localizePlaybackLocation(incoming, original); got != original {
 		t.Fatalf("本机不可用时应保留原地址: %s", got)
+	}
+}
+
+// 本机取链超过等待上限时立即回退原地址，后台请求继续直到完成，不被客户端的超时取消。
+func TestEmbyProxyLocalizePlaybackLocationTimeoutKeepsBackgroundRequest(t *testing.T) {
+	release := make(chan struct{})
+	finished := make(chan struct{})
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			t.Error("后台取链不应被取消")
+			return
+		}
+		w.Header().Set("Location", "https://cdn.115.example/file.mkv")
+		w.WriteHeader(http.StatusFound)
+		close(finished)
+	}))
+	defer backend.Close()
+	service := newLocalLinkTestService(t, "https://estrm.example.com", backend)
+	original := "https://estrm.example.com/share-strm/abc"
+	incoming := httptest.NewRequest(http.MethodGet, "http://proxy/Videos/1/stream", nil)
+	started := time.Now()
+	if got := service.localizePlaybackLocation(incoming, original); got != original {
+		t.Fatalf("超时应回退原地址，实际 %s", got)
+	}
+	if elapsed := time.Since(started); elapsed < embyProxyLocalLinkTimeout || elapsed > embyProxyLocalLinkTimeout+2*time.Second {
+		t.Fatalf("等待时长 %v 与上限 %v 不符", elapsed, embyProxyLocalLinkTimeout)
+	}
+	close(release)
+	select {
+	case <-finished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("后台取链未完成")
 	}
 }

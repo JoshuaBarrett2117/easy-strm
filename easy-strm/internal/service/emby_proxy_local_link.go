@@ -12,8 +12,12 @@ import (
 	"easy-strm/internal/pkg/logger"
 )
 
-// embyProxyLocalLinkTimeout 本机取链上限：首次播放可能要转存，与分享播放自身的取链预算保持同一量级。
-const embyProxyLocalLinkTimeout = 60 * time.Second
+// embyProxyLocalLinkTimeout 播放请求上本机取链的等待上限。超时就回退原 STRM 地址，客户端照常走原链路，
+// 原链路会复用同一条进行中的取链（按 UA 合并），不会重复转存；6 秒覆盖实测首次转存加取链（约 2.5 秒）。
+const embyProxyLocalLinkTimeout = 6 * time.Second
+
+// embyProxyPrewarmTimeout 后台预热不阻塞任何请求，给足首次转存的时间。
+const embyProxyPrewarmTimeout = 60 * time.Second
 
 // embyProxyLocalLink 把指向本服务公网地址的 STRM 播放入口改为在本机回环上取链。
 // STRM 内容写的是 SERVER_URL（公网域名，经 CDN/ESA 回源）。客户端拿到 302 后要再绕一趟公网才到本服务，
@@ -92,22 +96,22 @@ func embyProxyPort(target *url.URL) string {
 }
 
 // localizePlaybackLocation 对本服务播放入口在本机取链，成功返回 115 直链，否则原样返回。
+// 客户端最多等 embyProxyLocalLinkTimeout；超时后本机请求在后台继续（最长 embyProxyPrewarmTimeout），
+// 保持分享取链的进行中任务不被取消，客户端回退到原地址后会直接复用它，不会从头转存。
 func (s *EmbyProxyService) localizePlaybackLocation(incoming *http.Request, location string) string {
 	local, ok := s.localLink.localPlaybackPath(location)
 	if !ok {
 		return location
 	}
 	started := time.Now()
-	ctx, cancel := context.WithTimeout(incoming.Context(), embyProxyLocalLinkTimeout)
-	defer cancel()
-	stop := context.AfterFunc(s.relayContext, cancel)
-	defer stop()
 	method := http.MethodGet
 	if incoming.Method == http.MethodHead {
 		method = http.MethodHead
 	}
-	request, err := http.NewRequestWithContext(ctx, method, local.String(), nil)
+	work, cancelWork := context.WithTimeout(context.WithoutCancel(incoming.Context()), embyProxyPrewarmTimeout)
+	request, err := http.NewRequestWithContext(work, method, local.String(), nil)
 	if err != nil {
+		cancelWork()
 		return location
 	}
 	// 取链结果与 UA 绑定，必须透传客户端 UA；客户端地址经 X-Forwarded-For 交给播放记录。
@@ -126,21 +130,50 @@ func (s *EmbyProxyService) localizePlaybackLocation(incoming *http.Request, loca
 		request.Header.Set("X-Request-ID", id)
 	}
 	log := logger.WithContext(incoming.Context(), "emby_proxy")
-	response, err := s.localLink.client.Do(request)
-	if err != nil {
-		log.Log(logger.WARN, "本机取链失败，保留原播放地址", logger.Fields{"reason": "local_request_failed", "duration_ms": time.Since(started).Milliseconds()}, err)
+	type localLinkOutcome struct {
+		status int
+		final  string
+		err    error
+	}
+	outcome := make(chan localLinkOutcome, 1)
+	go func() {
+		defer cancelWork()
+		stop := context.AfterFunc(s.relayContext, cancelWork)
+		defer stop()
+		response, doErr := s.localLink.client.Do(request)
+		if doErr != nil {
+			outcome <- localLinkOutcome{err: doErr}
+			return
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64*1024))
+		_ = response.Body.Close()
+		outcome <- localLinkOutcome{status: response.StatusCode, final: response.Header.Get("Location")}
+	}()
+	timer := time.NewTimer(embyProxyLocalLinkTimeout)
+	defer timer.Stop()
+	var result localLinkOutcome
+	select {
+	case result = <-outcome:
+	case <-timer.C:
+		log.Log(logger.WARN, "本机取链超时，回退原播放地址", logger.Fields{"reason": "local_timeout", "duration_ms": time.Since(started).Milliseconds()}, nil)
+		return location
+	case <-incoming.Context().Done():
+		return location
+	case <-s.relayContext.Done():
 		return location
 	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64*1024))
-	_ = response.Body.Close()
-	final := response.Header.Get("Location")
-	if response.StatusCode < 300 || response.StatusCode > 399 || final == "" || validateEmbyProxyMediaLocation(final) != nil {
-		log.Log(logger.WARN, "本机取链未返回有效直链，保留原播放地址", logger.Fields{"reason": "local_no_redirect", "upstream_status": response.StatusCode, "duration_ms": time.Since(started).Milliseconds()}, nil)
+	if result.err != nil {
+		log.Log(logger.WARN, "本机取链失败，保留原播放地址", logger.Fields{"reason": "local_request_failed", "duration_ms": time.Since(started).Milliseconds()}, result.err)
+		return location
+	}
+	final := result.final
+	if result.status < 300 || result.status > 399 || final == "" || validateEmbyProxyMediaLocation(final) != nil {
+		log.Log(logger.WARN, "本机取链未返回有效直链，保留原播放地址", logger.Fields{"reason": "local_no_redirect", "upstream_status": result.status, "duration_ms": time.Since(started).Milliseconds()}, nil)
 		return location
 	}
 	if _, again := s.localLink.localPlaybackPath(final); again {
 		return location
 	}
-	log.Log(logger.INFO, "本机取链完成，直接重定向到直链", logger.Fields{"event": "local_link", "upstream_status": response.StatusCode, "duration_ms": time.Since(started).Milliseconds()}, nil)
+	log.Log(logger.INFO, "本机取链完成，直接重定向到直链", logger.Fields{"event": "local_link", "upstream_status": result.status, "duration_ms": time.Since(started).Milliseconds()}, nil)
 	return strings.TrimSpace(final)
 }
