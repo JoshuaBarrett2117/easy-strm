@@ -103,7 +103,7 @@ type shareLinkRequestID struct{}
 func TestShareStrmDirectLinkPlaybackLimitsDistinctKeysAndCancelsQueue(t *testing.T) {
 	service, memory, client := strmFixture(t)
 	client.present = true
-	const requests = shareDirectLinkSlots + 4
+	const requests = playbackLinkSlots + 4
 	for request := 0; request < requests; request++ {
 		entry := memory.entries["entry"]
 		entry.ID = fmt.Sprint(request)
@@ -136,7 +136,7 @@ func TestShareStrmDirectLinkPlaybackLimitsDistinctKeysAndCancelsQueue(t *testing
 		}(request)
 	}
 	running := map[int]bool{}
-	for slot := 0; slot < shareDirectLinkSlots; slot++ {
+	for slot := 0; slot < playbackLinkSlots; slot++ {
 		running[<-entered] = true
 	}
 	awaitShareLinkWaiters(t, service.directLinks(), requests)
@@ -151,7 +151,7 @@ func TestShareStrmDirectLinkPlaybackLimitsDistinctKeysAndCancelsQueue(t *testing
 		defer cache.mu.Unlock()
 		return len(cache.flights) == requests-1
 	})
-	if active.Load() != shareDirectLinkSlots || len(entered) != 0 {
+	if active.Load() != playbackLinkSlots || len(entered) != 0 {
 		t.Fatal("excess URL applications did not queue")
 	}
 	close(release)
@@ -165,7 +165,7 @@ func TestShareStrmDirectLinkPlaybackLimitsDistinctKeysAndCancelsQueue(t *testing
 			t.Fatal(err)
 		}
 	}
-	if calls.Load() != requests-1 || maximum.Load() != shareDirectLinkSlots || len(service.directLinks().slots) != 0 {
+	if calls.Load() != requests-1 || maximum.Load() != playbackLinkSlots || len(service.directLinks().slots) != 0 {
 		t.Fatal("application count, concurrency or slots incorrect")
 	}
 }
@@ -181,9 +181,9 @@ func TestShareStrmDirectLinkQueueDeadlineAndPanicRelease(t *testing.T) {
 	}
 	<-cache.slots
 	<-cache.slots
-	_, err := cache.resolve(context.Background(), [32]byte{}, [32]byte{}, func(ctx context.Context) (shareDirectLinkResult, error) {
+	_, err := cache.resolve(context.Background(), [32]byte{}, [32]byte{}, func(ctx context.Context) (playbackLinkResult, error) {
 		_, applyErr := cache.apply(ctx, func(context.Context) (string, error) { panic("fixture") })
-		return shareDirectLinkResult{link: shareLinkForExpiry(clock.now().Add(time.Hour))}, applyErr
+		return playbackLinkResult{link: shareLinkForExpiry(clock.now().Add(time.Hour))}, applyErr
 	})
 	if err == nil || len(cache.slots) != 0 {
 		t.Fatal("SDK panic leaked semaphore")

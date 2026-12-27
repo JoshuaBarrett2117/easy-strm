@@ -114,7 +114,7 @@ func (s *EmbyProxyService) prewarmPlaybackInfo(response *http.Response) {
 			break
 		}
 		local, ok := s.localLink.localPlaybackPath(source.Path)
-		if !ok || !strings.HasPrefix(local.Path, "/share-strm/") {
+		if !ok || !(strings.HasPrefix(local.Path, "/share-strm/") || local.Path == "/direct-link") {
 			continue
 		}
 		if !s.prewarm.claim(local.String()+"\x00"+strings.Join(ua, "\x00"), time.Now()) {

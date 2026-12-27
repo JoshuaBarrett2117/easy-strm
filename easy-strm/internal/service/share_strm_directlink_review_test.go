@@ -43,7 +43,7 @@ func TestShareStrmDirectLinkPublishesBeforeBlockedLogging(t *testing.T) {
 		logger.SetOutputs(os.Stderr, os.Stderr, os.Stderr, os.Stderr)
 	})
 	failure := errors.New("isolated resolution failure")
-	resolve := func(context.Context) (shareDirectLinkResult, error) { return shareDirectLinkResult{}, failure }
+	resolve := func(context.Context) (playbackLinkResult, error) { return playbackLinkResult{}, failure }
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	finished := make(chan error, 1)

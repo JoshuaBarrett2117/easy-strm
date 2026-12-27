@@ -1,15 +1,19 @@
 package controller
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
+	"time"
 
 	"easy-strm/internal/pkg/logger"
 	driver "github.com/SheltonZhu/115driver/pkg/driver"
 
 	"github.com/gin-gonic/gin"
+	"golang.org/x/sync/singleflight"
 )
 
 // DirectLinkController 直链提取控制器
@@ -39,6 +43,14 @@ type DirectLinkController struct {
 	getDefaultUA func() string
 	// getServerUA: Emby 服务端取源时改用的 UA（为空则沿用请求方 UA）
 	getServerUA func() string
+
+	// cachedDirectLink 三类 STRM 共用的直链缓存（service.PlaybackLinks.DirectLink）。
+	cachedDirectLink func(ctx context.Context, cloud115ID int, cookie, pickcode, ua string) (string, error)
+	// rapidTransferByMetadata 已知源文件元数据时直接秒传，免去逐层遍历目录。
+	rapidTransferByMetadata func(fileID, pickCode, sha1 string, size int64, sourceID int, sourceCookie, targetDirID string, targetID int, targetCookie, fileName string) (string, error)
+	redisDel                func(key string) error
+	transferFlights         singleflight.Group
+	transferCIDs            sync.Map
 }
 
 // resolveClientUA 处理 115 直链的 UA 绑定问题。
@@ -59,6 +71,21 @@ func (c *DirectLinkController) resolveClientUA(clientUA string) string {
 // SetRecordPlayback 注入成功直链调用的记录能力。
 func (c *DirectLinkController) SetRecordPlayback(fn func(string, string, int, string, string, string)) {
 	c.recordPlayback = fn
+}
+
+// SetCachedDirectLink 注入共用直链缓存。
+func (c *DirectLinkController) SetCachedDirectLink(fn func(ctx context.Context, cloud115ID int, cookie, pickcode, ua string) (string, error)) {
+	c.cachedDirectLink = fn
+}
+
+// SetRapidTransferByMetadata 注入按元数据秒传。
+func (c *DirectLinkController) SetRapidTransferByMetadata(fn func(fileID, pickCode, sha1 string, size int64, sourceID int, sourceCookie, targetDirID string, targetID int, targetCookie, fileName string) (string, error)) {
+	c.rapidTransferByMetadata = fn
+}
+
+// SetRedisDel 注入 Redis 删除。
+func (c *DirectLinkController) SetRedisDel(fn func(key string) error) {
+	c.redisDel = fn
 }
 
 func NewDirectLinkController() *DirectLinkController {
@@ -194,7 +221,7 @@ func (c *DirectLinkController) GetDirectLink(ctx *gin.Context) {
 
 	// 获取客户端 User-Agent
 	defer func() {
-		if c.recordPlayback != nil && ctx.Writer.Status() == http.StatusFound {
+		if c.recordPlayback != nil && ctx.Writer.Status() == http.StatusFound && !sharePlaybackPrewarm(ctx) {
 			c.recordPlayback(decodedPath, pickcode, cloud115Id, ctx.Writer.Header().Get("Location"), ctx.ClientIP(), ctx.Request.Method)
 		}
 	}()
@@ -214,7 +241,22 @@ func (c *DirectLinkController) GetDirectLink(ctx *gin.Context) {
 	c.getDirectLinkAndRedirect(ctx, cloud115.ID, cloud115.Cookie, pickcode, clientUA)
 }
 
-// handleTransferAndRedirect 处理转存逻辑并重定向到直链
+// transferPickCodeTTL 秒传结果缓存时长。文件已在大号里，不会过期；失效时取链失败会清缓存重做。
+const transferPickCodeTTL = 7 * 24 * 60 * 60
+
+// transferCIDTTL 大号转存目录 CID 的进程内缓存时长。
+const transferCIDTTL = time.Hour
+
+// transferFlightTimeout 一次秒传（含签名校验读 CDN）的上限；请求方断开不打断，后续请求可直接加入。
+const transferFlightTimeout = 90 * time.Second
+
+type transferCIDEntry struct {
+	cid   string
+	until time.Time
+}
+
+// handleTransferAndRedirect 小号文件秒传到大号后在大号取直链（第三类 STRM，独有逻辑）。
+// 秒传按源文件合并并发，结果长期缓存；最终取链与其他两类共用同一个直链缓存。
 func (c *DirectLinkController) handleTransferAndRedirect(ctx *gin.Context, cloud115 *Cloud115AccountBrief, pickcode, decodedPath, clientUA string) {
 	targetCloud115, err := c.getCloud115ByID(cloud115.TransferAccountID)
 	if err != nil {
@@ -222,88 +264,200 @@ func (c *DirectLinkController) handleTransferAndRedirect(ctx *gin.Context, cloud
 		ctx.JSON(500, gin.H{"error": fmt.Sprintf("Transfer target account not found: %v", err)})
 		return
 	}
-
-	// 获取转存目录的CID
-	targetDirCID := "0"
-	if cloud115.TransferDirectory != "" {
-		targetDirCID, err = c.getCIDByPath(cloud115.TransferDirectory, targetCloud115.ID, targetCloud115.Cookie)
-		if err != nil {
-			logger.Warnf("DirectLinkController[handleTransfer] 获取转存目录CID失败: %v", err)
-			targetDirCID = "0"
-		}
+	if cloud115.TransferMethod == "" {
+		// 没有配置秒传方式，直接从源账号获取直链
+		c.getDirectLinkAndRedirect(ctx, cloud115.ID, cloud115.Cookie, pickcode, clientUA)
+		return
 	}
-
-	transferMethod := cloud115.TransferMethod
-	if transferMethod != "" {
-		// 尝试从缓存获取秒传后的新pickcode
-		transferCacheKey := fmt.Sprintf("easy_strm:transfer_pickcode:%d:%s", cloud115.ID, decodedPath)
-		var newPickCode string
-		cachedPickcode, err := c.redisGet(transferCacheKey)
-		if err == nil && cachedPickcode != "" {
-			newPickCode = cachedPickcode
-		} else {
-			// 执行秒传
-			newPickCode, err = c.rapidTransferByMethod(pickcode, decodedPath, cloud115.ID, cloud115.Cookie, targetDirCID, targetCloud115.ID, targetCloud115.Cookie, "", transferMethod, "", "")
+	cacheKey := fmt.Sprintf("easy_strm:transfer_pickcode:%d:%s", cloud115.ID, decodedPath)
+	for attempt := 0; attempt < 2; attempt++ {
+		newPickCode, cached, err := c.transferPickCode(ctx.Request.Context(), cacheKey, cloud115, targetCloud115, pickcode, decodedPath)
+		if reqErr := ctx.Request.Context().Err(); reqErr != nil {
+			// 请求方已断开（如 ffprobe 短超时重连）：秒传在后台继续，下一次请求直接拿结果。
+			ctx.AbortWithStatus(499)
+			return
+		}
+		if err != nil || newPickCode == "" {
 			if err != nil {
 				logger.Warnf("DirectLinkController[handleTransfer] 秒传失败: %v", err)
-				// 从源账号获取直链
-				c.getDirectLinkAndRedirect(ctx, cloud115.ID, cloud115.Cookie, pickcode, clientUA)
-				return
 			}
-			// 缓存新的pickcode（30分钟）
-			if newPickCode != "" {
-				c.redisSet(transferCacheKey, newPickCode, 1800)
-				if c.getFileInfo != nil && c.redisSet != nil {
-					if sourceFile, infoErr := c.getFileInfo(pickcode, cloud115.ID, cloud115.Cookie); infoErr == nil && sourceFile != nil && strings.TrimSpace(sourceFile.Sha1) != "" {
-						sha1Key := "easy_strm:sha1:cache:" + strings.ToLower(strings.TrimSpace(sourceFile.Sha1))
-						if cacheErr := c.redisSet(sha1Key, newPickCode, 7*24*60*60); cacheErr != nil {
-							logger.Warnf("DirectLinkController[handleTransfer] 写入SHA1缓存失败: %v", cacheErr)
-						}
-					}
-				}
-			}
-		}
-
-		if newPickCode == "" {
 			// 从源账号获取直链
 			c.getDirectLinkAndRedirect(ctx, cloud115.ID, cloud115.Cookie, pickcode, clientUA)
 			return
 		}
-
-		// 使用目标账号获取直链
-		c.getDirectLinkAndRedirect(ctx, targetCloud115.ID, targetCloud115.Cookie, newPickCode, clientUA)
-		return
+		link, err := c.fetchDirectLink(ctx.Request.Context(), targetCloud115.ID, targetCloud115.Cookie, newPickCode, clientUA)
+		if err == nil || !cached || ctx.Request.Context().Err() != nil {
+			c.redirectDirectLink(ctx, targetCloud115.ID, link, err)
+			return
+		}
+		// 缓存的大号文件可能已被删除：清掉缓存后重新秒传一次。
+		logger.Warnf("DirectLinkController[handleTransfer] 缓存的转存文件取链失败，重新秒传: %v", err)
+		c.forgetTransfer(cacheKey)
 	}
-
-	// 没有配置秒传方式，直接从源账号获取直链
 	c.getDirectLinkAndRedirect(ctx, cloud115.ID, cloud115.Cookie, pickcode, clientUA)
 }
 
-// getDirectLinkAndRedirect 获取直链并重定向
-// NOTE: 返回值类型为 interface{}，由回调函数负责返回具体的直链数据结构
-// 回调函数应返回包含 Url.Url 字段的结构体，或直接返回 gin.H 格式
+// forgetTransfer 清除秒传结果缓存。
+func (c *DirectLinkController) forgetTransfer(cacheKey string) {
+	if c.redisDel != nil {
+		_ = c.redisDel(cacheKey)
+	} else if c.redisSet != nil {
+		_ = c.redisSet(cacheKey, "", 1)
+	}
+}
+
+// transferPickCode 返回大号中的 pickcode；cached 表示来自缓存（可能已失效）。
+func (c *DirectLinkController) transferPickCode(reqCtx context.Context, cacheKey string, source, target *Cloud115AccountBrief, pickcode, decodedPath string) (string, bool, error) {
+	if c.redisGet != nil {
+		if cachedPickcode, err := c.redisGet(cacheKey); err == nil && cachedPickcode != "" {
+			return cachedPickcode, true, nil
+		}
+	}
+	type transferResult struct {
+		pick   string
+		cached bool
+	}
+	result := c.transferFlights.DoChan(cacheKey, func() (any, error) {
+		pick, cached, err := c.runTransfer(cacheKey, source, target, pickcode, decodedPath)
+		return transferResult{pick: pick, cached: cached}, err
+	})
+	select {
+	case <-reqCtx.Done():
+		return "", false, reqCtx.Err()
+	case outcome := <-result:
+		if outcome.Err != nil {
+			return "", false, outcome.Err
+		}
+		value := outcome.Val.(transferResult)
+		return value.pick, value.cached, nil
+	}
+}
+
+// runTransfer 在合并后的单次执行里完成秒传：先用 pickcode 取源文件元数据（一次接口），
+// SHA1 缓存命中则直接复用大号已有文件，否则按元数据秒传，不再从根目录逐层遍历。
+func (c *DirectLinkController) runTransfer(cacheKey string, source, target *Cloud115AccountBrief, pickcode, decodedPath string) (string, bool, error) {
+	done := make(chan struct{})
+	var (
+		pick   string
+		cached bool
+		err    error
+	)
+	go func() {
+		defer close(done)
+		pick, cached, err = c.runTransferOnce(cacheKey, source, target, pickcode, decodedPath)
+	}()
+	select {
+	case <-done:
+		return pick, cached, err
+	case <-time.After(transferFlightTimeout):
+		return "", false, fmt.Errorf("秒传超时（%s）", transferFlightTimeout)
+	}
+}
+
+func (c *DirectLinkController) runTransferOnce(cacheKey string, source, target *Cloud115AccountBrief, pickcode, decodedPath string) (string, bool, error) {
+	started := time.Now()
+	var sourceFile *driver.File
+	if c.getFileInfo != nil {
+		if file, err := c.getFileInfo(pickcode, source.ID, source.Cookie); err == nil && file != nil {
+			sourceFile = file
+		} else if err != nil {
+			logger.Warnf("DirectLinkController[handleTransfer] 获取源文件信息失败，按路径秒传: %v", err)
+		}
+	}
+	sha1Key := ""
+	if sourceFile != nil && strings.TrimSpace(sourceFile.Sha1) != "" {
+		sha1Key = "easy_strm:sha1:cache:" + strings.ToLower(strings.TrimSpace(sourceFile.Sha1))
+		if c.redisGet != nil {
+			if existing, err := c.redisGet(sha1Key); err == nil && existing != "" {
+				c.saveTransfer(cacheKey, sha1Key, existing)
+				logger.WithContext(context.Background(), "directlink").Log(logger.INFO, "秒传命中SHA1缓存", logger.Fields{"event": "transfer", "source": "strm_transfer", "duration_ms": time.Since(started).Milliseconds()}, nil)
+				return existing, true, nil
+			}
+		}
+	}
+	targetDirCID := c.transferCID(target, source.TransferDirectory)
+	var newPickCode string
+	var err error
+	if sourceFile != nil && c.rapidTransferByMetadata != nil && sourceFile.FileID != "" && sourceFile.Sha1 != "" && sourceFile.Size > 0 && strings.EqualFold(source.TransferMethod, "alist") {
+		newPickCode, err = c.rapidTransferByMetadata(sourceFile.FileID, sourceFile.PickCode, sourceFile.Sha1, sourceFile.Size, source.ID, source.Cookie, targetDirCID, target.ID, target.Cookie, sourceFile.Name)
+	} else {
+		newPickCode, err = c.rapidTransferByMethod(pickcode, decodedPath, source.ID, source.Cookie, targetDirCID, target.ID, target.Cookie, "", source.TransferMethod, "", "")
+	}
+	if err != nil {
+		return "", false, err
+	}
+	if newPickCode != "" {
+		c.saveTransfer(cacheKey, sha1Key, newPickCode)
+	}
+	logger.WithContext(context.Background(), "directlink").Log(logger.INFO, "秒传完成", logger.Fields{"event": "transfer", "source": "strm_transfer", "duration_ms": time.Since(started).Milliseconds()}, nil)
+	return newPickCode, false, nil
+}
+
+func (c *DirectLinkController) saveTransfer(cacheKey, sha1Key, pick string) {
+	if c.redisSet == nil {
+		return
+	}
+	_ = c.redisSet(cacheKey, pick, transferPickCodeTTL)
+	if sha1Key != "" {
+		if err := c.redisSet(sha1Key, pick, transferPickCodeTTL); err != nil {
+			logger.Warnf("DirectLinkController[handleTransfer] 写入SHA1缓存失败: %v", err)
+		}
+	}
+}
+
+// transferCID 返回大号转存目录 CID，进程内缓存一小时；失败退回根目录（与原逻辑一致）。
+func (c *DirectLinkController) transferCID(target *Cloud115AccountBrief, dir string) string {
+	if dir == "" || c.getCIDByPath == nil {
+		return "0"
+	}
+	key := fmt.Sprintf("%d\x00%s", target.ID, dir)
+	if value, ok := c.transferCIDs.Load(key); ok {
+		if entry := value.(transferCIDEntry); time.Now().Before(entry.until) {
+			return entry.cid
+		}
+	}
+	cid, err := c.getCIDByPath(dir, target.ID, target.Cookie)
+	if err != nil || cid == "" {
+		logger.Warnf("DirectLinkController[handleTransfer] 获取转存目录CID失败: %v", err)
+		return "0"
+	}
+	c.transferCIDs.Store(key, transferCIDEntry{cid: cid, until: time.Now().Add(transferCIDTTL)})
+	return cid
+}
+
+// getDirectLinkAndRedirect 获取直链并重定向（三类 STRM 共用：优先走共用直链缓存）。
 func (c *DirectLinkController) getDirectLinkAndRedirect(ctx *gin.Context, cloud115ID int, cookie, pickcode, clientUA string) {
-	logger.WithContext(ctx.Request.Context(), "directlink").Log(logger.INFO, "解析播放来源", logger.Fields{"event": "resolve", "source": "strm_playback", "source_id": cloud115ID}, nil)
+	link, err := c.fetchDirectLink(ctx.Request.Context(), cloud115ID, cookie, pickcode, clientUA)
+	c.redirectDirectLink(ctx, cloud115ID, link, err)
+}
+
+// fetchDirectLink 取 115 直链：注入了共用缓存时按账号+pickcode+UA 合并并缓存，否则直接调用。
+func (c *DirectLinkController) fetchDirectLink(reqCtx context.Context, cloud115ID int, cookie, pickcode, clientUA string) (string, error) {
+	logger.WithContext(reqCtx, "directlink").Log(logger.INFO, "解析播放来源", logger.Fields{"event": "resolve", "source": "strm_playback", "source_id": cloud115ID}, nil)
+	if c.cachedDirectLink != nil {
+		return c.cachedDirectLink(reqCtx, cloud115ID, cookie, pickcode, clientUA)
+	}
 	result, err := c.getFileDirectLink(0, pickcode, cloud115ID, cookie, clientUA)
+	if err != nil {
+		return "", err
+	}
+	if redirectURL, ok := result.(string); ok {
+		return redirectURL, nil
+	}
+	return "", fmt.Errorf("unexpected direct link result")
+}
+
+func (c *DirectLinkController) redirectDirectLink(ctx *gin.Context, cloud115ID int, redirectURL string, err error) {
 	if err != nil {
 		logger.WithContext(ctx.Request.Context(), "directlink").Log(logger.ERROR, "获取直链失败", nil, err)
 		ctx.JSON(500, gin.H{"error": err.Error()})
 		return
 	}
-
-	// result 由回调函数返回，可能是原始类型或 gin.H
-	// 回调函数负责类型转换和URL提取
-	if redirectURL, ok := result.(string); ok {
-		// 如果回调返回的是 URL 字符串，直接重定向
-		if redirectURL == "" || !strings.HasPrefix(redirectURL, "http") {
-			logger.WithContext(ctx.Request.Context(), "directlink").Log(logger.ERROR, "无效的直链地址，内容已省略", nil, nil)
-			ctx.JSON(500, gin.H{"error": "Failed to get valid direct link"})
-			return
-		}
-		ctx.Redirect(http.StatusFound, redirectURL)
+	if redirectURL == "" || !strings.HasPrefix(redirectURL, "http") {
+		logger.WithContext(ctx.Request.Context(), "directlink").Log(logger.ERROR, "无效的直链地址，内容已省略", nil, nil)
+		ctx.JSON(500, gin.H{"error": "Failed to get valid direct link"})
 		return
 	}
-
-	// 否则直接返回结果
-	ctx.JSON(http.StatusOK, result)
+	ctx.Header("Cache-Control", "no-store")
+	ctx.Redirect(http.StatusFound, redirectURL)
 }

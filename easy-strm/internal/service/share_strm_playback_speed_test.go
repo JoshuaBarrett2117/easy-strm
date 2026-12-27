@@ -37,7 +37,7 @@ func TestShareStrmPlaybackCachedPickSkipsDirectoryWalk(t *testing.T) {
 		t.Fatalf("cold path mkdir=%d list=%d", counter.mkdir.Load(), counter.list.Load())
 	}
 	// 清掉内存直链缓存，模拟直链过期后的再次播放。
-	service.playbackLinks = newShareDirectLinks()
+	service.playbackLinks = newPlaybackLinkCache()
 	if _, err := service.Playback(context.Background(), "entry", "Player/1"); err != nil {
 		t.Fatal(err)
 	}

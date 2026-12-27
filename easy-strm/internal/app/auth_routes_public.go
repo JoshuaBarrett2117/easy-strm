@@ -110,6 +110,25 @@ func SetupPublicRoutes(r *gin.Engine, deps Deps) {
 		}
 		return directLinkURL, nil
 	})
+	// 三类 STRM 共用同一份直链缓存与取链槽位（分享播放在 protected.go 绑定同一实例）。
+	directLinkController.SetCachedDirectLink(func(ctx context.Context, cloud115ID int, cookie, pickcode, ua string) (string, error) {
+		return sharedPlaybackLinks.DirectLink(ctx, cloud115ID, cookie, pickcode, ua, func(call context.Context) (string, error) {
+			link, err := client.GetFileDirectLinkContext(call, pickcode, cookie, ua)
+			if err != nil {
+				return "", err
+			}
+			if link == nil || link.Url.Url == "" || !strings.HasPrefix(link.Url.Url, "http") {
+				return "", fmt.Errorf("invalid direct link URL")
+			}
+			return link.Url.Url, nil
+		})
+	})
+	directLinkController.SetRapidTransferByMetadata(func(fileID, pickCode, sha1 string, size int64, sourceID int, sourceCookie, targetDirID string, targetID int, targetCookie, fileName string) (string, error) {
+		return client.RapidTransferFileByMetadata(fileID, pickCode, sha1, size, sourceID, sourceCookie, targetDirID, targetID, targetCookie, fileName)
+	})
+	directLinkController.SetRedisDel(func(key string) error {
+		return store.Redis().Del(context.Background(), key).Err()
+	})
 	directLinkController.SetRapidTransferByMethod(func(pickCode, decodedPath string, sourceID int, sourceCookie string, targetDirCID string, targetID int, targetCookie string, targetDir string, transferMethod string, alistUrl string, alistToken string) (string, error) {
 		return client.RapidTransferByMethod(pickCode, decodedPath, sourceID, sourceCookie, targetDirCID, targetID, targetCookie, targetDir, transferMethod, alistUrl, alistToken)
 	})

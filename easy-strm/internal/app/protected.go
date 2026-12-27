@@ -167,6 +167,7 @@ func SetupProtectedRoutes(r *gin.Engine, deps Deps) *service.EmbyProxyService {
 	shareStrmService.SetPlaybackClient(func(ctx context.Context) service.Cloud115Client { return client.WithPlaybackContext(ctx) })
 	shareStrmService.SetPlaybackAccountReader(cloud115DAO.GetByIDContext)
 	shareStrmService.SetPlaybackRevisionReader(shareStrmStore)
+	shareStrmService.SetPlaybackLinks(sharedPlaybackLinks)
 	shareStrmService.SetPlaybackDirectLink(func(ctx context.Context, pick string, _ int, cookie, ua string) (string, error) {
 		link, err := client.GetFileDirectLinkContext(ctx, pick, cookie, ua)
 		if err != nil {
