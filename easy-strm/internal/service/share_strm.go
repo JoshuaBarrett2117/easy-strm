@@ -55,7 +55,7 @@ type ShareStrmService struct {
 	playbackDirectLink func(context.Context, string, int, string, string) (string, error)
 	playbackClient     func(context.Context) Cloud115Client
 	directLinksOnce    sync.Once
-	playbackLinks      *shareDirectLinks
+	playbackLinks      *playbackLinkCache
 	strm115ServerURL   func() string
 	coordOnce          sync.Once
 	coordinator        *ShareOperationCoordinator
@@ -397,7 +397,7 @@ func (s *ShareStrmService) resolvePlayback(ctx context.Context, id, ua string, k
 			*resolved = snapshot
 			return link, nil
 		}
-		if ctx.Err() != nil || isSharePlaybackTimeout(err) || errors.Is(err, errShareDirectLinkBusy) {
+		if ctx.Err() != nil || isSharePlaybackTimeout(err) || errors.Is(err, errPlaybackLinkBusy) {
 			return "", fmt.Errorf("获取115直链失败：%w", err)
 		}
 		// 缓存的文件可能已被删除或失效：清掉缓存后按完整流程重新定位一次。

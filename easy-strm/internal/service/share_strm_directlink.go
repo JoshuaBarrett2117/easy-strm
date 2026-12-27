@@ -8,12 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/url"
-	"strconv"
 	"strings"
-	"sync"
 	"syscall"
-	"time"
 
 	"easy-strm/internal/domain"
 	"easy-strm/internal/pkg/logger"
@@ -22,243 +18,7 @@ import (
 	"github.com/google/uuid"
 )
 
-const (
-	shareDirectLinkCapacity     = 256
-	shareDirectLinkFlights      = 64
-	shareDirectLinkWaiters      = 256
-	shareDirectLinkLifetime     = 2 * time.Minute
-	shareDirectLinkQueueTimeout = 10 * time.Second
-	shareDirectLinkCallTimeout  = 20 * time.Second
-	// shareDirectLinkCacheMax 直链缓存上限；115 直链有效期通常以小时计，仍以链接自身 t 减一分钟为准。
-	shareDirectLinkCacheMax = 20 * time.Minute
-	// shareDirectLinkSlots 同时向 115 取直链的请求数。
-	shareDirectLinkSlots = 4
-)
-
-var errShareDirectLinkBusy = errors.New("播放解析繁忙，请稍后重试")
 var errShareDirectLinkChanged = errors.New("播放映射或转存配置已变化，请重试")
-var errShareDirectLinkURL = errors.New("115直链无效、有效期未知或距过期不足一分钟")
-
-type shareDirectLinkEntry struct {
-	result shareDirectLinkResult
-	until  time.Time
-	timer  *time.Timer
-}
-
-type shareDirectLinkFlight struct {
-	done      chan struct{}
-	cancel    context.CancelFunc
-	waiters   int
-	result    shareDirectLinkResult
-	err       error
-	abandoned bool
-}
-
-type shareDirectLinkResult struct {
-	link     string
-	identity [32]byte
-}
-
-type shareDirectLinks struct {
-	mu      sync.Mutex
-	entries map[[32]byte]*shareDirectLinkEntry
-	flights map[[32]byte]*shareDirectLinkFlight
-	slots   chan struct{}
-	logSlot chan struct{}
-	now     func() time.Time
-}
-
-func newShareDirectLinks() *shareDirectLinks {
-	return &shareDirectLinks{entries: make(map[[32]byte]*shareDirectLinkEntry), flights: make(map[[32]byte]*shareDirectLinkFlight), slots: make(chan struct{}, shareDirectLinkSlots), logSlot: make(chan struct{}, 1), now: time.Now}
-}
-
-// 115 Android 下载响应仅提供 URL；t 是 CDN 的 Unix 秒过期时间，不猜测其他字段或单位。
-func shareDirectLinkDeadline(link string, now time.Time) (time.Time, error) {
-	parsed, err := url.Parse(link)
-	if err != nil || parsed.Hostname() == "" || parsed.User != nil || parsed.Opaque != "" || parsed.Fragment != "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || strings.ContainsAny(link, "\r\n\x00") {
-		return time.Time{}, errShareDirectLinkURL
-	}
-	query, err := url.ParseQuery(parsed.RawQuery)
-	values := query["t"]
-	if err != nil || len(values) != 1 || len(values[0]) != 10 {
-		return time.Time{}, errShareDirectLinkURL
-	}
-	for _, digit := range values[0] {
-		if digit < '0' || digit > '9' {
-			return time.Time{}, errShareDirectLinkURL
-		}
-	}
-	seconds, err := strconv.ParseInt(values[0], 10, 64)
-	until := time.Unix(seconds, 0).Add(-time.Minute)
-	if err != nil || !now.Before(until) {
-		return time.Time{}, errShareDirectLinkURL
-	}
-	if maximum := now.Add(shareDirectLinkCacheMax); maximum.Before(until) {
-		until = maximum
-	}
-	return until, nil
-}
-
-func (cache *shareDirectLinks) remove(key [32]byte) {
-	if entry := cache.entries[key]; entry != nil {
-		entry.timer.Stop()
-		delete(cache.entries, key)
-	}
-}
-
-func (cache *shareDirectLinks) save(key [32]byte, result shareDirectLinkResult, until time.Time) {
-	if len(cache.entries) >= shareDirectLinkCapacity {
-		var oldest [32]byte
-		var earliest time.Time
-		for candidate, entry := range cache.entries {
-			if earliest.IsZero() || entry.until.Before(earliest) {
-				oldest, earliest = candidate, entry.until
-			}
-		}
-		cache.remove(oldest)
-	}
-	cache.remove(key)
-	entry := &shareDirectLinkEntry{result: result, until: until}
-	entry.timer = time.AfterFunc(until.Sub(cache.now()), func() {
-		cache.mu.Lock()
-		defer cache.mu.Unlock()
-		if cache.entries[key] == entry {
-			delete(cache.entries, key)
-		}
-	})
-	cache.entries[key] = entry
-}
-
-func (cache *shareDirectLinks) resolve(ctx context.Context, key, identity [32]byte, resolve func(context.Context) (shareDirectLinkResult, error)) (shareDirectLinkResult, error) {
-	ctx, cancelWait := context.WithTimeout(ctx, shareDirectLinkLifetime)
-	defer cancelWait()
-	if err := ctx.Err(); err != nil {
-		return shareDirectLinkResult{}, err
-	}
-	cache.mu.Lock()
-	for candidate, entry := range cache.entries {
-		if !cache.now().Before(entry.until) {
-			cache.remove(candidate)
-		}
-	}
-	if entry := cache.entries[key]; entry != nil {
-		if entry.result.identity == identity {
-			result := entry.result
-			cache.mu.Unlock()
-			_, err := shareDirectLinkDeadline(result.link, cache.now())
-			if err != nil {
-				return shareDirectLinkResult{}, err
-			}
-			return result, nil
-		}
-		cache.remove(key)
-	}
-	flight := cache.flights[key]
-	if flight == nil {
-		if len(cache.flights) >= shareDirectLinkFlights {
-			cache.mu.Unlock()
-			return shareDirectLinkResult{}, errShareDirectLinkBusy
-		}
-		work, cancel := context.WithTimeout(context.WithoutCancel(ctx), shareDirectLinkLifetime)
-		flight = &shareDirectLinkFlight{done: make(chan struct{}), cancel: cancel}
-		cache.flights[key] = flight
-		go cache.run(work, key, flight, resolve)
-	}
-	if flight.waiters >= shareDirectLinkWaiters || flight.abandoned {
-		cache.mu.Unlock()
-		return shareDirectLinkResult{}, errShareDirectLinkBusy
-	}
-	flight.waiters++
-	cache.mu.Unlock()
-	select {
-	case <-ctx.Done():
-		cache.mu.Lock()
-		flight.waiters--
-		if flight.waiters == 0 {
-			flight.abandoned = true
-			flight.cancel()
-		}
-		cache.mu.Unlock()
-		return shareDirectLinkResult{}, ctx.Err()
-	case <-flight.done:
-		if err := ctx.Err(); err != nil {
-			return shareDirectLinkResult{}, err
-		}
-		if flight.err != nil {
-			return shareDirectLinkResult{}, flight.err
-		}
-		if _, err := shareDirectLinkDeadline(flight.result.link, cache.now()); err != nil {
-			return shareDirectLinkResult{}, err
-		}
-		return flight.result, nil
-	}
-}
-
-func (cache *shareDirectLinks) run(ctx context.Context, key [32]byte, flight *shareDirectLinkFlight, resolve func(context.Context) (shareDirectLinkResult, error)) {
-	var result shareDirectLinkResult
-	var err error
-	defer func() {
-		if recover() != nil {
-			result, err = shareDirectLinkResult{}, errors.New("播放解析异常，请稍后重试")
-		}
-		func() {
-			cache.mu.Lock()
-			defer cache.mu.Unlock()
-			defer flight.cancel()
-			if err == nil {
-				err = ctx.Err()
-			}
-			if err == nil {
-				var until time.Time
-				until, err = shareDirectLinkDeadline(result.link, cache.now())
-				if err == nil {
-					cache.save(key, result, until)
-				}
-			}
-			if err != nil {
-				result = shareDirectLinkResult{}
-			}
-			flight.result, flight.err = result, err
-			delete(cache.flights, key)
-			close(flight.done)
-		}()
-		if err != nil {
-			// 先交付再记录；慢日志最多占用一个工作协程，其余诊断丢弃。
-			select {
-			case cache.logSlot <- struct{}{}:
-				defer func() { <-cache.logSlot }()
-				logShareDirectLinkFailure(ctx, err)
-			default:
-			}
-		}
-	}()
-	result, err = resolve(ctx)
-}
-
-func (cache *shareDirectLinks) apply(ctx context.Context, apply func(context.Context) (string, error)) (string, error) {
-	queue, cancelQueue := context.WithTimeout(ctx, shareDirectLinkQueueTimeout)
-	defer cancelQueue()
-	select {
-	case cache.slots <- struct{}{}:
-	case <-queue.Done():
-		return "", queue.Err()
-	}
-	defer func() { <-cache.slots }()
-	if err := queue.Err(); err != nil {
-		return "", err
-	}
-	call, cancelCall := context.WithTimeout(ctx, shareDirectLinkCallTimeout)
-	defer cancelCall()
-	// 同步等待 SDK 真正退出后才释放槽位，不以等待者的超时冒充请求完成。
-	link, err := apply(call)
-	if callErr := call.Err(); callErr != nil {
-		if err == nil {
-			err = callErr
-		}
-		return "", err
-	}
-	return link, err
-}
 
 type sharePlaybackSnapshot struct {
 	id       string
@@ -292,12 +52,7 @@ func (snapshot sharePlaybackSnapshot) key(ua string) [32]byte {
 }
 
 func (snapshot sharePlaybackSnapshot) identity(ua string) [32]byte {
-	class := "other"
-	if strings.HasPrefix(ua, "Lavf/") {
-		class = "lavf"
-	} else if strings.HasPrefix(ua, "Mozilla/") {
-		class = "browser"
-	}
+	class := PlaybackLinkUAClass(ua)
 	identity := []any{snapshot.id, snapshot.revision, snapshot.config, snapshot.entry, snapshot.account.ID, snapshot.account.Cookie, snapshot.account.TransferDirectory, snapshot.account.TransferAccountID, snapshot.account.Status, snapshot.account.UpdateTime, class, sha256.Sum256([]byte(ua))}
 	raw, _ := json.Marshal(identity)
 	return sha256.Sum256(raw)
@@ -380,14 +135,25 @@ func (service *ShareStrmService) SetPlaybackAccountReader(reader func(context.Co
 	service.playbackAccount = reader
 }
 
-func (service *ShareStrmService) directLinks() *shareDirectLinks {
-	service.directLinksOnce.Do(func() { service.playbackLinks = newShareDirectLinks() })
+func (service *ShareStrmService) directLinks() *playbackLinkCache {
+	service.directLinksOnce.Do(func() {
+		if service.playbackLinks == nil {
+			service.playbackLinks = newPlaybackLinkCache()
+		}
+	})
 	return service.playbackLinks
+}
+
+// SetPlaybackLinks 绑定与 /direct-link 共用的直链缓存；须在启动时、首次播放前调用。
+func (service *ShareStrmService) SetPlaybackLinks(links *PlaybackLinks) {
+	if links != nil {
+		service.playbackLinks = links.cache
+	}
 }
 
 // Playback 在映射串行锁之前合并取链；命中缓存仍检查映射、配置与账号，不访问115目录。
 func (service *ShareStrmService) Playback(ctx context.Context, id, ua string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, shareDirectLinkLifetime)
+	ctx, cancel := context.WithTimeout(ctx, playbackLinkLifetime)
 	defer cancel()
 	if strings.TrimSpace(ua) == "" {
 		ua = ""
@@ -402,10 +168,10 @@ func (service *ShareStrmService) Playback(ctx context.Context, id, ua string) (s
 		return "", err
 	}
 	key := snapshot.key(ua)
-	result, err := service.directLinks().resolve(ctx, key, snapshot.identity(ua), func(work context.Context) (shareDirectLinkResult, error) {
+	result, err := service.directLinks().resolve(ctx, key, snapshot.identity(ua), func(work context.Context) (playbackLinkResult, error) {
 		var resolved sharePlaybackSnapshot
 		link, resolveErr := service.resolvePlayback(work, id, ua, key, &resolved)
-		return shareDirectLinkResult{link: link, identity: resolved.identity(ua)}, resolveErr
+		return playbackLinkResult{link: link, identity: resolved.identity(ua)}, resolveErr
 	})
 	if err != nil {
 		return "", err
@@ -422,7 +188,7 @@ func (service *ShareStrmService) Playback(ctx context.Context, id, ua string) (s
 	if current.key(ua) != key || current.identity(ua) != result.identity {
 		return "", errShareDirectLinkChanged
 	}
-	if _, err = shareDirectLinkDeadline(result.link, service.directLinks().now()); err != nil {
+	if _, err = playbackLinkDeadline(result.link, service.directLinks().now()); err != nil {
 		return "", err
 	}
 	if err = ctx.Err(); err != nil {
@@ -450,9 +216,9 @@ func shareDirectLinkFailureFields(err error) logger.Fields {
 		fields["timeout"], fields["error_type"] = true, "timeout"
 	} else if errors.Is(err, context.Canceled) {
 		fields["error_type"] = "canceled"
-	} else if errors.Is(err, errShareDirectLinkURL) {
+	} else if errors.Is(err, errPlaybackLinkURL) {
 		fields["error_type"] = "invalid_url"
-	} else if errors.Is(err, errShareDirectLinkBusy) {
+	} else if errors.Is(err, errPlaybackLinkBusy) {
 		fields["error_type"] = "busy"
 	}
 	if errors.Is(err, driver.ErrLoginTwoStepVerify) || info.Errno == "40101010" {

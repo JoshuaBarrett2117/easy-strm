@@ -6,7 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
+	"sort"
 	"sync"
 	"testing"
 	"time"
@@ -60,13 +60,11 @@ func TestEmbyProxyPrewarmPlaybackInfo(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	mu.Lock()
 	defer mu.Unlock()
-	if len(hits) != 1 || hits[0] != "HEAD /share-strm/aaa 1 Emby Theater" {
-		t.Fatalf("预热请求不符（direct-link 不预热，重复 PlaybackInfo 不重复预热）: %v", hits)
+	sort.Strings(hits)
+	if len(hits) != 2 || hits[0] != "HEAD /direct-link 1 Emby Theater" || hits[1] != "HEAD /share-strm/aaa 1 Emby Theater" {
+		t.Fatalf("预热请求不符（分享与 direct-link 都预热，本地文件不预热，重复 PlaybackInfo 不重复预热）: %v", hits)
 	}
 	if !embyPlaybackInfoRequest(httptest.NewRequest(http.MethodGet, "http://proxy/Items/9/PlaybackInfo", nil)) || embyPlaybackInfoRequest(httptest.NewRequest(http.MethodGet, "http://proxy/Items/9/Images", nil)) {
 		t.Fatal("PlaybackInfo 识别不符")
-	}
-	if strings.Contains(hits[0], "direct-link") {
-		t.Fatal("direct-link 不应预热")
 	}
 }

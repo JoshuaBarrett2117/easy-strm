@@ -34,9 +34,9 @@ func shareLinkForExpiry(expiry time.Time) string {
 	return fmt.Sprintf("https://cdn.example/video?t=%d", expiry.Unix())
 }
 
-func shareTestCache(t *testing.T) (*shareDirectLinks, *shareLinkClock) {
+func shareTestCache(t *testing.T) (*playbackLinkCache, *shareLinkClock) {
 	t.Helper()
-	cache, clock := newShareDirectLinks(), newShareLinkClock()
+	cache, clock := newPlaybackLinkCache(), newShareLinkClock()
 	cache.now = clock.now
 	t.Cleanup(func() {
 		cache.mu.Lock()
@@ -62,7 +62,7 @@ func awaitShareLinkCondition(t *testing.T, condition func() bool) {
 	}
 }
 
-func awaitShareLinkWaiters(t *testing.T, cache *shareDirectLinks, count int) {
+func awaitShareLinkWaiters(t *testing.T, cache *playbackLinkCache, count int) {
 	t.Helper()
 	awaitShareLinkCondition(t, func() bool {
 		cache.mu.Lock()
@@ -132,16 +132,16 @@ func TestShareStrmDirectLinkTTL(t *testing.T) {
 			cache, clock := shareTestCache(t)
 			key := sha256.Sum256([]byte("ttl"))
 			calls := 0
-			resolve := func(context.Context) (shareDirectLinkResult, error) {
+			resolve := func(context.Context) (playbackLinkResult, error) {
 				calls++
-				return shareDirectLinkResult{link: shareLinkForExpiry(clock.now().Add(lifetime))}, nil
+				return playbackLinkResult{link: shareLinkForExpiry(clock.now().Add(lifetime))}, nil
 			}
 			if _, err := cache.resolve(context.Background(), key, [32]byte{}, resolve); err != nil {
 				t.Fatal(err)
 			}
 			ttl := lifetime - time.Minute
-			if ttl > shareDirectLinkCacheMax {
-				ttl = shareDirectLinkCacheMax
+			if ttl > playbackLinkCacheMax {
+				ttl = playbackLinkCacheMax
 			}
 			clock.advance(ttl - time.Nanosecond)
 			if _, err := cache.resolve(context.Background(), key, [32]byte{}, resolve); err != nil || calls != 1 {
@@ -178,13 +178,13 @@ func TestShareStrmDirectLinkRejectsUnsafeExpiry(t *testing.T) {
 			cache, _ := shareTestCache(t)
 			cache.now = clock.now
 			calls := 0
-			resolve := func(context.Context) (shareDirectLinkResult, error) {
+			resolve := func(context.Context) (playbackLinkResult, error) {
 				calls++
-				return shareDirectLinkResult{link: link}, nil
+				return playbackLinkResult{link: link}, nil
 			}
 			for attempt := 0; attempt < 2; attempt++ {
 				result, err := cache.resolve(context.Background(), [32]byte{}, [32]byte{}, resolve)
-				if !errors.Is(err, errShareDirectLinkURL) || result.link != "" {
+				if !errors.Is(err, errPlaybackLinkURL) || result.link != "" {
 					t.Fatal("unsafe upstream URL accepted")
 				}
 			}
@@ -192,7 +192,7 @@ func TestShareStrmDirectLinkRejectsUnsafeExpiry(t *testing.T) {
 				t.Fatal("invalid URL cached")
 			}
 			cache.mu.Lock()
-			cache.save([32]byte{}, shareDirectLinkResult{link: link}, clock.now().Add(time.Minute))
+			cache.save([32]byte{}, playbackLinkResult{link: link}, clock.now().Add(time.Minute))
 			cache.mu.Unlock()
 			if result, err := cache.resolve(context.Background(), [32]byte{}, [32]byte{}, resolve); err == nil || result.link != "" {
 				t.Fatal("unsafe cached URL accepted")
@@ -205,10 +205,10 @@ func TestShareStrmDirectLinkExpiresDuringSharedWait(t *testing.T) {
 	cache, clock := shareTestCache(t)
 	entered, release := make(chan struct{}), make(chan struct{})
 	link := shareLinkForExpiry(clock.now().Add(61 * time.Second))
-	resolve := func(context.Context) (shareDirectLinkResult, error) {
+	resolve := func(context.Context) (playbackLinkResult, error) {
 		close(entered)
 		<-release
-		return shareDirectLinkResult{link: link}, nil
+		return playbackLinkResult{link: link}, nil
 	}
 	var wait sync.WaitGroup
 	for request := 0; request < 5; request++ {
@@ -216,7 +216,7 @@ func TestShareStrmDirectLinkExpiresDuringSharedWait(t *testing.T) {
 		go func() {
 			defer wait.Done()
 			result, err := cache.resolve(context.Background(), [32]byte{}, [32]byte{}, resolve)
-			if !errors.Is(err, errShareDirectLinkURL) || result.link != "" {
+			if !errors.Is(err, errPlaybackLinkURL) || result.link != "" {
 				t.Error("URL expired during wait was delivered")
 			}
 		}()
@@ -302,11 +302,11 @@ func TestShareStrmDirectLinkCancellationIndependent(t *testing.T) {
 	cache, clock := shareTestCache(t)
 	entered, release := make(chan struct{}), make(chan struct{})
 	var work context.Context
-	resolve := func(ctx context.Context) (shareDirectLinkResult, error) {
+	resolve := func(ctx context.Context) (playbackLinkResult, error) {
 		work = ctx
 		close(entered)
 		<-release
-		return shareDirectLinkResult{link: shareLinkForExpiry(clock.now().Add(time.Hour))}, nil
+		return playbackLinkResult{link: shareLinkForExpiry(clock.now().Add(time.Hour))}, nil
 	}
 	caller, cancel := context.WithCancel(context.Background())
 	first, second := make(chan error, 1), make(chan error, 1)
@@ -328,12 +328,12 @@ func TestShareStrmDirectLinkAllWaitersGoneRetainsFlightUntilExit(t *testing.T) {
 	cache, _ := shareTestCache(t)
 	entered, release, canceled := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	caller, cancel := context.WithCancel(context.Background())
-	resolve := func(ctx context.Context) (shareDirectLinkResult, error) {
+	resolve := func(ctx context.Context) (playbackLinkResult, error) {
 		close(entered)
 		<-ctx.Done()
 		close(canceled)
 		<-release
-		return shareDirectLinkResult{}, ctx.Err()
+		return playbackLinkResult{}, ctx.Err()
 	}
 	finished := make(chan error, 1)
 	go func() { _, err := cache.resolve(caller, [32]byte{}, [32]byte{}, resolve); finished <- err }()
@@ -343,7 +343,7 @@ func TestShareStrmDirectLinkAllWaitersGoneRetainsFlightUntilExit(t *testing.T) {
 		t.Fatal("caller not canceled")
 	}
 	<-canceled
-	if _, err := cache.resolve(context.Background(), [32]byte{}, [32]byte{}, resolve); !errors.Is(err, errShareDirectLinkBusy) {
+	if _, err := cache.resolve(context.Background(), [32]byte{}, [32]byte{}, resolve); !errors.Is(err, errPlaybackLinkBusy) {
 		t.Fatal("abandoned upstream was replaced before exit")
 	}
 	close(release)
@@ -399,47 +399,47 @@ func TestShareStrmDirectLinkLimiterQueueCancellationAndSlotLifetime(t *testing.T
 
 func TestShareStrmDirectLinkBoundsAndPanicCleanup(t *testing.T) {
 	cache, clock := shareTestCache(t)
-	for value := 0; value < shareDirectLinkCapacity+20; value++ {
+	for value := 0; value < playbackLinkCapacity+20; value++ {
 		key := sha256.Sum256([]byte(fmt.Sprint(value)))
-		if _, err := cache.resolve(context.Background(), key, [32]byte{}, func(context.Context) (shareDirectLinkResult, error) {
-			return shareDirectLinkResult{link: shareLinkForExpiry(clock.now().Add(time.Hour))}, nil
+		if _, err := cache.resolve(context.Background(), key, [32]byte{}, func(context.Context) (playbackLinkResult, error) {
+			return playbackLinkResult{link: shareLinkForExpiry(clock.now().Add(time.Hour))}, nil
 		}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if len(cache.entries) != shareDirectLinkCapacity {
+	if len(cache.entries) != playbackLinkCapacity {
 		t.Fatal("cache not bounded")
 	}
-	clock.advance(shareDirectLinkCacheMax)
+	clock.advance(playbackLinkCacheMax)
 	key := sha256.Sum256([]byte("panic"))
-	if _, err := cache.resolve(context.Background(), key, [32]byte{}, func(context.Context) (shareDirectLinkResult, error) { panic("synthetic-private-body") }); err == nil || strings.Contains(err.Error(), "private") {
+	if _, err := cache.resolve(context.Background(), key, [32]byte{}, func(context.Context) (playbackLinkResult, error) { panic("synthetic-private-body") }); err == nil || strings.Contains(err.Error(), "private") {
 		t.Fatal("panic cleanup failed")
 	}
 	if len(cache.entries) != 0 || len(cache.flights) != 0 {
 		t.Fatal("stale entries or panic flight retained")
 	}
-	resolve := func(context.Context) (shareDirectLinkResult, error) {
-		return shareDirectLinkResult{link: shareLinkForExpiry(clock.now().Add(time.Hour))}, nil
+	resolve := func(context.Context) (playbackLinkResult, error) {
+		return playbackLinkResult{link: shareLinkForExpiry(clock.now().Add(time.Hour))}, nil
 	}
 	if _, err := cache.resolve(context.Background(), key, [32]byte{}, resolve); err != nil {
 		t.Fatal("panic poisoned retry")
 	}
 	cache.mu.Lock()
-	for value := 0; value < shareDirectLinkFlights; value++ {
-		cache.flights[sha256.Sum256([]byte(fmt.Sprint("flight", value)))] = &shareDirectLinkFlight{}
+	for value := 0; value < playbackLinkFlights; value++ {
+		cache.flights[sha256.Sum256([]byte(fmt.Sprint("flight", value)))] = &playbackLinkFlight{}
 	}
 	cache.mu.Unlock()
-	if _, err := cache.resolve(context.Background(), sha256.Sum256([]byte("overflow")), [32]byte{}, resolve); !errors.Is(err, errShareDirectLinkBusy) {
+	if _, err := cache.resolve(context.Background(), sha256.Sum256([]byte("overflow")), [32]byte{}, resolve); !errors.Is(err, errPlaybackLinkBusy) {
 		t.Fatal("flight count not bounded")
 	}
 	cache.mu.Lock()
 	clear(cache.flights)
 	cache.mu.Unlock()
 	cache.mu.Lock()
-	cache.flights[key] = &shareDirectLinkFlight{waiters: shareDirectLinkWaiters}
+	cache.flights[key] = &playbackLinkFlight{waiters: playbackLinkWaiters}
 	cache.remove(key)
 	cache.mu.Unlock()
-	if _, err := cache.resolve(context.Background(), key, [32]byte{}, resolve); !errors.Is(err, errShareDirectLinkBusy) {
+	if _, err := cache.resolve(context.Background(), key, [32]byte{}, resolve); !errors.Is(err, errPlaybackLinkBusy) {
 		t.Fatal("waiter count not bounded")
 	}
 	cache.mu.Lock()
@@ -533,11 +533,11 @@ func TestShareStrmDirectLinkOperationErrorPrecedence(t *testing.T) {
 						link, err = cache.apply(ctx, callback)
 					} else {
 						key := [32]byte{}
-						flight := &shareDirectLinkFlight{done: make(chan struct{}), cancel: func() {}}
+						flight := &playbackLinkFlight{done: make(chan struct{}), cancel: func() {}}
 						cache.flights[key] = flight
-						cache.run(ctx, key, flight, func(call context.Context) (shareDirectLinkResult, error) {
+						cache.run(ctx, key, flight, func(call context.Context) (playbackLinkResult, error) {
 							value, callbackErr := callback(call)
-							return shareDirectLinkResult{link: value}, callbackErr
+							return playbackLinkResult{link: value}, callbackErr
 						})
 						select {
 						case <-flight.done:
