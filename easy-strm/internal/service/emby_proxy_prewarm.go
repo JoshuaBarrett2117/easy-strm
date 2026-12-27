@@ -133,7 +133,7 @@ func (s *EmbyProxyService) prewarmLocalLink(parent context.Context, target strin
 		return
 	}
 	defer func() { <-s.prewarm.slots }()
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), embyProxyLocalLinkTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), embyProxyPrewarmTimeout)
 	defer cancel()
 	stop := context.AfterFunc(s.relayContext, cancel)
 	defer stop()
