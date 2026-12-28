@@ -126,6 +126,13 @@ func SetupPublicRoutes(r *gin.Engine, deps Deps) {
 	directLinkController.SetRapidTransferByMetadata(func(fileID, pickCode, sha1 string, size int64, sourceID int, sourceCookie, targetDirID string, targetID int, targetCookie, fileName string) (string, error) {
 		return client.RapidTransferFileByMetadata(fileID, pickCode, sha1, size, sourceID, sourceCookie, targetDirID, targetID, targetCookie, fileName)
 	})
+	directLinkController.SetLocateSourceFile(func(path string, cloud115ID int, cookie string) (*driver.File, error) {
+		meta, err := client.LocateFileByPath(path, cookie)
+		if err != nil {
+			return nil, err
+		}
+		return &driver.File{FileID: meta.FileID, PickCode: meta.PickCode, Sha1: strings.ToUpper(meta.Sha1), Size: meta.Size, Name: meta.Name}, nil
+	})
 	directLinkController.SetRedisDel(func(key string) error {
 		return store.Redis().Del(context.Background(), key).Err()
 	})

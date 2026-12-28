@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -49,8 +50,10 @@ type DirectLinkController struct {
 	// rapidTransferByMetadata 已知源文件元数据时直接秒传，免去逐层遍历目录。
 	rapidTransferByMetadata func(fileID, pickCode, sha1 string, size int64, sourceID int, sourceCookie, targetDirID string, targetID int, targetCookie, fileName string) (string, error)
 	redisDel                func(key string) error
-	transferFlights         singleflight.Group
-	transferCIDs            sync.Map
+	// locateSourceFile 按路径在源账号逐层定位文件（按 pickcode 查不到时兜底）。
+	locateSourceFile func(path string, cloud115ID int, cookie string) (*driver.File, error)
+	transferFlights  singleflight.Group
+	transferCIDs     sync.Map
 }
 
 // resolveClientUA 处理 115 直链的 UA 绑定问题。
@@ -81,6 +84,11 @@ func (c *DirectLinkController) SetCachedDirectLink(fn func(ctx context.Context, 
 // SetRapidTransferByMetadata 注入按元数据秒传。
 func (c *DirectLinkController) SetRapidTransferByMetadata(fn func(fileID, pickCode, sha1 string, size int64, sourceID int, sourceCookie, targetDirID string, targetID int, targetCookie, fileName string) (string, error)) {
 	c.rapidTransferByMetadata = fn
+}
+
+// SetLocateSourceFile 注入按路径定位源文件。
+func (c *DirectLinkController) SetLocateSourceFile(fn func(path string, cloud115ID int, cookie string) (*driver.File, error)) {
+	c.locateSourceFile = fn
 }
 
 // SetRedisDel 注入 Redis 删除。
@@ -292,18 +300,32 @@ func (c *DirectLinkController) handleTransferAndRedirect(ctx *gin.Context, cloud
 		}
 		// 缓存的大号文件可能已被删除：清掉缓存后重新秒传一次。
 		logger.Warnf("DirectLinkController[handleTransfer] 缓存的转存文件取链失败，重新秒传: %v", err)
-		c.forgetTransfer(cacheKey)
+		c.forgetTransfer(cacheKey, newPickCode)
 	}
 	c.getDirectLinkAndRedirect(ctx, cloud115.ID, cloud115.Cookie, pickcode, clientUA)
 }
 
-// forgetTransfer 清除秒传结果缓存。
-func (c *DirectLinkController) forgetTransfer(cacheKey string) {
+// transferBadPickPrefix 标记已失效的大号 pickcode（如 /EmbyCache 被定时清理），SHA1 缓存命中它时作废。
+const transferBadPickPrefix = "easy_strm:transfer_bad_pick:"
+
+// forgetTransfer 清除秒传结果缓存，并标记失效的 pickcode，使指向它的 SHA1 缓存不再被复用。
+func (c *DirectLinkController) forgetTransfer(cacheKey, pick string) {
 	if c.redisDel != nil {
 		_ = c.redisDel(cacheKey)
 	} else if c.redisSet != nil {
 		_ = c.redisSet(cacheKey, "", 1)
 	}
+	if pick != "" && c.redisSet != nil {
+		_ = c.redisSet(transferBadPickPrefix+pick, "1", 24*60*60)
+	}
+}
+
+func (c *DirectLinkController) badTransferPick(pick string) bool {
+	if c.redisGet == nil {
+		return false
+	}
+	value, err := c.redisGet(transferBadPickPrefix + pick)
+	return err == nil && value != ""
 }
 
 // transferPickCode 返回大号中的 pickcode；cached 表示来自缓存（可能已失效）。
@@ -356,19 +378,12 @@ func (c *DirectLinkController) runTransfer(cacheKey string, source, target *Clou
 
 func (c *DirectLinkController) runTransferOnce(cacheKey string, source, target *Cloud115AccountBrief, pickcode, decodedPath string) (string, bool, error) {
 	started := time.Now()
-	var sourceFile *driver.File
-	if c.getFileInfo != nil {
-		if file, err := c.getFileInfo(pickcode, source.ID, source.Cookie); err == nil && file != nil {
-			sourceFile = file
-		} else if err != nil {
-			logger.Warnf("DirectLinkController[handleTransfer] 获取源文件信息失败，按路径秒传: %v", err)
-		}
-	}
+	sourceFile := c.sourceFileMeta(source, pickcode, decodedPath)
 	sha1Key := ""
 	if sourceFile != nil && strings.TrimSpace(sourceFile.Sha1) != "" {
 		sha1Key = "easy_strm:sha1:cache:" + strings.ToLower(strings.TrimSpace(sourceFile.Sha1))
 		if c.redisGet != nil {
-			if existing, err := c.redisGet(sha1Key); err == nil && existing != "" {
+			if existing, err := c.redisGet(sha1Key); err == nil && existing != "" && !c.badTransferPick(existing) {
 				c.saveTransfer(cacheKey, sha1Key, existing)
 				logger.WithContext(context.Background(), "directlink").Log(logger.INFO, "秒传命中SHA1缓存", logger.Fields{"event": "transfer", "source": "strm_transfer", "duration_ms": time.Since(started).Milliseconds()}, nil)
 				return existing, true, nil
@@ -378,7 +393,7 @@ func (c *DirectLinkController) runTransferOnce(cacheKey string, source, target *
 	targetDirCID := c.transferCID(target, source.TransferDirectory)
 	var newPickCode string
 	var err error
-	if sourceFile != nil && c.rapidTransferByMetadata != nil && sourceFile.FileID != "" && sourceFile.Sha1 != "" && sourceFile.Size > 0 && strings.EqualFold(source.TransferMethod, "alist") {
+	if sourceFile != nil && c.rapidTransferByMetadata != nil && sourceFile.PickCode != "" && sourceFile.Sha1 != "" && sourceFile.Size > 0 && sourceFile.Name != "" && strings.EqualFold(source.TransferMethod, "alist") {
 		newPickCode, err = c.rapidTransferByMetadata(sourceFile.FileID, sourceFile.PickCode, sourceFile.Sha1, sourceFile.Size, source.ID, source.Cookie, targetDirCID, target.ID, target.Cookie, sourceFile.Name)
 	} else {
 		newPickCode, err = c.rapidTransferByMethod(pickcode, decodedPath, source.ID, source.Cookie, targetDirCID, target.ID, target.Cookie, "", source.TransferMethod, "", "")
@@ -391,6 +406,49 @@ func (c *DirectLinkController) runTransferOnce(cacheKey string, source, target *
 	}
 	logger.WithContext(context.Background(), "directlink").Log(logger.INFO, "秒传完成", logger.Fields{"event": "transfer", "source": "strm_transfer", "duration_ms": time.Since(started).Milliseconds()}, nil)
 	return newPickCode, false, nil
+}
+
+// transferSourceMetaTTL 源文件元数据缓存时长：小号里的源文件不变，大号定期清理后重新秒传可直接复用。
+const transferSourceMetaTTL = 30 * 24 * 60 * 60
+
+// sourceFileMeta 取源文件秒传元数据：先读缓存，再按 pickcode 查，查不到再按路径逐层定位，结果写缓存。
+func (c *DirectLinkController) sourceFileMeta(source *Cloud115AccountBrief, pickcode, decodedPath string) *driver.File {
+	metaKey := fmt.Sprintf("easy_strm:transfer_src_meta:%d:%s", source.ID, decodedPath)
+	if c.redisGet != nil {
+		if raw, err := c.redisGet(metaKey); err == nil && raw != "" {
+			var file driver.File
+			if json.Unmarshal([]byte(raw), &file) == nil && file.PickCode == pickcode && file.Sha1 != "" && file.Size > 0 {
+				return &file
+			}
+		}
+	}
+	var file *driver.File
+	if c.getFileInfo != nil {
+		if info, err := c.getFileInfo(pickcode, source.ID, source.Cookie); err == nil && info != nil && info.Sha1 != "" {
+			file = info
+		} else if err != nil {
+			logger.Debugf("DirectLinkController[handleTransfer] 按pickcode取源文件信息失败，改按路径定位: %v", err)
+		}
+	}
+	if file == nil && c.locateSourceFile != nil {
+		if info, err := c.locateSourceFile(decodedPath, source.ID, source.Cookie); err == nil && info != nil {
+			file = info
+		} else if err != nil {
+			logger.Warnf("DirectLinkController[handleTransfer] 按路径定位源文件失败: %v", err)
+		}
+	}
+	if file == nil {
+		return nil
+	}
+	if file.PickCode == "" {
+		file.PickCode = pickcode
+	}
+	if c.redisSet != nil && file.PickCode == pickcode && file.Sha1 != "" && file.Size > 0 {
+		if raw, err := json.Marshal(file); err == nil {
+			_ = c.redisSet(metaKey, string(raw), transferSourceMetaTTL)
+		}
+	}
+	return file
 }
 
 func (c *DirectLinkController) saveTransfer(cacheKey, sha1Key, pick string) {
