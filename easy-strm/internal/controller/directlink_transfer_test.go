@@ -189,3 +189,48 @@ func TestDirectLinkUsesCachedDirectLinkWhenInjected(t *testing.T) {
 		t.Fatalf("location %q calls %d", response.Header().Get("Location"), calls.Load())
 	}
 }
+
+func TestDirectLinkTransferLocatesByPathOnceAndCachesMeta(t *testing.T) {
+	f := newTransferFixture(t)
+	f.controller.SetGetFileInfo(func(string, int, string) (*driver.File, error) {
+		f.infos.Add(1)
+		return nil, errors.New("pickcode不存在或文件已删除")
+	})
+	var locates atomic.Int32
+	f.controller.SetLocateSourceFile(func(path string, id int, _ string) (*driver.File, error) {
+		locates.Add(1)
+		if path != "/a/a.mkv" || id != 3 {
+			t.Errorf("unexpected locate %s %d", path, id)
+		}
+		return &driver.File{FileID: "fid", Sha1: "ABCDEF", Size: 42, Name: "a.mkv"}, nil
+	})
+	if response := f.get(context.Background()); response.Header().Get("Location") != "https://cdn.example/big-pick" {
+		t.Fatalf("location %q", response.Header().Get("Location"))
+	}
+	// 模拟大号 /EmbyCache 被定时清理：秒传结果与 SHA1 缓存都失效后重新秒传。
+	f.mu.Lock()
+	delete(f.redis, "easy_strm:transfer_pickcode:3:/a/a.mkv")
+	delete(f.redis, "easy_strm:sha1:cache:abcdef")
+	f.mu.Unlock()
+	if response := f.get(context.Background()); response.Code != http.StatusFound {
+		t.Fatalf("code %d", response.Code)
+	}
+	if locates.Load() != 1 || f.transfers.Load() != 2 || f.walks.Load() != 0 || f.infos.Load() != 1 {
+		t.Fatalf("locates=%d transfers=%d walks=%d infos=%d", locates.Load(), f.transfers.Load(), f.walks.Load(), f.infos.Load())
+	}
+}
+
+func TestDirectLinkTransferDropsStaleSHA1AfterCleanup(t *testing.T) {
+	f := newTransferFixture(t)
+	f.redis["easy_strm:sha1:cache:abcdef"] = "gone-pick"
+	f.links = func(pick string) (string, error) {
+		if pick == "gone-pick" {
+			return "", errors.New("errno=50015")
+		}
+		return "https://cdn.example/" + pick, nil
+	}
+	response := f.get(context.Background())
+	if response.Header().Get("Location") != "https://cdn.example/big-pick" || f.transfers.Load() != 1 {
+		t.Fatalf("location %q transfers %d", response.Header().Get("Location"), f.transfers.Load())
+	}
+}

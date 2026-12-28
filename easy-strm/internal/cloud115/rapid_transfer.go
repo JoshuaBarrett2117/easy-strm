@@ -471,7 +471,7 @@ func (c *Client) rapidTransferGo115(sourcePickCode string, sourceCloud115ID int,
 
 // RapidTransferFileByMetadata 使用文件列表已有元数据执行115跨账号秒传。
 func (c *Client) RapidTransferFileByMetadata(sourceFileID, sourcePickCode, sourceSHA1 string, sourceSize int64, sourceCloud115ID int, sourceCookie string, targetDirID string, targetCloud115ID int, targetCookie string, fileName string) (newPickCode string, err error) {
-	if sourceFileID == "" || sourcePickCode == "" || sourceSHA1 == "" || sourceSize <= 0 {
+	if sourcePickCode == "" || sourceSHA1 == "" || sourceSize <= 0 {
 		return "", fmt.Errorf("源文件秒传元数据不完整")
 	}
 	if fileName == "" {
@@ -495,12 +495,16 @@ func (c *Client) RapidTransferFileByMetadata(sourceFileID, sourcePickCode, sourc
 		FileSize: sourceSize,
 		FileSha1: strings.ToUpper(sourceSHA1),
 	}
-	signPickCode, err := sourceAgent.ImportCreateTicket(sourceFileID, ticket)
-	if err != nil {
-		return "", fmt.Errorf("创建源文件票据失败: %v", err)
-	}
-	if signPickCode == "" {
-		signPickCode = sourcePickCode
+	// 元数据已齐全时直接用源 pickcode，省掉一次 FileGet（ImportCreateTicket 只是读元数据）。
+	signPickCode := sourcePickCode
+	if sourceFileID != "" && (fileName == "" || sourceSHA1 == "") {
+		pick, ticketErr := sourceAgent.ImportCreateTicket(sourceFileID, ticket)
+		if ticketErr != nil {
+			return "", fmt.Errorf("创建源文件票据失败: %v", ticketErr)
+		}
+		if pick != "" {
+			signPickCode = pick
+		}
 	}
 
 	if err = targetAgent.Import(targetDirID, ticket); err != nil {
@@ -551,73 +555,11 @@ func (c *Client) rapidTransferAlist(sourcePickCode string, sourceFilePath string
 		return "", fmt.Errorf("import target credential failed: %v", err)
 	}
 
-	pkglogger.Info("Extracting filename from path: %s", sourceFilePath)
-	parts := strings.Split(strings.Trim(sourceFilePath, "/"), "/")
-	fileNameFromPath := parts[len(parts)-1]
-	pkglogger.Info("Extracted filename: %s", fileNameFromPath)
-
-	pkglogger.Info("Searching file: %s", fileNameFromPath)
-
-	var targetFile *elevengo.File
-
-	dirId := "0"
-	for i := 0; i < len(parts)-1; i++ {
-		searchName := parts[i]
-		pkglogger.Info("第%d层: 搜索目录 '%s'", i, searchName)
-		it, err := sourceAgent.FileIterate(dirId)
-		if err != nil {
-			pkglogger.Info("列出目录 %s 失败: %v", dirId, err)
-			break
-		}
-		found := false
-		for _, file := range it.Items() {
-			pkglogger.Info("  [%s] %s (IsDir=%v)", file.FileId, file.Name, file.IsDirectory)
-			if file.Name == searchName && file.IsDirectory {
-				dirId = file.FileId
-				pkglogger.Info("找到目录ID: %s", dirId)
-				found = true
-				break
-			}
-		}
-		if !found {
-			pkglogger.Info("未找到目录: %s", searchName)
-			break
-		}
+	targetFile, err := locateFileByPath(sourceAgent, sourceFilePath)
+	if err != nil {
+		return "", err
 	}
-
-	if dirId != "" {
-		pkglogger.Info("在目录 %s 中查找文件: %s", dirId, fileNameFromPath)
-		it, err := sourceAgent.FileIterate(dirId)
-		if err == nil {
-			for _, file := range it.Items() {
-				if file.Name == fileNameFromPath {
-					targetFile = file
-					pkglogger.Info("找到文件! SHA1: %s, Size: %d", file.Sha1, file.Size)
-					break
-				}
-			}
-		}
-	}
-
-	if targetFile == nil {
-		pkglogger.Info("通过遍历未找到文件，尝试搜索...")
-		it, err := sourceAgent.FileSearch("0", fileNameFromPath)
-		if err != nil {
-			return "", fmt.Errorf("搜索文件失败: %v", err)
-		}
-		for _, f := range it.Items() {
-			if f.Name == fileNameFromPath {
-				targetFile = f
-				pkglogger.Info("通过搜索找到文件! SHA1: %s, Size: %d", f.Sha1, f.Size)
-				break
-			}
-		}
-	}
-
-	if targetFile == nil {
-		return "", fmt.Errorf("未找到文件: %s", sourceFilePath)
-	}
-
+	_ = targetAgent
 	if fileName == "" {
 		fileName = targetFile.Name
 	}
@@ -656,4 +598,96 @@ func parseCookieToCredential(cookie string) *elevengo.Credential {
 
 	pkglogger.Debug("115 credential parsed")
 	return cr
+}
+
+// SourceFileMeta 秒传所需的源文件元数据。
+type SourceFileMeta struct {
+	FileID   string `json:"fid"`
+	PickCode string `json:"pick"`
+	Sha1     string `json:"sha1"`
+	Size     int64  `json:"size"`
+	Name     string `json:"name"`
+}
+
+// LocateFileByPath 在源账号中按路径逐层定位文件并返回秒传元数据（按 pickcode 查不到时的兜底）。
+func (c *Client) LocateFileByPath(sourceFilePath string, sourceCookie string) (*SourceFileMeta, error) {
+	agent := elevengo.New()
+	if err := agent.CredentialImport(parseCookieToCredential(sourceCookie)); err != nil {
+		return nil, fmt.Errorf("import source credential failed: %v", err)
+	}
+	file, err := locateFileByPath(agent, sourceFilePath)
+	if err != nil {
+		return nil, err
+	}
+	return &SourceFileMeta{FileID: file.FileId, PickCode: file.PickCode, Sha1: file.Sha1, Size: file.Size, Name: file.Name}, nil
+}
+
+func locateFileByPath(sourceAgent *elevengo.Agent, sourceFilePath string) (*elevengo.File, error) {
+	pkglogger.Info("Extracting filename from path: %s", sourceFilePath)
+	parts := strings.Split(strings.Trim(sourceFilePath, "/"), "/")
+	fileNameFromPath := parts[len(parts)-1]
+	pkglogger.Info("Extracted filename: %s", fileNameFromPath)
+
+	pkglogger.Info("Searching file: %s", fileNameFromPath)
+
+	var targetFile *elevengo.File
+
+	dirId := "0"
+	for i := 0; i < len(parts)-1; i++ {
+		searchName := parts[i]
+		pkglogger.Info("第%d层: 搜索目录 '%s'", i, searchName)
+		it, err := sourceAgent.FileIterate(dirId)
+		if err != nil {
+			pkglogger.Info("列出目录 %s 失败: %v", dirId, err)
+			break
+		}
+		found := false
+		for _, file := range it.Items() {
+			pkglogger.Debug("  [%s] %s (IsDir=%v)", file.FileId, file.Name, file.IsDirectory)
+			if file.Name == searchName && file.IsDirectory {
+				dirId = file.FileId
+				pkglogger.Info("找到目录ID: %s", dirId)
+				found = true
+				break
+			}
+		}
+		if !found {
+			pkglogger.Info("未找到目录: %s", searchName)
+			break
+		}
+	}
+
+	if dirId != "" {
+		pkglogger.Info("在目录 %s 中查找文件: %s", dirId, fileNameFromPath)
+		it, err := sourceAgent.FileIterate(dirId)
+		if err == nil {
+			for _, file := range it.Items() {
+				if file.Name == fileNameFromPath {
+					targetFile = file
+					pkglogger.Info("找到文件! SHA1: %s, Size: %d", file.Sha1, file.Size)
+					break
+				}
+			}
+		}
+	}
+
+	if targetFile == nil {
+		pkglogger.Info("通过遍历未找到文件，尝试搜索...")
+		it, err := sourceAgent.FileSearch("0", fileNameFromPath)
+		if err != nil {
+			return nil, fmt.Errorf("搜索文件失败: %v", err)
+		}
+		for _, f := range it.Items() {
+			if f.Name == fileNameFromPath {
+				targetFile = f
+				pkglogger.Info("通过搜索找到文件! SHA1: %s, Size: %d", f.Sha1, f.Size)
+				break
+			}
+		}
+	}
+
+	if targetFile == nil {
+		return nil, fmt.Errorf("未找到文件: %s", sourceFilePath)
+	}
+	return targetFile, nil
 }
