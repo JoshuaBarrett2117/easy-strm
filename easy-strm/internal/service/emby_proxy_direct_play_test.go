@@ -253,3 +253,23 @@ func TestEmbyProxyForceDirectPlaySizeBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestSkipEmbyPlaybackProbe(t *testing.T) {
+	request := httptest.NewRequest(http.MethodPost, "http://proxy/emby/Items/42/PlaybackInfo?UserId=u&IsPlayback=true&AutoOpenLiveStream=true", nil)
+	if !skipEmbyPlaybackProbe(request) || request.URL.Query().Get("IsPlayback") != "false" || request.URL.Query().Get("UserId") != "u" || request.URL.Query().Get("AutoOpenLiveStream") != "true" {
+		t.Fatalf("起播请求应改为 IsPlayback=false: %s", request.URL.RawQuery)
+	}
+	for _, raw := range []string{
+		"http://proxy/emby/Items/42/PlaybackInfo?IsPlayback=false",
+		"http://proxy/emby/Items/42/PlaybackInfo",
+	} {
+		request := httptest.NewRequest(http.MethodPost, raw, nil)
+		before := request.URL.RawQuery
+		if skipEmbyPlaybackProbe(request) || request.URL.RawQuery != before {
+			t.Fatalf("不应改写: %s", raw)
+		}
+	}
+	if skipEmbyPlaybackProbe(httptest.NewRequest(http.MethodGet, "http://proxy/emby/Items/42/PlaybackInfo?IsPlayback=true", nil)) {
+		t.Fatal("非 POST 不应改写")
+	}
+}
