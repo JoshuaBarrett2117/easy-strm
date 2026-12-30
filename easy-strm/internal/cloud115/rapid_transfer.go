@@ -509,7 +509,7 @@ func (c *Client) RapidTransferFileByMetadata(sourceFileID, sourcePickCode, sourc
 
 	if err = targetAgent.Import(targetDirID, ticket); err != nil {
 		if needCheck, ok := err.(*elevengo.ErrImportNeedCheck); ok {
-			signValue, signErr := sourceAgent.ImportCalculateSignValue(signPickCode, needCheck.SignRange)
+			signValue, signErr := calculateSignValue(sourceAgent, signPickCode, needCheck.SignRange)
 			if signErr != nil {
 				return "", fmt.Errorf("计算秒传签名失败: %v", signErr)
 			}

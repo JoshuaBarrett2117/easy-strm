@@ -216,3 +216,34 @@ func embyDirectPlayBitrateBelowMinimum(number string) bool {
 	}
 	return significant[0] < '2'
 }
+
+// skipEmbyPlaybackProbe 在强制直接播放的 STRM 起播请求上把 IsPlayback 改为 false。
+// Emby 收到 IsPlayback=true 且项目缺流信息时会先 ffprobe 远程直链（115 CDN 建连不稳时要 6–9 秒甚至失败），
+// 而强制直接播放下转码已被禁用、客户端直接用 302 直链播放，探测结果用不上；改为 false 后 Emby 立即返回。
+// 代价：Emby 不会因此补全该项目的流信息（详情页可能不显示编码与分辨率）。
+func skipEmbyPlaybackProbe(request *http.Request) bool {
+	if embyDirectPlayItemID(request) == "" || request.URL == nil {
+		return false
+	}
+	query := request.URL.Query()
+	changed := false
+	for key, values := range query {
+		if !strings.EqualFold(key, "IsPlayback") {
+			continue
+		}
+		for _, value := range values {
+			if strings.EqualFold(strings.TrimSpace(value), "true") {
+				changed = true
+			}
+		}
+		if changed {
+			query[key] = []string{"false"}
+		}
+	}
+	if !changed {
+		return false
+	}
+	request.URL.RawQuery = query.Encode()
+	logger.WithContext(request.Context(), "emby_proxy").Log(logger.INFO, "强制直接播放跳过 Emby 起播探测", logger.Fields{"item_id": embyDirectPlayItemID(request)}, nil)
+	return true
+}

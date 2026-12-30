@@ -301,6 +301,7 @@ func (s *EmbyProxyService) buildHandler(server *domain.EmbyServer) http.Handler 
 		if !matched {
 			if s.options.ForceDirectPlay && s.directPlayApplies(&config, target, r) {
 				forceEmbyDirectPlay(r)
+				skipEmbyPlaybackProbe(r)
 				r = withEmbyDirectPlayScope(r, true)
 			}
 			proxy.ServeHTTP(w, r)
