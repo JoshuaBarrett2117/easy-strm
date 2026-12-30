@@ -21,7 +21,6 @@ func scanUser(row interface{ Scan(...interface{}) error }) (*User, error) {
 
 // GetUserByID 根据ID获取用户
 func GetUserByID(id int) (*User, error) {
-	pkglogger.Debug("Getting user by ID: %d", id)
 	user, err := scanUser(db.QueryRow("SELECT "+userColumns+" FROM t_user WHERE id = $1", id))
 	if err != nil {
 		pkglogger.Error("Failed to get user by ID %d: %v", id, err)

@@ -57,7 +57,6 @@ func (lc *LogController) SetIsAdminChecker(fn func(ctx *gin.Context) (string, bo
 // Route: GET /logs
 // 仅 admin 用户可访问
 func (lc *LogController) GetFileList(ctx *gin.Context) {
-	logger.Debug("LogController[GetFileList] 获取日志文件列表")
 
 	// 验证 admin 权限
 	_, isAdmin := lc.checkAdmin(ctx)
@@ -110,7 +109,6 @@ func (lc *LogController) GetFileList(ctx *gin.Context) {
 		logFiles[i], logFiles[j] = logFiles[j], logFiles[i]
 	}
 
-	logger.Debugf("LogController[GetFileList] admin访问日志文件列表")
 	ctx.JSON(http.StatusOK, gin.H{
 		"data": logFiles,
 	})
@@ -121,7 +119,6 @@ func (lc *LogController) GetFileList(ctx *gin.Context) {
 // 仅 admin 用户可访问
 func (lc *LogController) GetFileContent(ctx *gin.Context) {
 	filename := ctx.Param("filename")
-	logger.Debugf("LogController[GetFileContent] 获取日志内容, filename: %s", filename)
 
 	// 验证 admin 权限
 	_, isAdmin := lc.checkAdmin(ctx)
@@ -185,7 +182,6 @@ func (lc *LogController) GetFileContent(ctx *gin.Context) {
 	}
 	content := strings.Join(result.lines, "\n")
 
-	logger.Debugf("LogController[GetFileContent] admin访问日志: %s", filename)
 	ctx.JSON(http.StatusOK, gin.H{
 		"data": map[string]interface{}{
 			"filename": filename,

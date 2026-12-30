@@ -68,3 +68,57 @@ func TestEmbyProxyPrewarmPlaybackInfo(t *testing.T) {
 		t.Fatal("PlaybackInfo 识别不符")
 	}
 }
+
+// 预热槽位占满时后来的入口排队等待，而不是被静默丢弃（同一详情页多集多版本都要预热到）。
+func TestEmbyProxyPrewarmQueuesWhenSlotsBusy(t *testing.T) {
+	release := make(chan struct{})
+	var mu sync.Mutex
+	var hits []string
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hits = append(hits, r.URL.Path)
+		mu.Unlock()
+		if r.URL.Path != "/share-strm/c" {
+			<-release
+		}
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer backend.Close()
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	service := newLocalLinkTestService(t, "https://estrm.example.com", backend)
+	run := func(payload string) {
+		request := httptest.NewRequest(http.MethodPost, "http://proxy/emby/Items/42/PlaybackInfo", nil)
+		request.Header.Set("User-Agent", "Yamby")
+		response := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader([]byte(payload))), ContentLength: int64(len(payload)), Request: request}
+		service.prewarmPlaybackInfo(response)
+		_, _ = io.ReadAll(response.Body)
+	}
+	run(`{"MediaSources":[{"Path":"https://estrm.example.com/share-strm/a"},{"Path":"https://estrm.example.com/share-strm/b"}]}`)
+	time.Sleep(200 * time.Millisecond)
+	run(`{"MediaSources":[{"Path":"https://estrm.example.com/share-strm/c"}]}`)
+	time.Sleep(200 * time.Millisecond)
+	mu.Lock()
+	if len(hits) != 2 {
+		mu.Unlock()
+		t.Fatalf("槽位占满时第三个应排队: %v", hits)
+	}
+	mu.Unlock()
+	close(release)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(hits)
+		mu.Unlock()
+		if n == 3 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("排队的预热未执行: %v", hits)
+}

@@ -25,6 +25,10 @@ func requestLoggingMiddleware() gin.HandlerFunc {
 		elapsed := time.Since(started)
 		status := ctx.Writer.Status()
 		level := requestLogLevel(status, elapsed)
+		if quietRequestRoute(ctx.FullPath()) && status < http.StatusBadRequest {
+			// 查看日志本身的请求不写访问日志，否则每点一次“查询”都会在日志末尾追加同样几行。
+			return
+		}
 		if ctx.FullPath() == healthzPath {
 			// 探针高频且由 healthz 自身按状态变化记录，访问日志一律 DEBUG。
 			level = pkglogger.DEBUG
@@ -37,6 +41,15 @@ func requestLoggingMiddleware() gin.HandlerFunc {
 			"method": ctx.Request.Method, "route": ctx.FullPath(), "status": status, "duration_ms": elapsed.Milliseconds(),
 		}, nil)
 	}
+}
+
+// quietRequestRoute 成功时不记访问日志的路由：日志查看页的请求。
+func quietRequestRoute(route string) bool {
+	switch route {
+	case "/logs", "/logs/:filename", "/logs/config", "/api/logs", "/api/logs/:filename", "/api/logs/config":
+		return true
+	}
+	return false
 }
 
 // slowRequestThreshold 超过该耗时的请求即使成功也记录为 INFO，便于定位性能问题。
