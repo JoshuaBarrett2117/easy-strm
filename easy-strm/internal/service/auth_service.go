@@ -47,8 +47,6 @@ func (s *AuthService) GenerateToken(userID int) (string, error) {
 }
 
 func (s *AuthService) VerifyToken(tokenString string) (*JWTClaims, error) {
-	logger.Debugf("VerifyToken 被调用, tokenString长度: %d", len(tokenString))
-	logger.Debugf("使用配置的 JWT 校验凭据")
 
 	token, err := jwt.ParseWithClaims(tokenString, &JWTClaims{}, func(token *jwt.Token) (interface{}, error) {
 		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
@@ -62,7 +60,6 @@ func (s *AuthService) VerifyToken(tokenString string) (*JWTClaims, error) {
 	}
 
 	if claims, ok := token.Claims.(*JWTClaims); ok && token.Valid {
-		logger.Debugf("VerifyToken 成功, userID: %v", claims.UserID)
 		return claims, nil
 	}
 	logger.Debugf("VerifyToken token.Valid=%v", token.Valid)
