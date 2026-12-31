@@ -66,10 +66,10 @@ func getOrCreateDriver(cloud115ID int, cookie string) (*driver.Pan115Client, err
 	}
 	// 115 Driver 默认使用无超时的 resty 客户端；网络异常时会让文件传输任务永久停留在 running。
 	// 注入项目统一的代理感知客户端，确保移动、复制等 API 请求最终能够返回错误。
-	d := driver.New(
+	d := keepTypedDriverErrors(driver.New(
 		driver.WithClient(netproxy.NewHTTPClient(cloud115APITimeout)),
 		driver.UA(driver.UA115Browser),
-	).
+	)).
 		ImportCredential(cred)
 	driverCache.drivers[cloud115ID] = cached115Driver{driver: d, cookieHash: cookieHash}
 	pkglogger.Debug("Created and cached new driver for cloud115_id: %d", cloud115ID)
@@ -87,7 +87,7 @@ func NewClient(config *config.Config) *Client {
 	return &Client{
 		config:     config,
 		httpClient: netproxy.NewHTTPClient(30 * time.Second),
-		driver:     driver.Default(),
+		driver:     keepTypedDriverErrors(driver.Default()),
 	}
 }
 
@@ -294,7 +294,7 @@ func (c *Client) GetFileDirectLinkContext(ctx context.Context, pickCode string, 
 	}
 	client.Transport = transport
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	upstream := driver.New(driver.WithClient(&client), driver.UA(driver.UA115Browser)).ImportCredential(credential)
+	upstream := keepTypedDriverErrors(driver.New(driver.WithClient(&client), driver.UA(driver.UA115Browser))).ImportCredential(credential)
 	upstream.Client.SetRetryCount(0)
 	upstream.Client.OnAfterResponse(transport.captureResponse)
 	info, err := upstream.DownloadWithUAByAndroidAPI(pickCode, ua)
@@ -327,7 +327,7 @@ func (c *Client) playbackDriver(accountID int, cookie string) (*driver.Pan115Cli
 	metadata := &shareDirectLinkTransport{base: base, ctx: c.playbackContext}
 	client.Transport = metadata
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	upstream := driver.New(driver.WithClient(&client), driver.UA(driver.UA115Browser))
+	upstream := keepTypedDriverErrors(driver.New(driver.WithClient(&client), driver.UA(driver.UA115Browser)))
 	upstream.Client.SetRetryCount(0)
 	upstream.Client.OnAfterResponse(metadata.captureResponse)
 	if cookie != "" {
