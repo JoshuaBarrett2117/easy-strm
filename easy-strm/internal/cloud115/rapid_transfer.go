@@ -1,6 +1,7 @@
 package cloud115
 
 import (
+	"context"
 	"crypto/md5"
 	"crypto/sha1"
 	pkglogger "easy-strm/internal/pkg/logger"
@@ -11,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	cipher "github.com/SheltonZhu/115driver/pkg/crypto/ec115"
@@ -507,32 +509,90 @@ func (c *Client) RapidTransferFileByMetadata(sourceFileID, sourcePickCode, sourc
 		}
 	}
 
+	var importMs, signMs, recheckMs int64
+	step := time.Now()
 	if err = targetAgent.Import(targetDirID, ticket); err != nil {
+		importMs = time.Since(step).Milliseconds()
 		if needCheck, ok := err.(*elevengo.ErrImportNeedCheck); ok {
+			step = time.Now()
 			signValue, signErr := calculateSignValue(sourceAgent, signPickCode, needCheck.SignRange)
+			signMs = time.Since(step).Milliseconds()
 			if signErr != nil {
 				return "", fmt.Errorf("计算秒传签名失败: %v", signErr)
 			}
 			ticket.SignKey, ticket.SignValue = needCheck.SignKey, signValue
-			if err = targetAgent.Import(targetDirID, ticket); err != nil {
+			step = time.Now()
+			err = targetAgent.Import(targetDirID, ticket)
+			recheckMs = time.Since(step).Milliseconds()
+			if err != nil {
 				return "", fmt.Errorf("秒传签名校验失败: %v", err)
 			}
 		} else {
 			return "", fmt.Errorf("秒传失败: %v", err)
 		}
+	} else {
+		importMs = time.Since(step).Milliseconds()
 	}
 
-	it, err := targetAgent.FileIterate(targetDirID)
-	if err != nil {
-		return signPickCode, nil
-	}
-	for _, file := range it.Items() {
-		if file.Name == fileName && strings.EqualFold(file.Sha1, sourceSHA1) {
-			return file.PickCode, nil
-		}
+	step = time.Now()
+	pick, pages := findImportedFile(targetAgent, targetDirID, fileName, sourceSHA1)
+	pkglogger.WithContext(context.Background(), "rapid_transfer").Log(pkglogger.INFO, "秒传分步耗时", pkglogger.Fields{
+		"import_ms": importMs, "sign_ms": signMs, "recheck_ms": recheckMs,
+		"lookup_ms": time.Since(step).Milliseconds(), "lookup_pages": pages, "found": pick != "",
+	}, nil)
+	if pick != "" {
+		return pick, nil
 	}
 	return signPickCode, nil
 }
+
+// targetDirOrdered 记录已设为「按上传时间倒序」的大号转存目录（进程内一次）。
+var targetDirOrdered sync.Map
+
+// findImportedFile 在大号转存目录找秒传进来的新文件。目录按上传时间倒序，新文件在第一页，
+// 先只看第一页；没找到再整目录翻页兜底。返回 pickcode 与翻过的页数。
+func findImportedFile(agent *elevengo.Agent, dirID, fileName, sha1 string) (string, int) {
+	if _, done := targetDirOrdered.Load(dirID); !done {
+		if err := agent.DirSetOrder(dirID, elevengo.FileOrderByCreateTime, false); err == nil {
+			targetDirOrdered.Store(dirID, true)
+		} else {
+			pkglogger.Debug("设置转存目录排序失败: %v", err)
+		}
+	}
+	match := func(file *elevengo.File) bool {
+		return file.Name == fileName && strings.EqualFold(file.Sha1, sha1)
+	}
+	it, err := agent.FileIterate(dirID)
+	if err != nil {
+		return "", 0
+	}
+	for index, file := range it.Items() {
+		if index >= firstPageSize {
+			break
+		}
+		if match(file) {
+			return file.PickCode, 1
+		}
+	}
+	if it.Count() <= firstPageSize {
+		return "", 1
+	}
+	it, err = agent.FileIterate(dirID)
+	if err != nil {
+		return "", 1
+	}
+	pages := 1
+	for index, file := range it.Items() {
+		pages = 1 + index/firstPageSize
+		if match(file) {
+			return file.PickCode, 1 + pages
+		}
+	}
+	return "", 1 + pages
+}
+
+// firstPageSize 与 elevengo 列目录每页条数一致。
+const firstPageSize = 32
 
 // rapidTransferAlist 使用elevengo方式执行跨账号秒传
 // 完全按照demo的逻辑实现：先路径遍历查找文件，失败后再使用搜索
