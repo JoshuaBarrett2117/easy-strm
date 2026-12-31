@@ -133,6 +133,17 @@ func SetupPublicRoutes(r *gin.Engine, deps Deps) {
 		}
 		return &driver.File{FileID: meta.FileID, PickCode: meta.PickCode, Sha1: strings.ToUpper(meta.Sha1), Size: meta.Size, Name: meta.Name}, nil
 	})
+	directLinkController.SetListSourceDir(func(dir string, cloud115ID int, cookie string) ([]*driver.File, error) {
+		metas, err := client.ListSourceDir(dir, cloud115ID, cookie)
+		if err != nil {
+			return nil, err
+		}
+		files := make([]*driver.File, 0, len(metas))
+		for _, meta := range metas {
+			files = append(files, &driver.File{FileID: meta.FileID, PickCode: meta.PickCode, Sha1: strings.ToUpper(meta.Sha1), Size: meta.Size, Name: meta.Name})
+		}
+		return files, nil
+	})
 	directLinkController.SetRedisDel(func(key string) error {
 		return store.Redis().Del(context.Background(), key).Err()
 	})

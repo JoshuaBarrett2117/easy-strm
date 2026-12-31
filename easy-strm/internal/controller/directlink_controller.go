@@ -54,6 +54,14 @@ type DirectLinkController struct {
 	locateSourceFile func(path string, cloud115ID int, cookie string) (*driver.File, error)
 	transferFlights  singleflight.Group
 	transferCIDs     sync.Map
+	// listSourceDir 按目录路径一次定位并列出源账号目录下的文件（整季元数据一次拿齐）。
+	listSourceDir func(dir string, cloud115ID int, cookie string) ([]*driver.File, error)
+	// sourceDirs 源目录列表的进程内缓存，供下一集预秒传找下一集。
+	sourceDirs sync.Map
+	// preTransfers 已触发过下一集预秒传的源文件，避免播放器重连反复触发。
+	preTransfers sync.Map
+	// preTransferHook 测试用：下一集预秒传结束时回调。
+	preTransferHook func(path string, err error)
 }
 
 // resolveClientUA 处理 115 直链的 UA 绑定问题。
@@ -89,6 +97,11 @@ func (c *DirectLinkController) SetRapidTransferByMetadata(fn func(fileID, pickCo
 // SetLocateSourceFile 注入按路径定位源文件。
 func (c *DirectLinkController) SetLocateSourceFile(fn func(path string, cloud115ID int, cookie string) (*driver.File, error)) {
 	c.locateSourceFile = fn
+}
+
+// SetListSourceDir 注入按目录路径列出源账号文件。
+func (c *DirectLinkController) SetListSourceDir(fn func(dir string, cloud115ID int, cookie string) ([]*driver.File, error)) {
+	c.listSourceDir = fn
 }
 
 // SetRedisDel 注入 Redis 删除。
@@ -296,6 +309,9 @@ func (c *DirectLinkController) handleTransferAndRedirect(ctx *gin.Context, cloud
 		link, err := c.fetchDirectLink(ctx.Request.Context(), targetCloud115.ID, targetCloud115.Cookie, newPickCode, clientUA)
 		if err == nil || !cached || ctx.Request.Context().Err() != nil {
 			c.redirectDirectLink(ctx, targetCloud115.ID, link, err)
+			if err == nil {
+				c.preTransferNext(cloud115, targetCloud115, decodedPath)
+			}
 			return
 		}
 		// 缓存的大号文件可能已被删除：清掉缓存后重新秒传一次。
@@ -378,7 +394,8 @@ func (c *DirectLinkController) runTransfer(cacheKey string, source, target *Clou
 
 func (c *DirectLinkController) runTransferOnce(cacheKey string, source, target *Cloud115AccountBrief, pickcode, decodedPath string) (string, bool, error) {
 	started := time.Now()
-	sourceFile := c.sourceFileMeta(source, pickcode, decodedPath)
+	sourceFile, metaFrom := c.sourceFileMeta(source, pickcode, decodedPath)
+	metaMs := time.Since(started).Milliseconds()
 	sha1Key := ""
 	if sourceFile != nil && strings.TrimSpace(sourceFile.Sha1) != "" {
 		sha1Key = "easy_strm:sha1:cache:" + strings.ToLower(strings.TrimSpace(sourceFile.Sha1))
@@ -390,7 +407,9 @@ func (c *DirectLinkController) runTransferOnce(cacheKey string, source, target *
 			}
 		}
 	}
+	cidStarted := time.Now()
 	targetDirCID := c.transferCID(target, source.TransferDirectory)
+	cidMs := time.Since(cidStarted).Milliseconds()
 	var newPickCode string
 	var err error
 	if sourceFile != nil && c.rapidTransferByMetadata != nil && sourceFile.PickCode != "" && sourceFile.Sha1 != "" && sourceFile.Size > 0 && sourceFile.Name != "" && strings.EqualFold(source.TransferMethod, "alist") {
@@ -404,51 +423,204 @@ func (c *DirectLinkController) runTransferOnce(cacheKey string, source, target *
 	if newPickCode != "" {
 		c.saveTransfer(cacheKey, sha1Key, newPickCode)
 	}
-	logger.WithContext(context.Background(), "directlink").Log(logger.INFO, "秒传完成", logger.Fields{"event": "transfer", "source": "strm_transfer", "duration_ms": time.Since(started).Milliseconds()}, nil)
+	logger.WithContext(context.Background(), "directlink").Log(logger.INFO, "秒传完成", logger.Fields{"event": "transfer", "source": "strm_transfer", "duration_ms": time.Since(started).Milliseconds(), "meta_ms": metaMs, "meta_from": metaFrom, "cid_ms": cidMs}, nil)
 	return newPickCode, false, nil
 }
 
 // transferSourceMetaTTL 源文件元数据缓存时长：小号里的源文件不变，大号定期清理后重新秒传可直接复用。
 const transferSourceMetaTTL = 30 * 24 * 60 * 60
 
-// sourceFileMeta 取源文件秒传元数据：先读缓存，再按 pickcode 查，查不到再按路径逐层定位，结果写缓存。
-func (c *DirectLinkController) sourceFileMeta(source *Cloud115AccountBrief, pickcode, decodedPath string) *driver.File {
-	metaKey := fmt.Sprintf("easy_strm:transfer_src_meta:%d:%s", source.ID, decodedPath)
-	if c.redisGet != nil {
-		if raw, err := c.redisGet(metaKey); err == nil && raw != "" {
-			var file driver.File
-			if json.Unmarshal([]byte(raw), &file) == nil && file.PickCode == pickcode && file.Sha1 != "" && file.Size > 0 {
-				return &file
-			}
-		}
+// sourceFileMeta 取源文件秒传元数据：先读缓存；注入了目录列表时一次列出所在目录并把整季写缓存；
+// 再按 pickcode 查，查不到按路径逐层定位。返回元数据与来源（cache/dir/info/locate）。
+func (c *DirectLinkController) sourceFileMeta(source *Cloud115AccountBrief, pickcode, decodedPath string) (*driver.File, string) {
+	if file := c.cachedSourceMeta(source.ID, decodedPath, pickcode); file != nil {
+		return file, "cache"
+	}
+	if file := c.sourceMetaFromDir(source, pickcode, decodedPath); file != nil {
+		return file, "dir"
 	}
 	var file *driver.File
+	from := ""
 	if c.getFileInfo != nil {
 		if info, err := c.getFileInfo(pickcode, source.ID, source.Cookie); err == nil && info != nil && info.Sha1 != "" {
-			file = info
+			file, from = info, "info"
 		} else if err != nil {
 			logger.Debugf("DirectLinkController[handleTransfer] 按pickcode取源文件信息失败，改按路径定位: %v", err)
 		}
 	}
 	if file == nil && c.locateSourceFile != nil {
 		if info, err := c.locateSourceFile(decodedPath, source.ID, source.Cookie); err == nil && info != nil {
-			file = info
+			file, from = info, "locate"
 		} else if err != nil {
 			logger.Warnf("DirectLinkController[handleTransfer] 按路径定位源文件失败: %v", err)
 		}
 	}
 	if file == nil {
-		return nil
+		return nil, ""
 	}
 	if file.PickCode == "" {
 		file.PickCode = pickcode
 	}
-	if c.redisSet != nil && file.PickCode == pickcode && file.Sha1 != "" && file.Size > 0 {
-		if raw, err := json.Marshal(file); err == nil {
-			_ = c.redisSet(metaKey, string(raw), transferSourceMetaTTL)
+	if file.PickCode == pickcode {
+		c.storeSourceMeta(source.ID, decodedPath, file)
+	}
+	return file, from
+}
+
+func sourceMetaKey(sourceID int, filePath string) string {
+	return fmt.Sprintf("easy_strm:transfer_src_meta:%d:%s", sourceID, filePath)
+}
+
+func (c *DirectLinkController) cachedSourceMeta(sourceID int, filePath, pickcode string) *driver.File {
+	if c.redisGet == nil {
+		return nil
+	}
+	raw, err := c.redisGet(sourceMetaKey(sourceID, filePath))
+	if err != nil || raw == "" {
+		return nil
+	}
+	var file driver.File
+	if json.Unmarshal([]byte(raw), &file) != nil || file.Sha1 == "" || file.Size <= 0 {
+		return nil
+	}
+	if pickcode != "" && file.PickCode != pickcode {
+		return nil
+	}
+	return &file
+}
+
+func (c *DirectLinkController) storeSourceMeta(sourceID int, filePath string, file *driver.File) {
+	if c.redisSet == nil || file == nil || file.PickCode == "" || file.Sha1 == "" || file.Size <= 0 {
+		return
+	}
+	if raw, err := json.Marshal(file); err == nil {
+		_ = c.redisSet(sourceMetaKey(sourceID, filePath), string(raw), transferSourceMetaTTL)
+	}
+}
+
+// sourceDirTTL 源目录列表进程内缓存时长（只用于找下一集，元数据另有 Redis 缓存）。
+const sourceDirTTL = 30 * time.Minute
+
+type sourceDirEntry struct {
+	files []*driver.File
+	until time.Time
+}
+
+func splitSourcePath(filePath string) (dir, name string) {
+	index := strings.LastIndex(filePath, "/")
+	if index < 0 {
+		return "", filePath
+	}
+	dir = filePath[:index]
+	if dir == "" {
+		dir = "/"
+	}
+	return dir, filePath[index+1:]
+}
+
+func joinSourcePath(dir, name string) string {
+	if strings.HasSuffix(dir, "/") {
+		return dir + name
+	}
+	return dir + "/" + name
+}
+
+// sourceDirFiles 列出源目录（进程内缓存），并把目录里每个文件的元数据写入缓存。
+func (c *DirectLinkController) sourceDirFiles(source *Cloud115AccountBrief, dir string, fresh bool) []*driver.File {
+	if c.listSourceDir == nil || dir == "" {
+		return nil
+	}
+	key := fmt.Sprintf("%d\x00%s", source.ID, dir)
+	if !fresh {
+		if value, ok := c.sourceDirs.Load(key); ok {
+			if entry := value.(sourceDirEntry); time.Now().Before(entry.until) {
+				return entry.files
+			}
 		}
 	}
-	return file
+	files, err := c.listSourceDir(dir, source.ID, source.Cookie)
+	if err != nil {
+		logger.Warnf("DirectLinkController[handleTransfer] 列出源目录失败，改走原有定位: %v", err)
+		return nil
+	}
+	c.sourceDirs.Store(key, sourceDirEntry{files: files, until: time.Now().Add(sourceDirTTL)})
+	for _, file := range files {
+		c.storeSourceMeta(source.ID, joinSourcePath(dir, file.Name), file)
+	}
+	return files
+}
+
+func (c *DirectLinkController) sourceMetaFromDir(source *Cloud115AccountBrief, pickcode, decodedPath string) *driver.File {
+	dir, name := splitSourcePath(decodedPath)
+	if name == "" {
+		return nil
+	}
+	for _, file := range c.sourceDirFiles(source, dir, true) {
+		if file.Name == name && file.Sha1 != "" && file.Size > 0 && (pickcode == "" || file.PickCode == "" || file.PickCode == pickcode) {
+			found := *file
+			if found.PickCode == "" {
+				found.PickCode = pickcode
+			}
+			return &found
+		}
+	}
+	return nil
+}
+
+// preTransferVideoExts 下一集预秒传只考虑视频文件。
+var preTransferVideoExts = map[string]bool{".mp4": true, ".mkv": true, ".ts": true, ".m2ts": true, ".iso": true, ".avi": true, ".rmvb": true, ".wmv": true, ".mov": true, ".flv": true, ".webm": true, ".mpg": true, ".mpeg": true, ".m4v": true}
+
+// preTransferGuardTTL 同一集触发过预秒传后，这段时间内不再重复触发（播放器重连会反复请求）。
+const preTransferGuardTTL = 30 * time.Minute
+
+func isVideoName(name string) bool {
+	index := strings.LastIndex(name, ".")
+	return index >= 0 && preTransferVideoExts[strings.ToLower(name[index:])]
+}
+
+// nextSourceFile 按文件名排序找同目录里当前集之后的下一个视频文件。
+func nextSourceFile(files []*driver.File, current string) *driver.File {
+	var next *driver.File
+	for _, file := range files {
+		if file.Name <= current || !isVideoName(file.Name) || file.PickCode == "" {
+			continue
+		}
+		if next == nil || file.Name < next.Name {
+			next = file
+		}
+	}
+	return next
+}
+
+// preTransferNext 小号某集开播后，后台把同目录下一集也秒传到大号，点下一集时直接命中缓存。
+func (c *DirectLinkController) preTransferNext(source, target *Cloud115AccountBrief, decodedPath string) {
+	if c.listSourceDir == nil || decodedPath == "" {
+		return
+	}
+	guardKey := fmt.Sprintf("%d\x00%s", source.ID, decodedPath)
+	if value, ok := c.preTransfers.Load(guardKey); ok && time.Now().Before(value.(time.Time)) {
+		return
+	}
+	c.preTransfers.Store(guardKey, time.Now().Add(preTransferGuardTTL))
+	go func() {
+		dir, name := splitSourcePath(decodedPath)
+		next := nextSourceFile(c.sourceDirFiles(source, dir, false), name)
+		if next == nil {
+			return
+		}
+		nextPath := joinSourcePath(dir, next.Name)
+		cacheKey := fmt.Sprintf("easy_strm:transfer_pickcode:%d:%s", source.ID, nextPath)
+		started := time.Now()
+		pick, cached, err := c.transferPickCode(context.Background(), cacheKey, source, target, next.PickCode, nextPath)
+		if err != nil {
+			logger.Warnf("DirectLinkController[handleTransfer] 下一集预秒传失败: %v", err)
+		} else {
+			logger.WithContext(context.Background(), "directlink").Log(logger.INFO, "下一集预秒传完成", logger.Fields{"event": "transfer", "source": "strm_pretransfer", "cached": cached, "found": pick != "", "duration_ms": time.Since(started).Milliseconds()}, nil)
+		}
+		if c.preTransferHook != nil {
+			c.preTransferHook(nextPath, err)
+		}
+	}()
 }
 
 func (c *DirectLinkController) saveTransfer(cacheKey, sha1Key, pick string) {
