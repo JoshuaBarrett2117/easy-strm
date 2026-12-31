@@ -52,7 +52,7 @@
 | 层级 | 技术 |
 | --- | --- |
 | 前端 | Vue 3、Vite、Naive UI、Tailwind CSS |
-| 后端 | Go 1.25、Gin |
+| 后端 | Go 1.27、Gin |
 | 数据与任务 | PostgreSQL、Redis、Cron |
 | 外部服务 | 115、TMDB、MetaTube、Emby、Telegram、企业微信、OpenAI 兼容 API |
 | 部署 | Docker、Nginx、Supervisor |
@@ -92,7 +92,7 @@ Emby 实例可配置独立反代端口：有 Origin 的浏览器 HTTP(S) STRM �
 
 ### 本地开发
 
-前置条件：Go 1.25+、Node.js 22+（前端单元测试使用 `node --test` 的 glob 参数）、PostgreSQL 16+、Redis 7+。
+前置条件：Go 1.27.5+、Node.js 22+（前端单元测试使用 `node --test` 的 glob 参数）、PostgreSQL 16+、Redis 7+。
 
 先根据 `.env.example` 准备数据库和 Redis 连接环境变量，然后在仓库根目录：
 
