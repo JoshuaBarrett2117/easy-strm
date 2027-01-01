@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"syscall"
 	"time"
 
 	"easy-strm/internal/domain"
@@ -24,10 +25,11 @@ type embyProxyFailure struct {
 	status         int
 	upstreamStatus int
 	blocked        bool
+	cause          error
 }
 
 func newEmbyProxyFailure(stage, reason, message string, upstreamStatus int, err error) *embyProxyFailure {
-	return &embyProxyFailure{stage: stage, reason: reason, message: message, detail: embyProxyErrorDetail(err), status: http.StatusBadGateway, upstreamStatus: upstreamStatus, blocked: true}
+	return &embyProxyFailure{stage: stage, reason: reason, message: message, detail: embyProxyErrorDetail(err), status: http.StatusBadGateway, upstreamStatus: upstreamStatus, blocked: true, cause: err}
 }
 
 type embyProxyRequestLogKey struct{}
@@ -73,7 +75,12 @@ func logEmbyProxyFailure(server *domain.EmbyServer, r *http.Request, failure *em
 	if sourceID == "" {
 		sourceID = embyQuery(incoming.URL.Query(), "MediaSourceId")
 	}
-	logger.WithContext(r.Context(), "emby_proxy").Log(embyProxyFailureLevel(failure), failure.message, logger.Fields{
+	level := embyProxyFailureLevel(failure)
+	if embyProxyClientGone(r, failure.cause) {
+		// 客户端主动断开（切集、拖动、关闭播放器）不是故障，记 DEBUG。
+		level = logger.DEBUG
+	}
+	logger.WithContext(r.Context(), "emby_proxy").Log(level, failure.message, logger.Fields{
 		"event": "failed", "server_id": server.ID, "proxy_port": server.ProxyPort, "item_id": info.playback.itemID, "media_source_id": sourceID,
 		"method": incoming.Method, "stage": failure.stage, "reason": failure.reason, "status": failure.status,
 		"upstream_status": failure.upstreamStatus, "duration_ms": elapsed, "fallback_blocked": failure.blocked, "detail": failure.detail,
@@ -90,6 +97,14 @@ func embyProxyFailureLevel(failure *embyProxyFailure) logger.Level {
 		return logger.WARN
 	}
 	return logger.ERROR
+}
+
+// embyProxyClientGone 客户端已断开：请求上下文已结束，且错误是取消或写客户端时的断管/连接重置。
+func embyProxyClientGone(r *http.Request, err error) bool {
+	if err == nil || r == nil || r.Context().Err() == nil {
+		return false
+	}
+	return errors.Is(err, context.Canceled) || errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET)
 }
 
 func embyProxyErrorDetail(err error) string {

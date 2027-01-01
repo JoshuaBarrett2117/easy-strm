@@ -449,16 +449,6 @@ func (s *TaskService) IsCancelledContext(ctx context.Context, taskID string) boo
 	return s.taskRedisDAO.WithContext(ctx).IsCancelled(taskID)
 }
 
-// AddProcessedFileID 记录已处理的文件ID
-func (s *TaskService) AddProcessedFileID(taskID string, fileID string) error {
-	return s.taskRedisDAO.AddProcessedFileID(taskID, fileID)
-}
-
-// IsFileProcessed 检查文件是否已被处理过
-func (s *TaskService) IsFileProcessed(taskID string, fileID string) bool {
-	return s.taskRedisDAO.IsFileProcessed(taskID, fileID)
-}
-
 // RegisterCancel 注册任务的 context.CancelFunc
 // 在启动长时间运行的 goroutine 时调用，将 cancel 函数存储以便外部取消
 func (s *TaskService) RegisterCancel(taskID string, cancel context.CancelFunc) {

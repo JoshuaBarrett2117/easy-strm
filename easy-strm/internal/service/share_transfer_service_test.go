@@ -226,8 +226,6 @@ func (f *fakeTaskDAO) UpdateMetadata(taskID string, metadata map[string]interfac
 
 func (f *fakeTaskDAO) IsCancelled(taskID string) bool { return false }
 
-func (f *fakeTaskDAO) AddProcessedFileID(taskID, fileID string) error { return nil }
-
 func (f *fakeTaskDAO) SetCancelFlag(taskID string) error { return nil }
 
 func (f *fakeTaskDAO) ClearCancelFlag(taskID string) error { return nil }

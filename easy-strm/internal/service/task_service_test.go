@@ -215,35 +215,6 @@ func TestTaskServiceResumeInvalidStatus(t *testing.T) {
 	}
 }
 
-func TestTaskServiceProgressTracking(t *testing.T) {
-	client := setupTaskRedisMock(t)
-	defer client.Close()
-
-	dao := dao.NewTaskRedisDAO(client)
-	svc := NewTaskService(dao)
-
-	taskID := "test-task-progress-track"
-
-	err := svc.AddProcessedFileID(taskID, "file-001")
-	if err != nil {
-		t.Fatalf("AddProcessedFileID failed: %v", err)
-	}
-	err = svc.AddProcessedFileID(taskID, "file-002")
-	if err != nil {
-		t.Fatalf("AddProcessedFileID failed: %v", err)
-	}
-
-	isProcessed := svc.IsFileProcessed(taskID, "file-001")
-	if !isProcessed {
-		t.Fatal("file-001 should be marked as processed")
-	}
-
-	isProcessed = svc.IsFileProcessed(taskID, "file-003")
-	if isProcessed {
-		t.Fatal("file-003 should not be marked as processed")
-	}
-}
-
 func TestTaskServiceGetAll(t *testing.T) {
 	client := setupTaskRedisMock(t)
 	defer client.Close()

@@ -318,9 +318,7 @@ SELECT setval('t_strm_config_id_seq', 16); SELECT setval('t_user_id_seq', 2);`
 		if roles := scalar[string](t, database, `SELECT string_agg(name||'='||role, ',' ORDER BY id) FROM t_user`); roles != "admin=admin,guest=user" {
 			t.Errorf("%s: 角色 %s", label, roles)
 		}
-		if n := scalar[int](t, database, `SELECT count(*) FROM t_strm_config_backup_v8`); n != 6 {
-			t.Errorf("%s: 备份行数 %d", label, n)
-		}
+		// 00008 的只读快照 t_strm_config_backup_v8 由 00014 删除；这里只核对业务表（重复执行 00008 时会重新建快照，不影响）。
 		if n := scalar[int](t, database, `SELECT count(*) FROM t_strm_file WHERE strm_config_id=11`); n != 1 {
 			t.Errorf("%s: STRM 文件记录被改动", label)
 		}
@@ -685,5 +683,128 @@ func TestStrmFileLocalPathIndexMigration(t *testing.T) {
 	}
 	if !scalar[bool](t, database, exists) {
 		t.Fatal("再次 Up 后索引应存在")
+	}
+}
+
+// TestDropLegacyTablesMigration 00014：按生产形态造出遗留表（互相引用的外键、no_delete/no_truncate 行触发器、
+// 专用触发器函数、备份表），Up 后全部删除并补 pick_code 索引、日志保留天数提升到 7；
+// 整段重复执行幂等，Down 只删索引，再次 Up 可恢复；空库直接 Up 也能通过（IF EXISTS）。
+func TestDropLegacyTablesMigration(t *testing.T) {
+	create := isolatedPostgres(t)
+	ctx := context.Background()
+	database := create("drop_legacy_db")
+	provider, err := newProvider(database, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.UpTo(ctx, 13); err != nil {
+		t.Fatal(err)
+	}
+	legacy := `
+CREATE FUNCTION share_export_recovery_ledger_no_delete() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RAISE EXCEPTION 'no delete'; END$$;
+CREATE FUNCTION share_export_recovery_ledger_no_truncate() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RAISE EXCEPTION 'no truncate'; END$$;
+CREATE FUNCTION share_export_recovery_token_guard() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NEW; END$$;
+CREATE FUNCTION share_export_recovery_catalog_guard() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NEW; END$$;
+CREATE FUNCTION update_media_library_timestamp() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN NEW.updated_at=now(); RETURN NEW; END$$;
+CREATE TABLE t_share_export_recovery_token(id bigint PRIMARY KEY);
+CREATE TABLE t_share_export_recovery_fence(owner_key text PRIMARY KEY, bootstrap_id bigint, active_reconciliation_id bigint);
+CREATE TABLE t_share_export_recovery_bootstrap(id bigint PRIMARY KEY, owner_key text REFERENCES t_share_export_recovery_fence(owner_key));
+CREATE TABLE t_share_export_recovery_catalog(id bigint PRIMARY KEY, owner_key text REFERENCES t_share_export_recovery_fence(owner_key));
+CREATE TABLE t_share_export_reconciliation(id bigint PRIMARY KEY, owner_key text REFERENCES t_share_export_recovery_fence(owner_key), bootstrap_id bigint REFERENCES t_share_export_recovery_bootstrap(id));
+ALTER TABLE t_share_export_recovery_fence ADD CONSTRAINT share_export_recovery_fence_bootstrap_fk FOREIGN KEY (bootstrap_id) REFERENCES t_share_export_recovery_bootstrap(id);
+ALTER TABLE t_share_export_recovery_fence ADD CONSTRAINT share_export_recovery_fence_active_fk FOREIGN KEY (active_reconciliation_id) REFERENCES t_share_export_reconciliation(id);
+CREATE TABLE t_share_export_reconciliation_member(reconciliation_id bigint REFERENCES t_share_export_reconciliation(id), member_kind text, PRIMARY KEY(reconciliation_id, member_kind));
+CREATE TABLE t_share_export_reconciliation_ack(reconciliation_id bigint, member_kind text, FOREIGN KEY(reconciliation_id, member_kind) REFERENCES t_share_export_reconciliation_member);
+CREATE TABLE t_share_export_reconciliation_action(reconciliation_id bigint, member_kind text, FOREIGN KEY(reconciliation_id, member_kind) REFERENCES t_share_export_reconciliation_member);
+INSERT INTO t_share_export_recovery_fence(owner_key) VALUES ('share:default');
+DO $$DECLARE t text; BEGIN
+ FOREACH t IN ARRAY ARRAY['t_share_export_recovery_token','t_share_export_recovery_fence','t_share_export_recovery_bootstrap','t_share_export_recovery_catalog','t_share_export_reconciliation','t_share_export_reconciliation_member','t_share_export_reconciliation_ack','t_share_export_reconciliation_action'] LOOP
+  EXECUTE format('CREATE TRIGGER %I BEFORE DELETE ON %I FOR EACH ROW EXECUTE FUNCTION share_export_recovery_ledger_no_delete()', t||'_a2_no_delete', t);
+  EXECUTE format('CREATE TRIGGER %I BEFORE TRUNCATE ON %I FOR EACH STATEMENT EXECUTE FUNCTION share_export_recovery_ledger_no_truncate()', t||'_a2_no_truncate', t);
+ END LOOP; END$$;
+CREATE TRIGGER t_share_export_recovery_token_a2_monotonic BEFORE UPDATE ON t_share_export_recovery_token FOR EACH ROW EXECUTE FUNCTION share_export_recovery_token_guard();
+CREATE TRIGGER t_share_export_recovery_catalog_a2_interval BEFORE INSERT ON t_share_export_recovery_catalog FOR EACH ROW EXECUTE FUNCTION share_export_recovery_catalog_guard();
+CREATE TABLE t_task_step(id serial PRIMARY KEY, updated_at timestamptz);
+CREATE TABLE t_pending_media_item(id serial PRIMARY KEY, updated_at timestamptz);
+CREATE TABLE t_media_sync_index(id serial PRIMARY KEY, updated_at timestamptz);
+CREATE TRIGGER update_task_step_timestamp_trigger BEFORE UPDATE ON t_task_step FOR EACH ROW EXECUTE FUNCTION update_media_library_timestamp();
+CREATE TRIGGER update_pending_media_item_timestamp_trigger BEFORE UPDATE ON t_pending_media_item FOR EACH ROW EXECUTE FUNCTION update_media_library_timestamp();
+CREATE TRIGGER update_media_sync_index_timestamp_trigger BEFORE UPDATE ON t_media_sync_index FOR EACH ROW EXECUTE FUNCTION update_media_library_timestamp();
+CREATE TABLE t_strm_file_bak_20261019 AS SELECT * FROM t_strm_file;
+UPDATE t_system_config SET config_val='1' WHERE config_key='log_save_day_limit';
+INSERT INTO t_system_config(config_key, config_val) SELECT 'log_save_day_limit','1' WHERE NOT EXISTS (SELECT 1 FROM t_system_config WHERE config_key='log_save_day_limit');`
+	if _, err := database.Exec(legacy); err != nil {
+		t.Fatalf("构造遗留表失败: %v", err)
+	}
+	if !scalar[bool](t, database, `SELECT to_regclass('t_strm_config_backup_v8') IS NOT NULL`) {
+		t.Fatal("00008 应已建 t_strm_config_backup_v8")
+	}
+	const legacyTables = `SELECT count(*) FROM pg_class WHERE relkind='r' AND relname IN ('t_share_export_recovery_token','t_share_export_recovery_fence','t_share_export_recovery_bootstrap','t_share_export_recovery_catalog','t_share_export_reconciliation','t_share_export_reconciliation_member','t_share_export_reconciliation_ack','t_share_export_reconciliation_action','t_task_step','t_pending_media_item','t_media_sync_index','t_strm_file_bak_20261019','t_strm_config_backup_v8')`
+	const legacyFuncs = `SELECT count(*) FROM pg_proc WHERE proname IN ('share_export_recovery_ledger_no_delete','share_export_recovery_ledger_no_truncate','share_export_recovery_token_guard','share_export_recovery_catalog_guard','update_media_library_timestamp')`
+	const pickIndex = `SELECT EXISTS(SELECT 1 FROM pg_indexes WHERE tablename='t_strm_file' AND indexname='idx_strm_file_pick_code')`
+	if n := scalar[int](t, database, legacyTables); n != 13 {
+		t.Fatalf("构造后遗留表 %d 张，期望 13", n)
+	}
+	if _, err := provider.UpTo(ctx, 14); err != nil {
+		t.Fatalf("00014 失败: %v", err)
+	}
+	if n := scalar[int](t, database, legacyTables); n != 0 {
+		t.Fatalf("00014 后仍有 %d 张遗留表", n)
+	}
+	if n := scalar[int](t, database, legacyFuncs); n != 0 {
+		t.Fatalf("00014 后仍有 %d 个遗留函数", n)
+	}
+	if !scalar[bool](t, database, pickIndex) {
+		t.Fatal("00014 未创建 idx_strm_file_pick_code")
+	}
+	if v := scalar[string](t, database, `SELECT config_val FROM t_system_config WHERE config_key='log_save_day_limit'`); v != "7" {
+		t.Fatalf("日志保留天数 %s，期望 7", v)
+	}
+	// 用户之后自行设置的更大值不被改动；整段重复执行幂等。
+	if _, err := database.Exec(`UPDATE t_system_config SET config_val='14' WHERE config_key='log_save_day_limit'`); err != nil {
+		t.Fatal(err)
+	}
+	content, err := fs.ReadFile(migrationFiles, "migrations/00014_drop_legacy_tables.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	up := strings.SplitN(string(content), "-- +goose Down", 2)[0]
+	tx, err := database.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(up); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("重复执行失败: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if v := scalar[string](t, database, `SELECT config_val FROM t_system_config WHERE config_key='log_save_day_limit'`); v != "14" {
+		t.Fatalf("已配置的 14 天被改为 %s", v)
+	}
+	if _, err := provider.Down(ctx); err != nil {
+		t.Fatalf("Down 失败: %v", err)
+	}
+	if scalar[bool](t, database, pickIndex) {
+		t.Fatal("Down 未删除 pick_code 索引")
+	}
+	if err := Up(ctx, database); err != nil {
+		t.Fatalf("Down 后再次 Up 失败: %v", err)
+	}
+	if !scalar[bool](t, database, pickIndex) {
+		t.Fatal("再次 Up 后 pick_code 索引应存在")
+	}
+
+	// 全新库：没有任何遗留对象，直接 Up 到最新。
+	fresh := create("drop_legacy_fresh_db")
+	if err := Up(ctx, fresh); err != nil {
+		t.Fatalf("空库 Up 失败: %v", err)
+	}
+	if !scalar[bool](t, fresh, pickIndex) || scalar[int](t, fresh, legacyTables) != 0 {
+		t.Fatal("空库 Up 后状态不符")
+	}
+	if v := scalar[string](t, fresh, `SELECT config_val FROM t_system_config WHERE config_key='log_save_day_limit'`); v != "7" {
+		t.Fatalf("空库日志保留天数 %s，期望 7", v)
 	}
 }

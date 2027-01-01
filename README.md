@@ -71,6 +71,7 @@ cp .env.example .env
 
 - `SERVER_URL`：用户和媒体服务器实际可访问的应用地址；它会写入 115 与分享 STRM 的播放地址。
 - `PG_PASSWORD`、`REDIS_PASSWORD`：必填，`docker-compose.yml` 不提供默认值，未设置时 compose 会直接报错。PostgreSQL 只在数据卷首次初始化时采用该密码，已有数据卷请填写原密码。
+- `REDIS_HOST`、`REDIS_PORT`、`REDIS_DB`（默认 0）、`REDIS_POOL_SIZE`（默认用 go-redis 默认值）：也可在 config.yaml 的 `redis:` 下配置 `host/port/password/db/pool_size`。建议给 easy-strm 单独一个 Redis（`maxmemory-policy volatile-lru`，缓存键都带 TTL）；Redis 清空只会丢登录态、运行中任务的进度和缓存，已结束任务的历史在 PostgreSQL。
 - `JWT_SECRET`：替换示例中的默认值。
 - `APP_PORT`：应用对外端口；如需从宿主机管理 PostgreSQL / Redis，再按需设置对应暴露端口。
 

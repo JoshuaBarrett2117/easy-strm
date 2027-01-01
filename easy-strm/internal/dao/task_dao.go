@@ -18,7 +18,7 @@ const (
 	taskKeyPrefix         = "easy_strm:task:"
 	taskListKey           = "easy_strm:task:list"
 	taskCancelKeyPrefix   = "easy_strm:task:cancel:"    // 取消标记 key
-	taskProgressKeyPrefix = "easy_strm:task:progress:"  // 已处理文件ID集合 key
+	taskProgressKeyPrefix = "easy_strm:task:progress:"  // 旧版本写入的已处理文件ID集合 key（已不再写入，清理时顺带删除）
 	taskUnarchivedKey     = "easy_strm:task_unarchived" // 归档 PG 失败、待重试的任务 ID 集合（不与 task:<id> 冲突）
 
 	// taskActiveTTL 活跃任务（及无法归档的终态任务）在 Redis 中的保留时间，与历史行为一致。
@@ -640,41 +640,6 @@ func (f *foldedWarn) log(ctx context.Context, err error) {
 func (t *TaskRedisDAO) ClearCancelFlag(taskID string) error {
 	ctx := t.context()
 	key := taskCancelKeyPrefix + taskID
-	return t.client.Del(ctx, key).Err()
-}
-
-// --- 任务进度追踪操作（用于恢复） ---
-
-// AddProcessedFileID 记录已处理的文件ID到 Redis Set
-func (t *TaskRedisDAO) AddProcessedFileID(taskID string, fileID string) error {
-	ctx := t.context()
-	key := taskProgressKeyPrefix + taskID
-	return t.client.SAdd(ctx, key, fileID).Err()
-}
-
-// IsFileProcessed 检查文件是否已被处理过
-func (t *TaskRedisDAO) IsFileProcessed(taskID string, fileID string) bool {
-	ctx := t.context()
-	key := taskProgressKeyPrefix + taskID
-	isMember, err := t.client.SIsMember(ctx, key, fileID).Result()
-	if err != nil {
-		logger.Warnf("TaskRedisDAO[IsFileProcessed] 检查文件处理状态失败 %s/%s: %v", taskID, fileID, err)
-		return false
-	}
-	return isMember
-}
-
-// GetProcessedFileIDs 获取已处理的文件ID集合
-func (t *TaskRedisDAO) GetProcessedFileIDs(taskID string) ([]string, error) {
-	ctx := t.context()
-	key := taskProgressKeyPrefix + taskID
-	return t.client.SMembers(ctx, key).Result()
-}
-
-// ClearProgress 清除任务的进度记录
-func (t *TaskRedisDAO) ClearProgress(taskID string) error {
-	ctx := t.context()
-	key := taskProgressKeyPrefix + taskID
 	return t.client.Del(ctx, key).Err()
 }
 

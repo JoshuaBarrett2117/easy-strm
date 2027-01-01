@@ -37,8 +37,8 @@ describe('设置分块：字段与脏检查', () => {
 
   it('读取沿用旧默认值，提交只含本块字段', () => {
     const general = readFields(GENERAL_FIELDS, { log_save_day_limit: '0', proxy_url: 'x' })
-    expect(general).toEqual({ log_save_day_limit: 1, task_history_retention_days: 30 })
-    expect(writeFields(GENERAL_FIELDS, { ...general, proxy_url: 'leak' })).toEqual({ log_save_day_limit: '1', task_history_retention_days: '30' })
+    expect(general).toEqual({ log_save_day_limit: 7, task_history_retention_days: 30 })
+    expect(writeFields(GENERAL_FIELDS, { ...general, proxy_url: 'leak' })).toEqual({ log_save_day_limit: '7', task_history_retention_days: '30' })
     const scrape = readFields(SCRAPE_FIELDS, { scrape_write_nfo: '0' })
     expect(scrape.scrape_write_nfo).toBe(false)
     expect(scrape.scrape_write_poster).toBe(true)

@@ -56,7 +56,6 @@ type TaskDAO interface {
 	SetError(taskID, errMsg string) error
 	UpdateMetadata(taskID string, metadata map[string]interface{}) error
 	IsCancelled(taskID string) bool
-	AddProcessedFileID(taskID string, fileID string) error
 	SetCancelFlag(taskID string) error
 	ClearCancelFlag(taskID string) error
 }

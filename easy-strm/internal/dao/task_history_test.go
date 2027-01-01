@@ -403,3 +403,32 @@ VALUES($1, 'organize', 'completed', 'completed', $2::timestamp, $2::timestamp)`,
 		t.Fatalf("since 早于 24h 时应按 24h 截断: %d %v", len(wide), err)
 	}
 }
+
+// TestTaskHistorySurvivesRedisFlush 专用 Redis 被清空（换实例、FLUSHALL、数据丢失）后，
+// 已结束任务的历史与详情仍从 PG 读出：PG 是终态任务的真源。
+func TestTaskHistorySurvivesRedisFlush(t *testing.T) {
+	mini, store, _ := newHistoryStore(t)
+	for id, status := range map[string]string{"done": "completed", "bad": "failed", "stop": "cancelled"} {
+		if err := store.Create(id, "strm_generate", "任务 "+id); err != nil {
+			t.Fatal(err)
+		}
+		if status == "failed" {
+			if err := store.SetError(id, "115请求失败"); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		if err := store.UpdateStatus(id, status); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mini.FlushAll()
+	unified, err := store.GetUnified()
+	if err != nil || len(unified) != 3 {
+		t.Fatalf("清空 Redis 后应从 PG 读到 3 条历史: %d %v", len(unified), err)
+	}
+	task, err := store.Get("bad")
+	if err != nil || task == nil || task["status"] != "failed" || task["error_message"] == nil {
+		t.Fatalf("清空 Redis 后失败任务详情应从 PG 读取: %v %v", task, err)
+	}
+}
