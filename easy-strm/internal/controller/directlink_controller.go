@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"easy-strm/internal/domain"
 	"easy-strm/internal/pkg/logger"
 	driver "github.com/SheltonZhu/115driver/pkg/driver"
 
@@ -21,6 +22,8 @@ import (
 // 处理 /direct-link 路由，用于 STRM 播放，不需要认证
 type DirectLinkController struct {
 	recordPlayback func(string, string, int, string, string, string)
+	lookupSHA1     func(context.Context, string, int) (domain.DirectLinkSHA1Source, error)
+	verifySHA1File func(context.Context, domain.DirectLinkSHA1Source, string, string) (*driver.File, error)
 	// --- 回调依赖：main 包全局函数通过依赖注入解耦 ---
 
 	// getCloud115ByID: 根据 ID 获取 115 账号（main.GetCloud115ByID）
@@ -181,16 +184,29 @@ func (c *DirectLinkController) GetDirectLink(ctx *gin.Context) {
 		return
 	}
 
-	// 获取指定的115云账号
-	var cloud115 *Cloud115AccountBrief
-	var err error
-	cloud115Id := 0
+	decodedPath, err := url.QueryUnescape(path)
+	if err != nil {
+		logger.Warnf("DirectLinkController[GetDirectLink] 路径解码失败: %v", err)
+		decodedPath = path
+	}
+	decodedPath = domain.NormalizeStrm115Path(decodedPath)
 
-	if cloud115IdStr != "" {
-		fmt.Sscanf(cloud115IdStr, "%d", &cloud115Id)
-		cloud115, err = c.getCloud115ByID(cloud115Id)
+	// 旧 STRM 的摘要必须先确定唯一归属，不能借用默认账号或把摘要当文件名。
+	var cloud115 *Cloud115AccountBrief
+	file := directLinkFile{pickcode: pickcode, path: decodedPath}
+	bySHA1 := pickcode == "" && domain.IsDirectLinkSHA1(decodedPath)
+	if bySHA1 {
+		cloud115, file, err = c.resolveDirectLinkSHA1(ctx, decodedPath)
 		if err != nil {
-			logger.Errorf("DirectLinkController[GetDirectLink] 获取账号失败 ID %d: %v", cloud115Id, err)
+			writeDirectLinkSHA1Error(ctx, err)
+			return
+		}
+	} else if cloud115IdStr != "" {
+		var id int
+		fmt.Sscanf(cloud115IdStr, "%d", &id)
+		cloud115, err = c.getCloud115ByID(id)
+		if err != nil || cloud115 == nil {
+			logger.Errorf("DirectLinkController[GetDirectLink] 获取账号失败 ID %d: %v", id, err)
 			ctx.JSON(404, gin.H{"error": "Cloud115 account not found"})
 			return
 		}
@@ -206,44 +222,34 @@ func (c *DirectLinkController) GetDirectLink(ctx *gin.Context) {
 			return
 		}
 		cloud115 = cloud115List[0]
-		cloud115Id = cloud115.ID
 	}
-
-	// 解码路径
-	decodedPath := path
-	if path != "" {
-		decodedPath, err = url.QueryUnescape(path)
-		if err != nil {
-			logger.Warnf("DirectLinkController[GetDirectLink] 路径解码失败: %v", err)
-			decodedPath = path
-		}
-	}
-	// 将Windows路径分隔符转换为正斜杠
-	decodedPath = strings.ReplaceAll(decodedPath, "\\", "/")
-
 	// 如果没有提供 pickcode，尝试从缓存或路径获取
-	if pickcode == "" {
-		pickcodeCacheKey := fmt.Sprintf("easy_strm:pickcode:%d:%s", cloud115Id, decodedPath)
+	if file.pickcode == "" {
+		pickcodeCacheKey := fmt.Sprintf("easy_strm:pickcode:%d:%s", cloud115.ID, file.path)
 		cachedPickcode, err := c.redisGet(pickcodeCacheKey)
 		if err == nil && cachedPickcode != "" {
-			pickcode = cachedPickcode
+			file.pickcode = cachedPickcode
 			logger.Debugf("DirectLinkController[GetDirectLink] 命中直链缓存")
 		} else {
-			pickcode, err = c.getPickCodeByPath(decodedPath, cloud115.ID, cloud115.Cookie)
+			file.pickcode, err = c.getPickCodeByPath(file.path, cloud115.ID, cloud115.Cookie)
+			if bySHA1 && (err != nil || file.pickcode == "") {
+				writeDirectLinkSHA1Error(ctx, domain.ErrDirectLinkSHA1NotFound)
+				return
+			}
 			if err != nil {
 				logger.Errorf("DirectLinkController[GetDirectLink] 根据路径获取pickcode失败: %v", err)
 				ctx.JSON(404, gin.H{"error": fmt.Sprintf("File not found: %v", err)})
 				return
 			}
 			// 缓存 pickcode（24小时）
-			c.redisSet(pickcodeCacheKey, pickcode, 86400)
+			c.redisSet(pickcodeCacheKey, file.pickcode, 86400)
 		}
 	}
 
 	// 获取客户端 User-Agent
 	defer func() {
 		if c.recordPlayback != nil && ctx.Writer.Status() == http.StatusFound && !sharePlaybackPrewarm(ctx) {
-			c.recordPlayback(decodedPath, pickcode, cloud115Id, ctx.Writer.Header().Get("Location"), ctx.ClientIP(), ctx.Request.Method)
+			c.recordPlayback(file.path, file.pickcode, cloud115.ID, ctx.Writer.Header().Get("Location"), ctx.ClientIP(), ctx.Request.Method)
 		}
 	}()
 	clientUA := ctx.GetHeader("User-Agent")
@@ -254,14 +260,14 @@ func (c *DirectLinkController) GetDirectLink(ctx *gin.Context) {
 
 	// 检查是否配置了文件转存
 	if cloud115.TransferAccountID > 0 {
-		c.handleTransferAndRedirect(ctx, cloud115, pickcode, decodedPath, clientUA)
+		c.handleTransferAndRedirect(ctx, cloud115, file, clientUA)
 		return
 	}
 
 	// 没有配置转存，直接获取直链
-	c.getDirectLinkAndRedirect(ctx, cloud115.ID, cloud115.Cookie, pickcode, clientUA)
+	c.getDirectLinkAndRedirect(ctx, cloud115.ID, cloud115.Cookie, file.pickcode, clientUA)
 	if ctx.Writer.Status() == http.StatusFound {
-		c.prewarmNextLink(cloud115, decodedPath, clientUA)
+		c.prewarmNextLink(cloud115, file.path, clientUA)
 	}
 }
 
@@ -279,9 +285,16 @@ type transferCIDEntry struct {
 	until time.Time
 }
 
+type directLinkFile struct {
+	pickcode string
+	path     string
+	verified *driver.File
+}
+
 // handleTransferAndRedirect 小号文件秒传到大号后在大号取直链（第三类 STRM，独有逻辑）。
 // 秒传按源文件合并并发，结果长期缓存；最终取链与其他两类共用同一个直链缓存。
-func (c *DirectLinkController) handleTransferAndRedirect(ctx *gin.Context, cloud115 *Cloud115AccountBrief, pickcode, decodedPath, clientUA string) {
+func (c *DirectLinkController) handleTransferAndRedirect(ctx *gin.Context, cloud115 *Cloud115AccountBrief, file directLinkFile, clientUA string) {
+	pickcode, decodedPath := file.pickcode, file.path
 	targetCloud115, err := c.getCloud115ByID(cloud115.TransferAccountID)
 	if err != nil {
 		logger.Errorf("DirectLinkController[handleTransfer] 获取转存目标账号失败 ID %d: %v", cloud115.TransferAccountID, err)
@@ -294,8 +307,11 @@ func (c *DirectLinkController) handleTransferAndRedirect(ctx *gin.Context, cloud
 		return
 	}
 	cacheKey := fmt.Sprintf("easy_strm:transfer_pickcode:%d:%s", cloud115.ID, decodedPath)
+	if decodedPath == "" {
+		cacheKey = fmt.Sprintf("easy_strm:transfer_pickcode:pick:%d:%d:%s", cloud115.ID, targetCloud115.ID, pickcode)
+	}
 	for attempt := 0; attempt < 2; attempt++ {
-		newPickCode, cached, err := c.transferPickCode(ctx.Request.Context(), cacheKey, cloud115, targetCloud115, pickcode, decodedPath)
+		newPickCode, cached, err := c.transferPickCode(ctx.Request.Context(), cacheKey, cloud115, targetCloud115, file)
 		if reqErr := ctx.Request.Context().Err(); reqErr != nil {
 			// 请求方已断开（如 ffprobe 短超时重连）：秒传在后台继续，下一次请求直接拿结果。
 			ctx.AbortWithStatus(499)
@@ -348,7 +364,7 @@ func (c *DirectLinkController) badTransferPick(pick string) bool {
 }
 
 // transferPickCode 返回大号中的 pickcode；cached 表示来自缓存（可能已失效）。
-func (c *DirectLinkController) transferPickCode(reqCtx context.Context, cacheKey string, source, target *Cloud115AccountBrief, pickcode, decodedPath string) (string, bool, error) {
+func (c *DirectLinkController) transferPickCode(reqCtx context.Context, cacheKey string, source, target *Cloud115AccountBrief, file directLinkFile) (string, bool, error) {
 	if c.redisGet != nil {
 		if cachedPickcode, err := c.redisGet(cacheKey); err == nil && cachedPickcode != "" {
 			return cachedPickcode, true, nil
@@ -359,7 +375,7 @@ func (c *DirectLinkController) transferPickCode(reqCtx context.Context, cacheKey
 		cached bool
 	}
 	result := c.transferFlights.DoChan(cacheKey, func() (any, error) {
-		pick, cached, err := c.runTransfer(cacheKey, source, target, pickcode, decodedPath)
+		pick, cached, err := c.runTransfer(cacheKey, source, target, file)
 		return transferResult{pick: pick, cached: cached}, err
 	})
 	select {
@@ -376,7 +392,7 @@ func (c *DirectLinkController) transferPickCode(reqCtx context.Context, cacheKey
 
 // runTransfer 在合并后的单次执行里完成秒传：先用 pickcode 取源文件元数据（一次接口），
 // SHA1 缓存命中则直接复用大号已有文件，否则按元数据秒传，不再从根目录逐层遍历。
-func (c *DirectLinkController) runTransfer(cacheKey string, source, target *Cloud115AccountBrief, pickcode, decodedPath string) (string, bool, error) {
+func (c *DirectLinkController) runTransfer(cacheKey string, source, target *Cloud115AccountBrief, file directLinkFile) (string, bool, error) {
 	done := make(chan struct{})
 	var (
 		pick   string
@@ -385,7 +401,7 @@ func (c *DirectLinkController) runTransfer(cacheKey string, source, target *Clou
 	)
 	go func() {
 		defer close(done)
-		pick, cached, err = c.runTransferOnce(cacheKey, source, target, pickcode, decodedPath)
+		pick, cached, err = c.runTransferOnce(cacheKey, source, target, file)
 	}()
 	select {
 	case <-done:
@@ -395,13 +411,20 @@ func (c *DirectLinkController) runTransfer(cacheKey string, source, target *Clou
 	}
 }
 
-func (c *DirectLinkController) runTransferOnce(cacheKey string, source, target *Cloud115AccountBrief, pickcode, decodedPath string) (string, bool, error) {
+func (c *DirectLinkController) runTransferOnce(cacheKey string, source, target *Cloud115AccountBrief, file directLinkFile) (string, bool, error) {
 	started := time.Now()
-	sourceFile, metaFrom := c.sourceFileMeta(source, pickcode, decodedPath)
+	sourceFile, metaFrom := file.verified, "file_id"
+	if sourceFile == nil {
+		sourceFile, metaFrom = c.sourceFileMeta(source, file.pickcode, file.path)
+	}
 	metaMs := time.Since(started).Milliseconds()
 	sha1Key := ""
 	if sourceFile != nil && strings.TrimSpace(sourceFile.Sha1) != "" {
-		sha1Key = "easy_strm:sha1:cache:" + strings.ToLower(strings.TrimSpace(sourceFile.Sha1))
+		digest := strings.ToLower(strings.TrimSpace(sourceFile.Sha1))
+		sha1Key = "easy_strm:sha1:cache:" + digest
+		if file.path == "" {
+			sha1Key = fmt.Sprintf("easy_strm:sha1:cache:target:%d:%s", target.ID, digest)
+		}
 		if c.redisGet != nil {
 			if existing, err := c.redisGet(sha1Key); err == nil && existing != "" && !c.badTransferPick(existing) {
 				c.saveTransfer(cacheKey, sha1Key, existing)
@@ -417,8 +440,11 @@ func (c *DirectLinkController) runTransferOnce(cacheKey string, source, target *
 	var err error
 	if sourceFile != nil && c.rapidTransferByMetadata != nil && sourceFile.PickCode != "" && sourceFile.Sha1 != "" && sourceFile.Size > 0 && sourceFile.Name != "" && strings.EqualFold(source.TransferMethod, "alist") {
 		newPickCode, err = c.rapidTransferByMetadata(sourceFile.FileID, sourceFile.PickCode, sourceFile.Sha1, sourceFile.Size, source.ID, source.Cookie, targetDirCID, target.ID, target.Cookie, sourceFile.Name)
+	} else if file.path == "" && strings.EqualFold(source.TransferMethod, "alist") {
+		// alist 的旧回退实现需要逐层定位路径，缺少路径时由上层直接取源账号直链。
+		return "", false, fmt.Errorf("缺少秒传所需的源文件元数据")
 	} else {
-		newPickCode, err = c.rapidTransferByMethod(pickcode, decodedPath, source.ID, source.Cookie, targetDirCID, target.ID, target.Cookie, "", source.TransferMethod, "", "")
+		newPickCode, err = c.rapidTransferByMethod(file.pickcode, file.path, source.ID, source.Cookie, targetDirCID, target.ID, target.Cookie, "", source.TransferMethod, "", "")
 	}
 	if err != nil {
 		return "", false, err
@@ -451,7 +477,7 @@ func (c *DirectLinkController) sourceFileMeta(source *Cloud115AccountBrief, pick
 			logger.Debugf("DirectLinkController[handleTransfer] 按pickcode取源文件信息失败，改按路径定位: %v", err)
 		}
 	}
-	if file == nil && c.locateSourceFile != nil {
+	if file == nil && decodedPath != "" && c.locateSourceFile != nil {
 		if info, err := c.locateSourceFile(decodedPath, source.ID, source.Cookie); err == nil && info != nil {
 			file, from = info, "locate"
 		} else if err != nil {
@@ -470,7 +496,10 @@ func (c *DirectLinkController) sourceFileMeta(source *Cloud115AccountBrief, pick
 	return file, from
 }
 
-func sourceMetaKey(sourceID int, filePath string) string {
+func sourceMetaKey(sourceID int, filePath, pickcode string) string {
+	if filePath == "" {
+		return fmt.Sprintf("easy_strm:transfer_src_meta:pick:%d:%s", sourceID, pickcode)
+	}
 	return fmt.Sprintf("easy_strm:transfer_src_meta:%d:%s", sourceID, filePath)
 }
 
@@ -478,7 +507,7 @@ func (c *DirectLinkController) cachedSourceMeta(sourceID int, filePath, pickcode
 	if c.redisGet == nil {
 		return nil
 	}
-	raw, err := c.redisGet(sourceMetaKey(sourceID, filePath))
+	raw, err := c.redisGet(sourceMetaKey(sourceID, filePath, pickcode))
 	if err != nil || raw == "" {
 		return nil
 	}
@@ -497,7 +526,7 @@ func (c *DirectLinkController) storeSourceMeta(sourceID int, filePath string, fi
 		return
 	}
 	if raw, err := json.Marshal(file); err == nil {
-		_ = c.redisSet(sourceMetaKey(sourceID, filePath), string(raw), transferSourceMetaTTL)
+		_ = c.redisSet(sourceMetaKey(sourceID, filePath, file.PickCode), string(raw), transferSourceMetaTTL)
 	}
 }
 
@@ -647,7 +676,7 @@ func (c *DirectLinkController) preTransferNext(source, target *Cloud115AccountBr
 		nextPath := joinSourcePath(dir, next.Name)
 		cacheKey := fmt.Sprintf("easy_strm:transfer_pickcode:%d:%s", source.ID, nextPath)
 		started := time.Now()
-		pick, cached, err := c.transferPickCode(context.Background(), cacheKey, source, target, next.PickCode, nextPath)
+		pick, cached, err := c.transferPickCode(context.Background(), cacheKey, source, target, directLinkFile{pickcode: next.PickCode, path: nextPath})
 		if err != nil {
 			logger.Warnf("DirectLinkController[handleTransfer] 下一集预秒传失败: %v", err)
 		} else {

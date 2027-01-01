@@ -75,6 +75,8 @@ func SetupPublicRoutes(r *gin.Engine, deps Deps) {
 
 	// --- 初始化 DirectLinkController ---
 	directLinkController := controller.NewDirectLinkController()
+	sha1Service := service.NewDirectLinkSHA1Service(dao.NewStrmConfigDAO().FindDirectLinkSHA1, client.GetFileByID)
+	directLinkController.SetDirectLinkSHA1(sha1Service.Lookup, sha1Service.VerifyFile)
 	playbackService := service.NewPlaybackRecordService(dao.NewPlaybackRecordDAO(store.Redis()))
 	directLinkController.SetRecordPlayback(playbackService.Record)
 	directLinkController.SetGetCloud115ByID(func(id int) (*controller.Cloud115AccountBrief, error) {

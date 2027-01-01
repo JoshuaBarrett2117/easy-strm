@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"easy-strm/internal/domain"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -32,38 +33,15 @@ func strmContentPath(content string) string {
 	return parsed.Query().Get("path")
 }
 
-// behaviorMovedContent 在源文件缺少SHA1时，用旧内容里的原扩展名重写新云盘路径。
-// 旧内容 path 参数保存了含扩展名的原文件路径，移动后目录与文件名均可能变化，
-// 因此取新相对路径去掉 .strm 后缀后拼接原扩展名，避免把 .strm 写进播放地址。
+// behaviorMovedContent 目录移动时，沿用已验证播放地址里的视频扩展名和全量生成器的地址格式。
 func behaviorMovedContent(oldContent, cloudPath, relative string) string {
 	oldCloudPath := strmContentPath(oldContent)
-	ext := path.Ext(oldCloudPath)
+	if !behaviorVideo(oldCloudPath) {
+		return ""
+	}
 	base := strings.TrimSuffix(filepath.ToSlash(relative), ".strm")
-	newCloudPath := path.Join(cloudPath, base) + ext
-	line := strings.TrimSpace(oldContent)
-	parsed, err := url.Parse(line)
-	if err != nil {
-		return oldContent
-	}
-	// 只替换 path 参数、保持其余参数原顺序，使移动后的内容与全量/增量生成格式逐字一致（便于之后识别归属）。
-	parts := []string{}
-	for _, part := range strings.Split(parsed.RawQuery, "&") {
-		if part != "" {
-			parts = append(parts, part)
-		}
-	}
-	replaced := false
-	for index, part := range parts {
-		if part == "path" || strings.HasPrefix(part, "path=") {
-			parts[index] = "path=" + url.QueryEscape(newCloudPath)
-			replaced = true
-		}
-	}
-	if !replaced {
-		parts = append([]string{"path=" + url.QueryEscape(newCloudPath)}, parts...)
-	}
-	parsed.RawQuery = strings.Join(parts, "&")
-	return parsed.String() + "\n"
+	newCloudPath := path.Join(cloudPath, base+path.Ext(oldCloudPath))
+	return strings.Replace(oldContent, "?path="+url.QueryEscape(oldCloudPath), "?path="+url.QueryEscape(newCloudPath), 1)
 }
 
 func behaviorWithin(root, target string) bool {
@@ -102,6 +80,10 @@ func (run *behaviorRun) read(target string) (string, bool, error) {
 		return "", false, err
 	}
 	defer directory.Close()
+	return readBehaviorFile(directory, relative)
+}
+
+func readBehaviorFile(directory *os.Root, relative string) (string, bool, error) {
 	file, err := directory.Open(relative)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", false, nil
@@ -124,7 +106,8 @@ func (run *behaviorRun) read(target string) (string, bool, error) {
 	return string(data), true, err
 }
 
-func (run *behaviorRun) publish(target, content string) error {
+// publish 新建时用硬链接防止抢占，迁移时只原子替换刚刚复验过的旧内容。
+func (run *behaviorRun) publish(target, content, previous string) error {
 	root, relative, err := run.safePath(target, true)
 	if err != nil {
 		return err
@@ -154,7 +137,20 @@ func (run *behaviorRun) publish(target, content string) error {
 	if err != nil {
 		return err
 	}
-	return directory.Link(temporary, relative)
+	if previous == "" {
+		return directory.Link(temporary, relative)
+	}
+	if _, _, err = run.safePath(target, true); err != nil {
+		return err
+	}
+	current, exists, err := readBehaviorFile(directory, relative)
+	if err != nil {
+		return err
+	}
+	if !exists || current != previous {
+		return fmt.Errorf("替换前STRM内容已变化，保留原文件")
+	}
+	return directory.Rename(temporary, relative)
 }
 
 func (run *behaviorRun) unlink(item domain.BehaviorIndex) error {
@@ -190,49 +186,38 @@ func (run *behaviorRun) write(ctx context.Context, node BehaviorNode, root behav
 	if err != nil {
 		return err
 	}
-	if old != nil && old.IsDir {
-		return fmt.Errorf("文件身份与目录索引冲突")
+	if old != nil && (old.IsDir || old.CloudID != run.account || old.FileID != node.ID) {
+		return fmt.Errorf("文件身份与索引冲突")
 	}
 	if old != nil && old.Path != target {
-		if !old.Owned {
-			run.stats.Skipped++
-			return nil
-		}
-		return run.moveFile(ctx, *old, target, node.ParentID)
+		return run.moveFile(ctx, *old, target, node)
 	}
 	content, exists, err := run.read(target)
 	if err != nil {
 		return err
 	}
+	if exists && old != nil {
+		return run.syncIndexed(ctx, *old, content, target, node)
+	}
 	cloudPath := path.Join(root.CloudPath, filepath.ToSlash(relative))
+	item := domain.BehaviorIndex{CloudID: run.account, FileID: node.ID, ParentID: node.ParentID, Path: target, Size: node.Size, SHA1: node.SHA1}
 	if exists {
-		if old == nil {
-			// 目标已有 STRM（例如全量生成写过、或新到达的文件早被其他途径生成）：只登记索引，绝不覆盖。
-			// 内容与本账号会写出的内容逐字相同时视为本账号产物，登记为已归属，后续改名/移动/删除才能跟随。
-			old = &domain.BehaviorIndex{CloudID: run.account, FileID: node.ID, ParentID: node.ParentID, Path: target, Size: node.Size, SHA1: node.SHA1}
+		// 无索引的已有文件只认领，不覆盖。
+		if sha1, ours := run.recognizeContent(content, cloudPath, node.SHA1); ours {
+			item.SHA1, item.Owned, item.ContentHash = sha1, true, behaviorHash(content)
 		}
-		if !old.Owned {
-			if sha1, ours := run.recognizeContent(content, cloudPath, node.SHA1); ours {
-				old.SHA1, old.Owned, old.ContentHash = sha1, true, behaviorHash(content)
-			}
-		}
-		if old.Owned && behaviorHash(content) != old.ContentHash {
-			// 已登记文件被外部改写：保留文件和索引，不让单个文件卡住整轮检查点。
-			run.skip(ctx, domain.BehaviorEvent{FileID: node.ID}, "已索引文件被外部修改，保留原文件")
-			return nil
-		}
-		if err = run.store.Put(ctx, *old); err != nil {
+		if err = run.store.Put(ctx, item); err != nil {
 			return err
 		}
 		run.stats.Skipped++
 		return nil
 	}
 	content = BuildCloud115StrmContent(run.service.serverURL(), cloudPath, node.SHA1, run.account)
-	item := domain.BehaviorIndex{CloudID: run.account, FileID: node.ID, ParentID: node.ParentID, Path: target, Size: node.Size, SHA1: node.SHA1, Owned: true, ContentHash: behaviorHash(content)}
+	item.Owned, item.ContentHash = true, behaviorHash(content)
 	if err = run.store.Put(ctx, item); err != nil {
 		return err
 	}
-	if err = run.publish(target, content); err != nil {
+	if err = run.publish(target, content, ""); err != nil {
 		return err
 	}
 	run.stats.Generated++
@@ -240,22 +225,40 @@ func (run *behaviorRun) write(ctx context.Context, node BehaviorNode, root behav
 	return nil
 }
 
-// recognizeContent 判断已有 STRM 是否正是本账号会写出的内容：增量格式（SHA1 定位）或全量生成格式
-// （网盘全路径定位，含/不含末尾斜杠的服务地址），并带本账号 cloud115_id。返回应登记的 SHA1：
-// 全路径格式登记为空 SHA1，之后移动时按旧内容的扩展名重写路径，保持与全量生成一致的格式。
+// recognizeContent 逐字校验服务地址、账号、参数和换行。仅旧版哈希地址返回非空 SHA1。
 func (run *behaviorRun) recognizeContent(content, cloudPath, sha1 string) (string, bool) {
 	server := run.service.serverURL()
-	if sha1 != "" && content == BuildCloud115StrmContent(server, cloudPath, sha1, run.account) {
-		return sha1, true
+	if behaviorVideo(cloudPath) {
+		if content == BuildCloud115StrmContent(server, cloudPath, "", run.account) {
+			return "", true
+		}
+		// 全量生成器保留服务地址末尾的斜杠。
+		planned := PlanCloud115Strm("", server, "", path.Dir(cloudPath), Cloud115StrmFile{Filename: path.Base(cloudPath), Sha1: cloudPath, Account: run.account})
+		if content == planned.Content {
+			return "", true
+		}
 	}
-	if content == BuildCloud115StrmContent(server, cloudPath, "", run.account) {
-		return "", true
+	actual := run.legacySHA1(content, server)
+	if actual == "" || !strings.EqualFold(actual, sha1) {
+		return "", false
 	}
-	planned := PlanCloud115Strm("", server, "", path.Dir(cloudPath), Cloud115StrmFile{Filename: path.Base(cloudPath), Sha1: cloudPath, Account: run.account})
-	if content == planned.Content {
-		return "", true
+	return sha1, true
+}
+
+// 只接受旧版生成器的完整单行格式，避免宽松的 URL 解析忽略多余参数或行尾内容。
+func (run *behaviorRun) legacySHA1(content, server string) string {
+	actual, ok := strings.CutPrefix(content, strings.TrimRight(server, "/")+"/direct-link?path=")
+	if !ok || run.account <= 0 {
+		return ""
 	}
-	return "", false
+	actual, ok = strings.CutSuffix(actual, fmt.Sprintf("&cloud115_id=%d\n", run.account))
+	if !ok || len(actual) != 40 {
+		return ""
+	}
+	if _, err := hex.DecodeString(actual); err != nil {
+		return ""
+	}
+	return actual
 }
 
 // list 带本轮缓存的目录枚举：同一批次内多条事件常落在同一目录（整理会连续产生建目录/改名/移动），
@@ -363,16 +366,106 @@ func (run *behaviorRun) recoverPending(ctx context.Context) error {
 	return nil
 }
 
-func (run *behaviorRun) moveFile(ctx context.Context, item domain.BehaviorIndex, target, parent string) error {
-	if !item.Owned {
-		return fmt.Errorf("未归属文件不能移动")
+// indexedVideoExt 用索引位置校验路径格式。只有已核实的旧哈希地址才会返回空扩展名和 true。
+func (run *behaviorRun) indexedVideoExt(target, content, sha1 string) (string, bool) {
+	root, relative, err := run.safePath(target, true)
+	if err != nil {
+		return "", false
 	}
+	ext := path.Ext(strmContentPath(content))
+	cloudPath := path.Join(root.CloudPath, strings.TrimSuffix(filepath.ToSlash(relative), ".strm")+ext)
+	_, ours := run.recognizeContent(content, cloudPath, sha1)
+	return ext, ours
+}
+
+// 遗留哈希地址没有扩展名。目录移动和旧日志恢复时，必须能按身份确认目标视频。
+func (run *behaviorRun) findMoveVideo(ctx context.Context, item domain.BehaviorIndex) (BehaviorNode, error) {
+	node, found, err := run.findChild(ctx, item.ParentID, item.FileID)
+	if err != nil {
+		return BehaviorNode{}, err
+	}
+	if !found || node.IsDir || node.ParentID != item.ParentID || node.Name == "" {
+		return BehaviorNode{}, fmt.Errorf("无法确认文件 %s 的目标视频名，保留索引供重试", item.FileID)
+	}
+	return node, nil
+}
+
+func (run *behaviorRun) movedVideoContent(root *behaviorScope, relative, name string) (string, error) {
+	if !safeBehaviorName(name) || !behaviorVideo(name) ||
+		strings.TrimSuffix(name, path.Ext(name)) != strings.TrimSuffix(filepath.Base(relative), ".strm") {
+		return "", fmt.Errorf("目标视频名与STRM路径不匹配，保留索引供重试")
+	}
+	cloudPath := path.Join(root.CloudPath, path.Dir(filepath.ToSlash(relative)), name)
+	return BuildCloud115StrmContent(run.service.serverURL(), cloudPath, "", run.account), nil
+}
+
+func (run *behaviorRun) moveFile(ctx context.Context, item domain.BehaviorIndex, target string, node BehaviorNode) error {
+	if item.CloudID != run.account || item.FileID != node.ID || item.IsDir {
+		return fmt.Errorf("移动源身份与索引冲突")
+	}
+	if !item.Owned && item.Path != target {
+		run.skip(ctx, domain.BehaviorEvent{FileID: item.FileID}, "历史未归属STRM不能移动")
+		return nil
+	}
+	content, exists, err := run.read(item.Path)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return fmt.Errorf("移动源STRM不存在")
+	}
+	return run.syncIndexed(ctx, item, content, target, node)
+}
+
+// syncIndexed 统一处理同步、同路径事件和移动。SHA1 是身份元数据，地址格式以磁盘内容为准。
+func (run *behaviorRun) syncIndexed(ctx context.Context, item domain.BehaviorIndex, content, target string, node BehaviorNode) error {
 	root, relative, err := run.safePath(target, true)
 	if err != nil {
 		return err
 	}
+	item.ParentID = node.ParentID
+	if node.Name == "" && run.legacySHA1(content, run.service.serverURL()) != "" {
+		node, err = run.findMoveVideo(ctx, item)
+		if err != nil {
+			return err
+		}
+	}
+	// 未归属行只允许在原路径由当前节点认领，不能用该行自带的 SHA1 证明归属。
+	if !item.Owned || node.SHA1 != "" {
+		item.SHA1 = node.SHA1
+	}
+	ext, ours := run.indexedVideoExt(item.Path, content, item.SHA1)
+	// 只有严格匹配的旧哈希，或目标已经是期望路径（替换后登记失败），才能修复过期指纹。
+	sameVideo := ext != "" && item.Path == target && (node.Name == "" || path.Ext(node.Name) == ext)
+	fingerprint := behaviorHash(content)
+	if !ours || (ext != "" && !sameVideo && (!item.Owned || fingerprint != item.ContentHash)) {
+		run.skip(ctx, domain.BehaviorEvent{FileID: item.FileID}, "已索引文件被外部修改，保留原文件")
+		return nil
+	}
+	item.Owned, item.ContentHash = true, fingerprint
+	if sameVideo {
+		run.stats.Skipped++
+		return run.store.Put(ctx, item)
+	}
+	var desired string
+	if node.Name != "" {
+		desired, err = run.movedVideoContent(root, relative, node.Name)
+		if err != nil {
+			return err
+		}
+	} else {
+		desired = behaviorMovedContent(content, root.CloudPath, relative)
+		if desired == "" {
+			return fmt.Errorf("无法确认原视频扩展名，保留索引供重试")
+		}
+	}
 	if item.Path == target {
-		item.ParentID = parent
+		if err = run.publish(target, desired, content); err != nil {
+			return err
+		}
+		run.stats.Generated++
+		run.changed[target] = true
+		item.ContentHash = behaviorHash(desired)
 		return run.store.Put(ctx, item)
 	}
 	if _, exists, readErr := run.read(target); readErr != nil {
@@ -381,18 +474,7 @@ func (run *behaviorRun) moveFile(ctx context.Context, item domain.BehaviorIndex,
 		return fmt.Errorf("目标路径已存在，拒绝覆盖")
 	}
 	item.PendingPath = target
-	item.PendingContent = BuildCloud115StrmContent(run.service.serverURL(), path.Join(root.CloudPath, strings.TrimSuffix(filepath.ToSlash(relative), ".strm")+path.Ext(filepath.ToSlash(item.Path))), item.SHA1, run.account)
-	if item.SHA1 == "" {
-		content, exists, readErr := run.read(item.Path)
-		if readErr != nil {
-			return readErr
-		}
-		if !exists {
-			return fmt.Errorf("移动源STRM不存在")
-		}
-		item.PendingContent = behaviorMovedContent(content, root.CloudPath, relative)
-	}
-	item.ParentID = parent
+	item.PendingContent = desired
 	if err = run.store.Put(ctx, item); err != nil {
 		return err
 	}
@@ -400,34 +482,57 @@ func (run *behaviorRun) moveFile(ctx context.Context, item domain.BehaviorIndex,
 }
 
 func (run *behaviorRun) finishMove(ctx context.Context, item domain.BehaviorIndex) error {
-	if !item.Owned || item.PendingPath == "" || item.PendingContent == "" {
+	if !item.Owned || item.CloudID != run.account || item.IsDir || item.PendingPath == "" || item.PendingPath == item.Path || item.PendingContent == "" {
 		return fmt.Errorf("移动日志无效，保留索引")
 	}
 	if _, _, err := run.safePath(item.Path, true); err != nil {
 		return err
 	}
-	if _, _, err := run.safePath(item.PendingPath, true); err != nil {
+	root, relative, err := run.safePath(item.PendingPath, true)
+	if err != nil {
 		return err
+	}
+	pending := item.PendingContent
+	ext, ours := run.indexedVideoExt(item.PendingPath, pending, item.SHA1)
+	if !ours {
+		return fmt.Errorf("移动日志内容与索引不匹配")
+	}
+	if ext == "" {
+		node, err := run.findMoveVideo(ctx, item)
+		if err != nil {
+			return err
+		}
+		if node.SHA1 != "" && !strings.EqualFold(node.SHA1, item.SHA1) {
+			return fmt.Errorf("移动日志与目标视频SHA1不匹配")
+		}
+		item.PendingContent, err = run.movedVideoContent(root, relative, node.Name)
+		if err != nil {
+			return err
+		}
 	}
 	old, oldExists, err := run.read(item.Path)
 	if err != nil {
 		return err
 	}
-	if oldExists && behaviorHash(old) != item.ContentHash {
-		return fmt.Errorf("移动源文件指纹不匹配")
+	if oldExists {
+		ext, ours := run.indexedVideoExt(item.Path, old, item.SHA1)
+		if !ours || (ext != "" && behaviorHash(old) != item.ContentHash) {
+			return fmt.Errorf("移动源文件指纹不匹配")
+		}
+		item.ContentHash = behaviorHash(old)
 	}
 	current, newExists, err := run.read(item.PendingPath)
 	if err != nil {
 		return err
 	}
-	if newExists && current != item.PendingContent {
+	if newExists && current != item.PendingContent && current != pending {
 		return fmt.Errorf("移动目标冲突，拒绝覆盖")
 	}
 	if !oldExists && !newExists {
 		return fmt.Errorf("移动源和目标均不存在")
 	}
-	if !newExists {
-		if err = run.publish(item.PendingPath, item.PendingContent); err != nil {
+	if !newExists || current != item.PendingContent {
+		if err = run.publish(item.PendingPath, item.PendingContent, current); err != nil {
 			return err
 		}
 	}
@@ -493,7 +598,7 @@ func (run *behaviorRun) relocate(ctx context.Context, event domain.BehaviorEvent
 		run.skip(ctx, event, "旧索引已超出配置或不安全，保留文件")
 		return nil
 	}
-	node := BehaviorNode{ID: event.FileID, ParentID: event.ParentID, Name: event.Name, IsDir: item.IsDir}
+	node := BehaviorNode{ID: event.FileID, ParentID: event.ParentID, Name: event.Name, SHA1: event.SHA1, IsDir: item.IsDir}
 	root, ancestors, relative, err := run.locate(ctx, node)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -517,12 +622,8 @@ func (run *behaviorRun) relocate(ctx context.Context, event domain.BehaviorEvent
 	}
 	target := filepath.Join(root.LocalPath, relative)
 	if !item.IsDir {
-		if !item.Owned {
-			run.skip(ctx, event, "历史未归属STRM不能移动")
-			return nil
-		}
 		target = strings.TrimSuffix(target, filepath.Ext(target)) + ".strm"
-		return run.moveFile(ctx, *item, target, event.ParentID)
+		return run.moveFile(ctx, *item, target, node)
 	}
 	if _, _, err = run.safePath(target, false); err != nil {
 		return err
@@ -558,7 +659,7 @@ func (run *behaviorRun) relocate(ctx context.Context, event domain.BehaviorEvent
 			child.Path = newPath
 			err = run.store.Put(ctx, child)
 		} else {
-			err = run.moveFile(ctx, child, newPath, child.ParentID)
+			err = run.moveFile(ctx, child, newPath, BehaviorNode{ID: child.FileID, ParentID: child.ParentID})
 		}
 		if err != nil {
 			return err
