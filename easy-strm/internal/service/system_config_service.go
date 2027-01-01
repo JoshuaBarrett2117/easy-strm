@@ -161,11 +161,14 @@ func isRemovedSystemConfigKey(key string) bool {
 	return key == "share_strm_incremental_watermark" || key == AIRecognitionConfigKey || key == "alist_url" || key == "alist_token" || key == GlobalAPIKeyKey || key == GlobalAPIEnabledKey || key == GlobalAPIBaseURLKey || key == notifyTaskKeysKey || key == notifyTaskScopeConfiguredKey
 }
 
-// GetLogSaveDayLimit 获取日志保留天数，配置不存在时返回默认值 1。
+// DefaultLogSaveDayLimit 日志保留天数默认值（与 applog 默认一致）。
+const DefaultLogSaveDayLimit = 7
+
+// GetLogSaveDayLimit 获取日志保留天数，配置不存在时返回默认值 7。
 func (s *SystemConfigService) GetLogSaveDayLimit() (string, int, error) {
 	config, err := s.systemConfigDAO.GetByKey("log_save_day_limit")
 	if err != nil || config == nil {
-		return "log_save_day_limit", 1, err
+		return "log_save_day_limit", DefaultLogSaveDayLimit, err
 	}
 
 	var days int

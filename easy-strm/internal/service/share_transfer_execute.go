@@ -295,7 +295,6 @@ func (s *ShareTransferService) executeTransfer(ctx context.Context, taskId strin
 			// 转存成功
 			successFiles++
 			successFids = append(successFids, file.Fid)
-			s.taskDAO.AddProcessedFileID(taskId, file.Fid)
 
 			// 更新PG日志（以 fid 作为匹配键）
 			s.logDAO.UpdateStatus(ctx, taskId, file.Fid, logStatusSuccess, "")

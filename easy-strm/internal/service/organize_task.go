@@ -401,8 +401,20 @@ func (s *OrganizeService) CheckRestorableTask(sourceID int, sourcePath string, f
 	pattern := fmt.Sprintf("organize:task:preview_%d_*", sourceID)
 	ctx := context.Background()
 
-	keys, err := s.redisClient.Keys(ctx, pattern).Result()
-	if err != nil || len(keys) == 0 {
+	// SCAN 代替 KEYS：不阻塞 Redis，其他命令（含播放取链缓存）不被卡住。
+	var keys []string
+	var cursor uint64
+	for {
+		batch, next, err := s.redisClient.Scan(ctx, cursor, pattern, 200).Result()
+		if err != nil {
+			return nil, nil
+		}
+		keys = append(keys, batch...)
+		if cursor = next; cursor == 0 {
+			break
+		}
+	}
+	if len(keys) == 0 {
 		return nil, nil
 	}
 

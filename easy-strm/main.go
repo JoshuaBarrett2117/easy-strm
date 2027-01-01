@@ -42,9 +42,6 @@ func main() {
 	}
 	pkglogger.Info("Redis connected successfully")
 
-	// 迁移旧的Redis key到新格式
-	store.MigrateRedisKeys()
-
 	// 确保 admin 用户存在且为管理员角色
 	if err := store.SeedAdmin(); err != nil {
 		pkglogger.Error("Failed to seed admin user: %v", err)

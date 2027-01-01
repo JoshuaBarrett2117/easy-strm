@@ -51,7 +51,7 @@ export const intField = (key, fallback) => ({ key, default: fallback, parse: (ra
 export const textField = (key, fallback = '') => ({ key, default: fallback, parse: (raw) => (raw === undefined || raw === null || raw === '' ? fallback : String(raw)), serialize: (value) => String(value ?? '') })
 
 // ---- 各分块字段（只提交本块的键） ----
-export const GENERAL_FIELDS = [intField('log_save_day_limit', 1), intField('task_history_retention_days', 30)]
+export const GENERAL_FIELDS = [intField('log_save_day_limit', 7), intField('task_history_retention_days', 30)]
 export const SHARE_TASK_FIELDS = [intField('share_sync_workers', 3), intField('share_identify_workers', 3), textField('share_transfer_dir', '/EmbyCache')]
 export const PROXY_FIELDS = [textField('proxy_url', ''), textField('proxy_domains', '')]
 export const SCRAPE_FIELDS = [

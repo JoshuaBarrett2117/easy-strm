@@ -642,10 +642,24 @@ func (s *CronService) finishRun(ctx context.Context, entry *logger.Logger, run *
 		entry.Log(logger.ERROR, "保存调度状态失败", nil, err)
 	}
 	level := logger.INFO
+	fields := logger.Fields{"event": "cron_complete", "status": outcome.status, "handler": run.task.Handler, "duration_ms": time.Since(startedAt).Milliseconds()}
 	if outcome.status == "failed" {
 		level = logger.WARN
+		// 失败原因原先只写进 t_cron_task_run.message；日志里带上（截断），只看日志即可定位。
+		fields["error"] = truncateCronLogMessage(outcome.message, cronLogMessageLimit)
 	}
-	entry.Log(level, "调度任务结束", logger.Fields{"event": "cron_complete", "status": outcome.status, "handler": run.task.Handler, "duration_ms": time.Since(startedAt).Milliseconds()}, nil)
+	entry.Log(level, "调度任务结束", fields, nil)
+}
+
+// cronLogMessageLimit 失败原因写入日志时的最大字符数（按 rune 截断）。
+const cronLogMessageLimit = 500
+
+func truncateCronLogMessage(message string, limit int) string {
+	runes := []rune(message)
+	if len(runes) <= limit {
+		return message
+	}
+	return string(runes[:limit]) + "…"
 }
 
 // GetByID 返回通用配置。

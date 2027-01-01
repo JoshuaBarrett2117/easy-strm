@@ -35,3 +35,15 @@ func TestEmbyProxyAppConfigYAMLDefaultsAndOverrides(t *testing.T) {
 		}
 	}
 }
+
+func TestRedisEnvOverrides(t *testing.T) {
+	t.Chdir(t.TempDir()) // 不读仓库里的 config.yaml
+	t.Setenv("REDIS_HOST", "192.168.31.12")
+	t.Setenv("REDIS_PORT", "16380")
+	t.Setenv("REDIS_DB", "3")
+	t.Setenv("REDIS_POOL_SIZE", "16")
+	cfg := Load()
+	if cfg.Redis.Host != "192.168.31.12" || cfg.Redis.Port != 16380 || cfg.Redis.DB != 3 || cfg.Redis.PoolSize != 16 {
+		t.Fatalf("Redis 环境变量未生效: %+v", cfg.Redis)
+	}
+}

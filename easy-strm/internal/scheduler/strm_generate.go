@@ -229,16 +229,6 @@ func (s *Scheduler) runFullStrmGenerate(strmConfig *store.StrmConfig, account *s
 		Progress: func(total, processed, success, failed int) {
 			s.tasks.UpdateProgress(taskID, total, processed, success, failed)
 		},
-		Processed: func(file service.Cloud115StrmFile) {
-			// 记录已处理的文件ID，用于恢复时跳过
-			fileID := file.PickCode
-			if fileID == "" {
-				fileID = file.Sha1
-			}
-			if fileID != "" {
-				s.tasks.AddProcessedFileID(taskID, fileID)
-			}
-		},
 		Warn: func(format string, args ...interface{}) { pkglogger.Warn("[cron] "+format, args...) },
 	})
 	if errors.Is(err, service.ErrStrmSyncCancelled) {

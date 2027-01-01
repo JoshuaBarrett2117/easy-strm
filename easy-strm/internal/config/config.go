@@ -28,17 +28,22 @@ type Config struct {
 		User     string `yaml:"user"`
 		Password string `yaml:"password"`
 	} `yaml:"postgresql"`
-	Redis struct {
-		Host     string `yaml:"host"`
-		Port     int    `yaml:"port"`
-		Password string `yaml:"password"`
-	} `yaml:"redis"`
-	Log struct {
+	Redis RedisConfig `yaml:"redis"`
+	Log   struct {
 		OutputType string `yaml:"output_type"` // console or file
 		LogLevel   string `yaml:"log_level"`   // 日志级别：DEBUG, INFO, WARN, ERROR
 		LogDir     string `yaml:"log_dir"`     // 日志目录
 		KeepDays   int    `yaml:"keep_days"`   // 日志保留天数
 	} `yaml:"log"`
+}
+
+// RedisConfig Redis 连接参数。DB 为库号（默认 0），PoolSize 为连接池上限（0 表示用 go-redis 默认值）。
+type RedisConfig struct {
+	Host     string `yaml:"host"`
+	Port     int    `yaml:"port"`
+	Password string `yaml:"password"`
+	DB       int    `yaml:"db"`
+	PoolSize int    `yaml:"pool_size"`
 }
 
 var globalConfig *Config
@@ -56,11 +61,6 @@ func Load() *Config {
 			Port     int    `yaml:"port"`
 			Database string `yaml:"database"`
 			User     string `yaml:"user"`
-			Password string `yaml:"password"`
-		}{},
-		Redis: struct {
-			Host     string `yaml:"host"`
-			Port     int    `yaml:"port"`
 			Password string `yaml:"password"`
 		}{},
 		Log: struct {
@@ -128,6 +128,12 @@ func Load() *Config {
 	}
 	if redisPassword := os.Getenv("REDIS_PASSWORD"); redisPassword != "" {
 		config.Redis.Password = redisPassword
+	}
+	if redisDB := os.Getenv("REDIS_DB"); redisDB != "" {
+		config.Redis.DB = parseInt(redisDB)
+	}
+	if redisPoolSize := os.Getenv("REDIS_POOL_SIZE"); redisPoolSize != "" {
+		config.Redis.PoolSize = parseInt(redisPoolSize)
 	}
 	if logOutputType := os.Getenv("LOG_OUTPUT_TYPE"); logOutputType != "" {
 		config.Log.OutputType = logOutputType

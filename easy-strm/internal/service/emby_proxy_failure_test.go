@@ -395,6 +395,9 @@ func TestEmbyProxyTransportErrorDoesNotLeakURL(t *testing.T) {
 
 func TestEmbyProxyCanceledMetadataRequestDoesNotFallback(t *testing.T) {
 	output := captureEmbyProxyLog(t)
+	// 客户端已断开的取消记 DEBUG（不是故障），打开 DEBUG 才能看到这条日志。
+	logger.SetLevel(logger.DEBUG)
+	t.Cleanup(func() { logger.SetLevel(logger.INFO) })
 	var calls atomic.Int32
 	remote := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls.Add(1) }))
 	defer remote.Close()
@@ -404,7 +407,7 @@ func TestEmbyProxyCanceledMetadataRequestDoesNotFallback(t *testing.T) {
 	request := httptest.NewRequest("GET", "/Videos/42/stream", nil).WithContext(ctx)
 	response := httptest.NewRecorder()
 	h.ServeHTTP(response, request)
-	if response.Code != 502 || calls.Load() != 0 || !strings.Contains(output.String(), "请求已取消") {
+	if response.Code != 502 || calls.Load() != 0 || !strings.Contains(output.String(), "请求已取消") || !strings.Contains(output.String(), `"level":"DEBUG"`) {
 		t.Fatalf("取消请求错误回源: code=%d calls=%d logs=%s", response.Code, calls.Load(), output.String())
 	}
 }

@@ -7,12 +7,15 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"syscall"
 	"testing"
 
 	"easy-strm/internal/domain"
+	"easy-strm/internal/pkg/logger"
 )
 
 func TestEmbyProxyFailureDetailReasonAndRedaction(t *testing.T) {
@@ -60,5 +63,44 @@ func TestEmbyProxyFailureDetailReasonAndRedaction(t *testing.T) {
 	}
 	if detail := embyProxyErrorDetail(nil); detail != "" {
 		t.Errorf("无错误时 detail=%q", detail)
+	}
+}
+
+// 客户端主动断开（请求上下文已结束 + 取消/断管/连接重置）记 DEBUG；请求仍在时的同类错误保持 ERROR。
+func TestEmbyProxyClientGoneLoggedAtDebug(t *testing.T) {
+	gone := func() *http.Request {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		return httptest.NewRequest("GET", "/emby/Items/1/Images/Primary", nil).WithContext(ctx)
+	}
+	live := func() *http.Request { return httptest.NewRequest("GET", "/emby/Items/1/Images/Primary", nil) }
+	for _, test := range []struct {
+		name  string
+		req   *http.Request
+		err   error
+		level string
+	}{
+		{"client_canceled", gone(), fmt.Errorf("read: %w", context.Canceled), "DEBUG"},
+		{"client_broken_pipe", gone(), &net.OpError{Op: "write", Net: "tcp", Err: syscall.EPIPE}, "DEBUG"},
+		{"client_reset", gone(), &net.OpError{Op: "write", Net: "tcp", Err: syscall.ECONNRESET}, "DEBUG"},
+		{"live_canceled", live(), context.Canceled, "ERROR"},
+		{"gone_but_refused", gone(), errors.New("connection refused"), "ERROR"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			output := captureEmbyProxyLog(t)
+			logger.SetLevel(logger.DEBUG)
+			t.Cleanup(func() { logger.SetLevel(logger.INFO) })
+			failure := newEmbyProxyFailure("proxy", "connection_failed", "Emby 反代上游不可用", 0, test.err)
+			logEmbyProxyFailure(&domain.EmbyServer{ID: 1}, test.req, failure)
+			var record struct {
+				Level string `json:"level"`
+			}
+			if err := json.Unmarshal([]byte(output.String()), &record); err != nil {
+				t.Fatalf("日志不是有效 JSON: %v (%q)", err, output.String())
+			}
+			if record.Level != test.level {
+				t.Fatalf("级别 %s，期望 %s", record.Level, test.level)
+			}
+		})
 	}
 }
