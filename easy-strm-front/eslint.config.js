@@ -37,7 +37,7 @@ export default [
   },
   {
     // 构建配置、Node 端测试与 E2E 脚本运行在 Node 环境
-    files: ['vite.config.js', 'eslint.config.js', 'vitest.config.js', 'tests/**/*.{js,mjs}'],
+    files: ['vite.config.js', 'eslint.config.js', 'vitest.config.js', 'vite-plugins/**/*.js', 'tests/**/*.{js,mjs}'],
     languageOptions: {
       globals: {
         ...globals.node

@@ -48,7 +48,7 @@ export const renderIcon = (icon) => () => h(NIcon, { component: icon })
  * @param {import('vue').Ref<boolean>} ctx.isMobile
  * @param {(event: string, row: object) => void} ctx.emit 行操作：identify / rename / single-organize / scrape / delete-file
  */
-export function createFileBrowserColumns({ isCloud115, isMobile, emit }) {
+export function createFileBrowserColumns({ isCloud115, isMobile, emit, openDirectory }) {
 
   const renderRowIcon = (row) => {
     if (row.is_dir) {
@@ -139,15 +139,23 @@ export function createFileBrowserColumns({ isCloud115, isMobile, emit }) {
       title: '文件名',
       key: 'name',
       minWidth: 300,
-      render: (row) => h('div', {
-        class: [
-          'flex items-center gap-2',
-          row.is_dir ? 'cursor-pointer font-medium text-slate-800 dark:text-white' : ''
-        ]
-      }, [
-        renderRowIcon(row),
-        h('span', { class: 'break-all' }, row.name)
-      ])
+      // 目录名单击即可进入（双击整行同样有效），窄屏上不用双击
+      render: (row) => (row.is_dir && openDirectory
+        ? h('button', {
+          type: 'button',
+          class: 'flex items-center gap-2 text-left font-medium text-slate-800 hover:text-cyan-600 dark:text-white dark:hover:text-cyan-300',
+          title: '进入目录',
+          onClick: (event) => { event.stopPropagation(); openDirectory(row) }
+        }, [renderRowIcon(row), h('span', { class: 'break-all' }, row.name)])
+        : h('div', {
+          class: [
+            'flex items-center gap-2',
+            row.is_dir ? 'cursor-pointer font-medium text-slate-800 dark:text-white' : ''
+          ]
+        }, [
+          renderRowIcon(row),
+          h('span', { class: 'break-all' }, row.name)
+        ]))
     },
     {
       title: '大小',

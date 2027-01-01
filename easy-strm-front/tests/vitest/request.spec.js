@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { messageError } = vi.hoisted(() => ({ messageError: vi.fn() }))
-vi.mock('../../src/utils/ui/feedback', () => ({ message: { error: messageError, success: vi.fn() } }))
+vi.mock('../../src/utils/ui/feedback', () => ({ message: { error: messageError, success: vi.fn() }, notifyRequestError: messageError }))
 
 const { api, request } = await import('../../src/utils/api/request')
 

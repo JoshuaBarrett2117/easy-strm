@@ -4,10 +4,9 @@
 -->
 <template>
   <div class="space-y-4">
-    <section class="surface-card rounded-2xl px-4 pt-4 lg:px-5">
-      <h2 class="text-lg font-extrabold text-slate-800 dark:text-white">识别与命名</h2>
-      <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">整理链路如何识别媒体（规则、数据源、AI 辅助）以及识别后如何命名与归类。</p>
-      <n-tabs class="mt-2" type="line" :value="current" data-testid="recognition-tabs" @update:value="select">
+    <!-- 页面标题与说明由顶栏显示，这里只保留标签栏 -->
+    <section class="surface-card rounded-2xl px-4 pt-2 lg:px-5">
+      <n-tabs type="line" :value="current" data-testid="recognition-tabs" @update:value="select">
         <n-tab v-for="tab in tabs" :key="tab.name" :name="tab.name">
           <span :data-testid="`recognition-tab-${tab.name}`">{{ tab.label }}<span v-if="tab.name === current && dirty" class="ml-1 text-amber-500" title="有未保存的修改">●</span></span>
         </n-tab>
@@ -25,16 +24,18 @@
 import { computed } from 'vue'
 import { NTab, NTabs } from 'naive-ui'
 import PageCard from '../../components/common/PageCard.vue'
-import CategoryStrategy from './CategoryStrategy.vue'
-import FilenameRecognition from './FilenameRecognition.vue'
-import AIRecognition from './AIRecognition.vue'
-import TmdbSection from '../../components/settings/sections/TmdbSection.vue'
-import MetaTubeSection from '../../components/settings/sections/MetaTubeSection.vue'
-import NamingSection from '../../components/settings/sections/NamingSection.vue'
+import { lazyComponent } from '../../utils/ui/lazyComponent'
 import { useQuerySection } from '../../composables/useQuerySection'
 import { RECOGNITION_TABS, resolveRecognitionTab } from '../../utils/settingsNav'
 
 const tabs = RECOGNITION_TABS
+// 各标签切到时才加载
+const CategoryStrategy = lazyComponent(() => import('./CategoryStrategy.vue'))
+const FilenameRecognition = lazyComponent(() => import('./FilenameRecognition.vue'))
+const AIRecognition = lazyComponent(() => import('./AIRecognition.vue'))
+const TmdbSection = lazyComponent(() => import('../../components/settings/sections/TmdbSection.vue'))
+const MetaTubeSection = lazyComponent(() => import('../../components/settings/sections/MetaTubeSection.vue'))
+const NamingSection = lazyComponent(() => import('../../components/settings/sections/NamingSection.vue'))
 const components = {
   rules: CategoryStrategy,
   test: FilenameRecognition,

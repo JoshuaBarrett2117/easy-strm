@@ -79,7 +79,7 @@ async function main() {
     await row.waitFor({ timeout: 15000 });
     await row.getByRole("button", { name: "浏览" }).click();
 
-    const browserDialog = page.getByRole("dialog").filter({ hasText: "文件浏览" });
+    const browserDialog = page.getByTestId("file-browser");
     await browserDialog.waitFor({ timeout: 15000 });
 
     const fileRow = browserDialog.getByRole("row").filter({ hasText: "Movie.Manual.2024.1080p.mkv" });

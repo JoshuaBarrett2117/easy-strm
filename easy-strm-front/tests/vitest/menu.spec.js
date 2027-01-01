@@ -17,7 +17,7 @@ describe('侧栏菜单', () => {
 
   it('系统日志在“系统”组；所有业务路由（不含旧路径重定向）都有菜单项', () => {
     expect(sectionTitleFor('/dashboard/system-logs')).toBe('系统')
-    const children = routes.find(route => route.path === '/dashboard').children.filter(child => !child.redirect).map(child => `/dashboard/${child.path}`)
+    const children = routes.find(route => route.path === '/dashboard').children.filter(child => !child.redirect && !child.path.includes(':pathMatch')).map(child => `/dashboard/${child.path}`)
     expect([...new Set(items.map(item => item.path.split('?')[0]))].sort()).toEqual(children.sort())
   })
 

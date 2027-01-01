@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { message } from '../ui/feedback'
+import { message, notifyRequestError } from '../ui/feedback'
 import { createActionTrace } from '../ui/action-trace'
 
 export const api = axios.create({
@@ -83,11 +83,7 @@ api.interceptors.response.use(
       return Promise.reject(error)
     }
 
-    if (error.response) {
-      message.error(getResponseErrorMessage(error))
-    } else {
-      message.error('网络错误，请稍后重试')
-    }
+    notifyRequestError(error.response ? getResponseErrorMessage(error) : '网络错误，请稍后重试')
 
     return Promise.reject(error)
   }

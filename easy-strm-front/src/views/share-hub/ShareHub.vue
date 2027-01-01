@@ -5,15 +5,9 @@
 -->
 <template>
   <div class="share-hub space-y-4">
-    <section class="surface-card rounded-2xl p-4 lg:p-5">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 class="text-lg font-extrabold text-slate-800 dark:text-white">分享库</h2>
-          <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">导入 115 分享 → 识别媒体 → 核对失败项 → 浏览资源库 → 管理 STRM 播放来源。</p>
-        </div>
-        <n-button size="small" quaternary :loading="summaryLoading" @click="loadSummary">刷新待处理数</n-button>
-      </div>
-      <n-tabs class="mt-3" type="line" :value="activeTab" data-testid="share-hub-tabs" @update:value="switchTab">
+    <!-- 页面标题与说明由顶栏显示，这里只保留流程标签栏 -->
+    <section class="surface-card flex flex-wrap items-end gap-2 rounded-2xl px-4 pt-2 lg:px-5">
+      <n-tabs class="min-w-0 flex-1" type="line" :value="activeTab" data-testid="share-hub-tabs" @update:value="switchTab">
         <n-tab v-for="(tab, index) in tabs" :key="tab.name" :name="tab.name">
           <span class="inline-flex items-center gap-1.5" :data-testid="`share-hub-tab-${tab.name}`">
             <span class="text-[11px] text-slate-400">{{ index + 1 }}</span>
@@ -22,6 +16,7 @@
           </span>
         </n-tab>
       </n-tabs>
+      <n-button class="mb-2" size="small" quaternary :loading="summaryLoading" @click="loadSummary">刷新待处理数</n-button>
     </section>
 
     <component

@@ -7,17 +7,21 @@
     class="h-full"
   >
     <n-dialog-provider>
-      <n-message-provider>
-        <router-view />
-      </n-message-provider>
+      <router-view />
     </n-dialog-provider>
   </n-config-provider>
 </template>
 
 <script setup>
-import { NConfigProvider, NDialogProvider, NMessageProvider, darkTheme, zhCN, dateZhCN } from 'naive-ui'
+import { provide } from 'vue'
+import { NConfigProvider, NDialogProvider, zhCN, dateZhCN } from 'naive-ui'
+import { messageApiInjectionKey } from 'naive-ui/es/message/src/context.mjs'
+import { message } from './utils/ui/feedback'
+import { darkTheme } from './themeDark'
 import { useTheme } from './composables/useTheme'
 import { themeOverridesDark, themeOverridesLight } from './theme'
 
 const { isDark } = useTheme()
+// 组件里的 useMessage() 与拦截器共用同一个离散消息容器：提示堆叠在一处，重复错误统一去重。
+provide(messageApiInjectionKey, message)
 </script>
