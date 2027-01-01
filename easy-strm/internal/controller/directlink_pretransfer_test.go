@@ -114,3 +114,37 @@ func TestNextSourceFileSkipsNonVideoAndLast(t *testing.T) {
 		t.Fatal("join root")
 	}
 }
+
+func TestDirectLinkPlainAccountPrewarmsNextLink(t *testing.T) {
+	f := newTransferFixture(t)
+	f.controller.SetGetCloud115ByID(func(id int) (*Cloud115AccountBrief, error) {
+		return &Cloud115AccountBrief{ID: id, Cookie: "big"}, nil
+	})
+	f.controller.SetListSourceDir(func(string, int, string) ([]*driver.File, error) { return seasonFiles(), nil })
+	var picks []string
+	var mu = make(chan struct{}, 1)
+	mu <- struct{}{}
+	f.controller.SetCachedDirectLink(func(_ context.Context, id int, _ string, pick, ua string) (string, error) {
+		<-mu
+		picks = append(picks, pick)
+		mu <- struct{}{}
+		return "https://cdn.example/" + pick, nil
+	})
+	done := make(chan string, 2)
+	f.controller.preTransferHook = func(path string, err error) { done <- path }
+	if response := f.get(context.Background()); response.Header().Get("Location") != "https://cdn.example/src-pick" {
+		t.Fatalf("location %q", response.Header().Get("Location"))
+	}
+	select {
+	case path := <-done:
+		if path != "/a/b.mkv" {
+			t.Fatalf("path %q", path)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("next link not prewarmed")
+	}
+	<-mu
+	if len(picks) != 2 || picks[1] != "pick-b" || f.transfers.Load() != 0 {
+		t.Fatalf("picks=%v transfers=%d", picks, f.transfers.Load())
+	}
+}
