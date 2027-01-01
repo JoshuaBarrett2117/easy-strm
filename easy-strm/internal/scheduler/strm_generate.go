@@ -50,7 +50,16 @@ func (s *Scheduler) collectCloud115StrmFiles(strmConfig *store.StrmConfig, accou
 	exportId := exportResp.Data.ExportID.String()
 	pkglogger.Info("%sDirectory tree export triggered, export_id: %s", logPrefix, exportId)
 
-	var pickCode string
+	var pickCode, treeFileID string
+	// 本次导出的目录树文件下载解析后立即删除（成功或失败都删），不在网盘目录里留存。
+	defer func() {
+		if treeFileID == "" {
+			return
+		}
+		if err := client.DeleteFiles115([]string{treeFileID}, account.ID, account.Cookie); err != nil {
+			pkglogger.Warn("%s删除目录树文件失败: %v", logPrefix, err)
+		}
+	}()
 	for i := 0; i < 60; i++ {
 		// 等待目录树导出时也检查取消标记
 		if s.tasks.IsCancelled(taskID) {
@@ -67,7 +76,7 @@ func (s *Scheduler) collectCloud115StrmFiles(strmConfig *store.StrmConfig, accou
 			continue
 		}
 		if data.Status == 2 && data.PickCode != "" {
-			pickCode = data.PickCode
+			pickCode, treeFileID = data.PickCode, data.FileID
 			break
 		} else if data.Status == 3 || data.Status == -1 {
 			return nil, fmt.Errorf("目录树导出失败，状态: %d", data.Status)
