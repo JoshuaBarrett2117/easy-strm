@@ -33,6 +33,7 @@ type ExportDirResponse struct {
 
 func (c *Client) ExportDirectoryTree115(fileIds string, target string, cookie string) (*ExportDirResponse, error) {
 	pkglogger.Debug("Exporting directory tree with file_ids: %s, target: %s", fileIds, target)
+	rememberDirTreeTarget(target, cookie)
 
 	apiURL := "https://webapi.115.com/files/export_dir"
 	params := url.Values{}

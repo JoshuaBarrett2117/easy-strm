@@ -26,6 +26,8 @@ type Scheduler struct {
 	// 整理后自动生成与索引回填的进程内状态（防抖、单飞），首次使用时创建。
 	postOnce sync.Once
 	post     *postOrganizeState
+	// dirTreeStop 目录树文件定期清理的停止信号。
+	dirTreeStop chan struct{}
 }
 
 // New 创建调度器并注册内置处理器；此时不启动调度，也不读取任务。
@@ -197,10 +199,17 @@ func newBehaviorSyncService() *service.BehaviorSyncService {
 }
 
 // LoadTasksFromDB 统一装载任务并启动调度（须在全部处理器注册后调用）。
-func (s *Scheduler) LoadTasksFromDB() error { return s.cron.LoadTasksFromDB() }
+func (s *Scheduler) LoadTasksFromDB() error {
+	s.startDirTreeCleanup()
+	return s.cron.LoadTasksFromDB()
+}
 
 // Stop 停止调度。
 func (s *Scheduler) Stop() {
+	if s != nil && s.dirTreeStop != nil {
+		close(s.dirTreeStop)
+		s.dirTreeStop = nil
+	}
 	if s != nil && s.cron != nil {
 		s.cron.Stop()
 	}
