@@ -169,3 +169,26 @@ func (d *ShareRecordDAO) GetStrmSource(ctx context.Context, id int) (domain.Shar
 	}
 	return rows[0], nil
 }
+
+// NextStrmEntryCandidates 按同一分享码、同一目录、文件路径排序，取当前文件之后的若干播放映射（下一集预热用）。
+func (store *ShareRecordDAO) NextStrmEntryCandidates(ctx context.Context, shareCode, dir, current string, limit int) ([]domain.ShareStrmEntry, error) {
+	rows, err := store.db.QueryContext(ctx, `SELECT payload FROM t_share_strm
+		WHERE payload->>'share_code'=$1 AND starts_with(payload->>'file_path', $2) AND payload->>'file_path' > $3
+		ORDER BY payload->>'file_path' LIMIT $4`, shareCode, dir, current, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var entries []domain.ShareStrmEntry
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		var entry domain.ShareStrmEntry
+		if json.Unmarshal(raw, &entry) == nil {
+			entries = append(entries, entry)
+		}
+	}
+	return entries, rows.Err()
+}

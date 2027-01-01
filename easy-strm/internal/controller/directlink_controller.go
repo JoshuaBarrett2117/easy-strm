@@ -260,6 +260,9 @@ func (c *DirectLinkController) GetDirectLink(ctx *gin.Context) {
 
 	// 没有配置转存，直接获取直链
 	c.getDirectLinkAndRedirect(ctx, cloud115.ID, cloud115.Cookie, pickcode, clientUA)
+	if ctx.Writer.Status() == http.StatusFound {
+		c.prewarmNextLink(cloud115, decodedPath, clientUA)
+	}
 }
 
 // transferPickCodeTTL 秒传结果缓存时长。文件已在大号里，不会过期；失效时取链失败会清缓存重做。
@@ -592,16 +595,49 @@ func nextSourceFile(files []*driver.File, current string) *driver.File {
 	return next
 }
 
-// preTransferNext 小号某集开播后，后台把同目录下一集也秒传到大号，点下一集时直接命中缓存。
-func (c *DirectLinkController) preTransferNext(source, target *Cloud115AccountBrief, decodedPath string) {
-	if c.listSourceDir == nil || decodedPath == "" {
-		return
-	}
-	guardKey := fmt.Sprintf("%d\x00%s", source.ID, decodedPath)
+// claimNextPrepare 同一集触发下一集准备后，一段时间内不再重复触发（播放器重连会反复请求）。
+func (c *DirectLinkController) claimNextPrepare(sourceID int, decodedPath string) bool {
+	guardKey := fmt.Sprintf("%d\x00%s", sourceID, decodedPath)
 	if value, ok := c.preTransfers.Load(guardKey); ok && time.Now().Before(value.(time.Time)) {
-		return
+		return false
 	}
 	c.preTransfers.Store(guardKey, time.Now().Add(preTransferGuardTTL))
+	return true
+}
+
+// prewarmNextLink 主号 115 文件 STRM 某集开播后，后台把同目录下一集的直链取好放进共用直链缓存，
+// 与小号的下一集预秒传对应。直链按 账号+pickcode+UA 缓存，文件或 pickcode 变化自然不命中。
+func (c *DirectLinkController) prewarmNextLink(source *Cloud115AccountBrief, decodedPath, clientUA string) {
+	if c.listSourceDir == nil || decodedPath == "" || !c.claimNextPrepare(source.ID, decodedPath) {
+		return
+	}
+	go func() {
+		dir, name := splitSourcePath(decodedPath)
+		next := nextSourceFile(c.sourceDirFiles(source, dir, false), name)
+		if next == nil {
+			return
+		}
+		nextPath := joinSourcePath(dir, next.Name)
+		started := time.Now()
+		ctx, cancel := context.WithTimeout(context.Background(), transferFlightTimeout)
+		defer cancel()
+		_, err := c.fetchDirectLink(ctx, source.ID, source.Cookie, next.PickCode, clientUA)
+		if err != nil {
+			logger.Warnf("DirectLinkController[GetDirectLink] 下一集直链预热失败: %v", err)
+		} else {
+			logger.WithContext(context.Background(), "directlink").Log(logger.INFO, "下一集直链预热完成", logger.Fields{"event": "prewarm", "source": "strm_next", "duration_ms": time.Since(started).Milliseconds()}, nil)
+		}
+		if c.preTransferHook != nil {
+			c.preTransferHook(nextPath, err)
+		}
+	}()
+}
+
+// preTransferNext 小号某集开播后，后台把同目录下一集也秒传到大号，点下一集时直接命中缓存。
+func (c *DirectLinkController) preTransferNext(source, target *Cloud115AccountBrief, decodedPath string) {
+	if c.listSourceDir == nil || decodedPath == "" || !c.claimNextPrepare(source.ID, decodedPath) {
+		return
+	}
 	go func() {
 		dir, name := splitSourcePath(decodedPath)
 		next := nextSourceFile(c.sourceDirFiles(source, dir, false), name)

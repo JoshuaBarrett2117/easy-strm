@@ -59,6 +59,7 @@ type ShareStrmService struct {
 	strm115ServerURL   func() string
 	coordOnce          sync.Once
 	coordinator        *ShareOperationCoordinator
+	nextPrewarm        *shareNextPrewarm
 }
 
 // SetStrm115ServerURL 注入应用 ServerURL，目录直链不使用分享导出的 BaseURL。

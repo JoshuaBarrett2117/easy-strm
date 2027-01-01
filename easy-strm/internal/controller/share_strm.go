@@ -189,6 +189,11 @@ func (c *ShareStrmController) Playback(x *gin.Context) {
 	if c.recordPlayback != nil && x.Writer.Status() == http.StatusFound && !sharePlaybackPrewarm(x) {
 		c.recordPlayback(id.String(), link, x.ClientIP(), x.Request.Method)
 	}
+	if x.Writer.Status() == http.StatusFound && !sharePlaybackPrewarm(x) {
+		if next, ok := c.s.(interface{ PrewarmNext(string, string) }); ok {
+			next.PrewarmNext(id.String(), x.Request.UserAgent())
+		}
+	}
 }
 
 // sharePlaybackPrewarm 识别 Emby 代理在本机发起的预热请求：照常取链写缓存，但不算一次播放。
