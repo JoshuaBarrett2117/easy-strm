@@ -75,8 +75,69 @@ jobs:
       - name: Vet
         run: go vet ./...
 
-      - name: Test
-        run: go test ./...
+      # 集成测试（internal/pkg/pgtest、dbmigrate、dao 等）按测试各自 initdb 隔离实例（unix socket），
+      # 需要本机 PostgreSQL 17 二进制，而不是一个共享的 postgres 服务容器。
+      - name: Install PostgreSQL 17
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-17
+          /usr/lib/postgresql/17/bin/postgres --version
+
+      - name: Test (with PostgreSQL integration)
+        env:
+          ESTRM_MIGRATE_PG_BIN: /usr/lib/postgresql/17/bin
+        run: |
+          export TMPDIR="$RUNNER_TEMP"
+          go test -timeout 45m ./...
+
+  backend-race:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: easy-strm
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: easy-strm/go.mod
+          cache-dependency-path: easy-strm/go.sum
+
+      - name: Test with race detector
+        run: go test -race -timeout 45m ./...
+
+  backend-lint:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: easy-strm/go.mod
+          cache-dependency-path: easy-strm/go.sum
+
+      # 只报告本次改动引入的问题（only-new-issues），不被历史遗留问题阻塞；用当前 Go 编译 golangci-lint。
+      - name: golangci-lint (new issues only)
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: latest
+          install-mode: goinstall
+          working-directory: easy-strm
+          only-new-issues: true
+          args: --timeout=10m
 
   build:
     runs-on: ubuntu-latest

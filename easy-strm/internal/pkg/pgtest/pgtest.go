@@ -21,7 +21,13 @@ import (
 )
 
 // Start 启动一个全新的数据库并迁移到最新版本；测试结束自动停止并删除数据目录。
-func Start(t *testing.T) *sql.DB {
+func Start(t testing.TB) *sql.DB {
+	database, _ := StartDSN(t)
+	return database
+}
+
+// StartDSN 同 Start，额外返回连接串（供测试另开计数连接池等）。
+func StartDSN(t testing.TB) (*sql.DB, string) {
 	t.Helper()
 	bin := os.Getenv("ESTRM_MIGRATE_PG_BIN")
 	if bin == "" {
@@ -51,7 +57,8 @@ func Start(t *testing.T) *sql.DB {
 		_ = server.Wait()
 		_ = logFile.Close()
 	})
-	database, err := sql.Open("postgres", fmt.Sprintf("host=%s port=55450 user=pgtest dbname=postgres sslmode=disable", root))
+	dsn := fmt.Sprintf("host=%s port=55450 user=pgtest dbname=postgres sslmode=disable", root)
+	database, err := sql.Open("postgres", dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,5 +73,5 @@ func Start(t *testing.T) *sql.DB {
 	if err := dbmigrate.Up(context.Background(), database); err != nil {
 		t.Fatal(err)
 	}
-	return database
+	return database, dsn
 }

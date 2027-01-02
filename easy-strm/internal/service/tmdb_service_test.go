@@ -182,8 +182,8 @@ func TestSettersAndHelpers(t *testing.T) {
 	if svc.GetLanguage() != "en" {
 		t.Fatalf("unexpected language: %s", svc.GetLanguage())
 	}
-	if svc.httpClient != customHTTPClient {
-		t.Fatal("TMDB 服务应使用注入的 HTTP 客户端")
+	if limited, ok := svc.httpClient.Transport.(*tmdbLimitedTransport); !ok || limited.base != http.DefaultTransport {
+		t.Fatal("TMDB 服务应使用注入的 HTTP 客户端并挂上全局限速")
 	}
 	if svc.buildCacheKey("Inception.2010.mkv", "movie") != "inception.2010.mkv" {
 		t.Fatalf("cache key should be lowercased")

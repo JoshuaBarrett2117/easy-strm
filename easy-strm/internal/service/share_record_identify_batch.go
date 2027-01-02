@@ -159,7 +159,7 @@ func (s *ShareRecordService) prepareIdentifyRecords(ctx context.Context, taskID 
 	for _, record := range records {
 		contextIDs = append(contextIDs, record.ID)
 	}
-	_ = s.tasks.UpdateMetadataContext(ctx, taskID, map[string]interface{}{"record_ids": contextIDs})
+	_ = s.tasks.MergeMetadataContext(ctx, taskID, map[string]interface{}{"record_ids": contextIDs})
 	evidence, err := s.dao.ListIdentifyContext(ctx, contextIDs)
 	if err != nil {
 		return nil, err
@@ -243,8 +243,12 @@ type batchIdentifyProgress struct {
 	identifiedFileIDs        []int
 	failedItems              []map[string]interface{}
 	// sticky 是任务元数据中需要跨写入保留的键（UpdateMetadata 整体覆盖元数据）。
-	sticky map[string]interface{}
+	sticky    map[string]interface{}
+	lastFlush time.Time
 }
+
+// shareIdentifyProgressInterval 批量识别进度写入任务中心的最小间隔。
+const shareIdentifyProgressInterval = time.Second
 
 func (p *batchIdentifyProgress) start(ctx context.Context, masked int) {
 	p.sticky = map[string]interface{}{}
@@ -280,6 +284,11 @@ func (p *batchIdentifyProgress) record(ctx context.Context, outcome shareIdentif
 		p.success++
 		p.identifiedFileIDs = append(p.identifiedFileIDs, outcome.media.ID)
 	}
+	// 进度按时间节流：每秒最多写一次（最后一个文件总会写），避免每个文件两次任务读改写。
+	if p.processed < p.total && time.Since(p.lastFlush) < shareIdentifyProgressInterval {
+		return
+	}
+	p.lastFlush = time.Now()
 	_ = p.tasks.UpdateProgressContext(ctx, p.taskID, p.total, p.processed, p.success, p.failed)
 	_ = p.tasks.UpdateMetadataContext(ctx, p.taskID, p.baseMetadata("识别媒体", outcome.media.FileName, map[string]interface{}{
 		"retry_failed": p.retry, "worker_count": workers,

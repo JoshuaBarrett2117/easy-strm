@@ -52,6 +52,16 @@ type strmPaginationProgressHook struct {
 	snapshots []map[string]interface{}
 }
 
+func (hook *strmPaginationProgressHook) BeforeProcessPipeline(ctx context.Context, commands []redis.Cmder) (context.Context, error) {
+	for _, command := range commands {
+		var err error
+		if ctx, err = hook.BeforeProcess(ctx, command); err != nil {
+			return ctx, err
+		}
+	}
+	return ctx, nil
+}
+
 func (hook *strmPaginationProgressHook) BeforeProcess(ctx context.Context, command redis.Cmder) (context.Context, error) {
 	if command.Name() != "set" || len(command.Args()) < 3 {
 		return ctx, nil

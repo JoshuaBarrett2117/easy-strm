@@ -135,6 +135,15 @@ func (s *TaskService) UpdateMetadataContext(ctx context.Context, taskID string, 
 	return nil
 }
 
+// MergeMetadataContext 原子合并任务元数据（只覆盖 patch 中的键），并发写入者互不冲掉对方的键。
+func (s *TaskService) MergeMetadataContext(ctx context.Context, taskID string, patch map[string]interface{}) error {
+	if err := s.taskRedisDAO.WithContext(ctx).MergeMetadata(taskID, patch); err != nil {
+		logger.WithContext(logger.WithTaskID(ctx, taskID), "task").Log(logger.ERROR, "合并任务元数据失败", nil, err)
+		return fmt.Errorf("合并任务元数据失败: %v", err)
+	}
+	return nil
+}
+
 // Delete 删除任务
 func (s *TaskService) Delete(taskID string) error {
 	if _, guarded := s.cancelGuards.Load(taskID); guarded {

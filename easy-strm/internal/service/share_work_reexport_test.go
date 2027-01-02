@@ -312,10 +312,22 @@ func (hook *workReexportTerminalHook) AfterProcess(ctx context.Context, command 
 	return nil
 }
 
-func (hook *workReexportTerminalHook) BeforeProcessPipeline(ctx context.Context, _ []redis.Cmder) (context.Context, error) {
+func (hook *workReexportTerminalHook) BeforeProcessPipeline(ctx context.Context, commands []redis.Cmder) (context.Context, error) {
+	// 任务状态写入走 WATCH/MULTI 事务管道，逐条交给单命令钩子判断。
+	for _, command := range commands {
+		var err error
+		if ctx, err = hook.BeforeProcess(ctx, command); err != nil {
+			return ctx, err
+		}
+	}
 	return ctx, nil
 }
-func (hook *workReexportTerminalHook) AfterProcessPipeline(context.Context, []redis.Cmder) error {
+func (hook *workReexportTerminalHook) AfterProcessPipeline(ctx context.Context, commands []redis.Cmder) error {
+	for _, command := range commands {
+		if err := hook.AfterProcess(ctx, command); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

@@ -53,9 +53,9 @@ func NewTmdbService(apiKey string, cacheDAO *dao.TmdbCacheDAO) *TmdbService {
 		imageBaseURL: "https://image.tmdb.org/t/p/w500",
 		language:     "zh-CN",
 		cacheDAO:     cacheDAO,
-		httpClient: &http.Client{
+		httpClient: withTmdbLimiter(&http.Client{
 			Timeout: 10 * time.Second,
-		},
+		}),
 	}
 }
 
@@ -103,7 +103,7 @@ func (s *TmdbService) SetLanguage(language string) {
 // 传入 nil 时保留当前客户端，避免运行期意外切回无超时的默认客户端。
 func (s *TmdbService) SetHTTPClient(httpClient *http.Client) {
 	if httpClient != nil {
-		s.httpClient = httpClient
+		s.httpClient = withTmdbLimiter(httpClient)
 	}
 }
 

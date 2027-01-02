@@ -49,6 +49,7 @@ func SetupProtectedRoutes(r *gin.Engine, deps Deps) *service.EmbyProxyService {
 		tmdbAPIKey = apiKeyConfig.ConfigVal
 	}
 	tmdbService := service.NewTmdbService(tmdbAPIKey, tmdbCacheDAO)
+	service.SetTmdbRateLimit(config.Get().TMDB.RateLimit)
 	tmdbService.SetHTTPClient(netproxy.NewHTTPClient(10 * time.Second))
 	metatubeURL, metatubeToken := "", ""
 	if cfg, err := store.GetSystemConfigByKey("metatube_url"); err == nil && cfg != nil {

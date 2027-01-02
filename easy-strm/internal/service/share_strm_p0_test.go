@@ -555,11 +555,23 @@ func (hook *p0PersistFailureHook) AfterProcess(_ context.Context, command redis.
 	return nil
 }
 
-func (hook *p0PersistFailureHook) BeforeProcessPipeline(ctx context.Context, _ []redis.Cmder) (context.Context, error) {
+func (hook *p0PersistFailureHook) BeforeProcessPipeline(ctx context.Context, commands []redis.Cmder) (context.Context, error) {
+	// 任务状态写入走 WATCH/MULTI 事务管道，逐条交给单命令钩子判断。
+	for _, command := range commands {
+		var err error
+		if ctx, err = hook.BeforeProcess(ctx, command); err != nil {
+			return ctx, err
+		}
+	}
 	return ctx, nil
 }
 
-func (hook *p0PersistFailureHook) AfterProcessPipeline(context.Context, []redis.Cmder) error {
+func (hook *p0PersistFailureHook) AfterProcessPipeline(ctx context.Context, commands []redis.Cmder) error {
+	for _, command := range commands {
+		if err := hook.AfterProcess(ctx, command); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

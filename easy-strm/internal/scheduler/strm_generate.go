@@ -126,10 +126,29 @@ func queueStrmSubtitles(strmConfig *store.StrmConfig, source string) func(servic
 	}
 }
 
-func recordStrmFile(configID int) func(service.Cloud115StrmFile, string) error {
-	return func(file service.Cloud115StrmFile, localPath string) error {
-		_, err := store.UpsertStrmFile(configID, file.Name, file.Key, file.PickCode, file.Sha1, file.Size, localPath)
-		return err
+// recordStrmFiles 按批登记 t_strm_file（每批一次 PG 往返）。
+func recordStrmFiles(configID int) func([]service.Cloud115StrmFile, []string) error {
+	return func(files []service.Cloud115StrmFile, localPaths []string) error {
+		rows := make([]store.StrmFileUpsert, len(files))
+		for i, file := range files {
+			rows[i] = store.StrmFileUpsert{FileName: file.Name, FilePath: file.Key, PickCode: file.PickCode, Sha1: file.Sha1, FileSize: file.Size, LocalStrmPath: localPaths[i]}
+		}
+		return store.UpsertStrmFiles(configID, rows)
+	}
+}
+
+// throttledCancelled 把取消检查（每次一个 Redis GET）缓存 1 秒；取消最多晚 1 秒生效。
+func throttledCancelled(check func() bool) func() bool {
+	var last time.Time
+	var value bool
+	return func() bool {
+		if value {
+			return true
+		}
+		if now := time.Now(); now.Sub(last) >= time.Second {
+			last, value = now, check()
+		}
+		return value
 	}
 }
 
@@ -163,9 +182,9 @@ func (s *Scheduler) RunIncrementalSync(strmConfig *store.StrmConfig, account *st
 	}
 	synced, err := service.SyncCloud115Strm(context.Background(), output, service.Cloud115StrmSyncRequest{
 		Mode: service.StrmModeIncremental, Root: strmConfig.LocalPath, ServerURL: config.Get().ServerURL, CloudBase: strmConfig.NetDiskPath,
-		Files: files, Existing: existing, Record: recordStrmFile(strmConfig.ID), Created: queueStrmSubtitles(strmConfig, "incremental"),
+		Files: files, Existing: existing, RecordBatch: recordStrmFiles(strmConfig.ID), Created: queueStrmSubtitles(strmConfig, "incremental"),
 		Forget:    func(record service.StrmRecord) error { return store.DeleteStrmFileByPath(strmConfig.ID, record.Key) },
-		Cancelled: func() bool { return s.tasks.IsCancelled(taskID) },
+		Cancelled: throttledCancelled(func() bool { return s.tasks.IsCancelled(taskID) }),
 		Warn:      pkglogger.Warn,
 	})
 	result := &IncrementalSyncResult{Added: synced.Written, Deleted: synced.Removed}
@@ -237,8 +256,8 @@ func (s *Scheduler) runFullStrmGenerate(strmConfig *store.StrmConfig, account *s
 	pkglogger.Info("[cron] Found %d files for full STRM generation", result.Total)
 	synced, err := service.SyncCloud115Strm(context.Background(), output, service.Cloud115StrmSyncRequest{
 		Mode: mode, Root: strmConfig.LocalPath, ServerURL: config.Get().ServerURL, CloudBase: strmConfig.NetDiskPath,
-		Files: files, Record: recordStrmFile(strmConfig.ID), Created: queueStrmSubtitles(strmConfig, string(mode)),
-		Cancelled: func() bool { return s.tasks.IsCancelled(taskID) },
+		Files: files, RecordBatch: recordStrmFiles(strmConfig.ID), Created: queueStrmSubtitles(strmConfig, string(mode)),
+		Cancelled: throttledCancelled(func() bool { return s.tasks.IsCancelled(taskID) }),
 		Progress: func(total, processed, success, failed int) {
 			s.tasks.UpdateProgress(taskID, total, processed, success, failed)
 		},
