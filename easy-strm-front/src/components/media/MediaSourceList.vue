@@ -76,7 +76,7 @@
       />
     </div>
 
-    <MediaSourceFormDialog ref="formDialog" :cloud115-list="cloud115List" :emby-libraries="embyLibraries" @saved="handleSaved" />
+    <MediaSourceFormDialog v-if="formDialogMounted" ref="formDialog" :cloud115-list="cloud115List" :emby-libraries="embyLibraries" @saved="handleSaved" />
   </PageCard>
 </template>
 
@@ -94,7 +94,7 @@ import {
 import PageCard from '../common/PageCard.vue'
 import ResponsiveTable from '../common/ResponsiveTable.vue'
 import StatCard from '../common/StatCard.vue'
-import MediaSourceFormDialog from './MediaSourceFormDialog.vue'
+import { lazyDialog, waitForRef } from '../../utils/ui/lazyComponent'
 import { showConfirmDialog } from '../../utils/ui/messageBox'
 import { getMediaSources, deleteMediaSource } from '../../utils/api/media'
 import { getCloud115List } from '../../utils/api/cloud115'
@@ -131,6 +131,13 @@ const mediaSources = ref([])
 const cloud115List = ref([])
 const embyLibraries = ref([])
 const formDialog = ref(null)
+// 新增/编辑弹窗点了才加载（约 26KB）
+const MediaSourceFormDialog = lazyDialog(() => import('./MediaSourceFormDialog.vue'))
+const formDialogMounted = ref(false)
+const withFormDialog = async () => {
+  formDialogMounted.value = true
+  return waitForRef(formDialog)
+}
 
 const getCloud115Name = (source) => {
   if (!source?.cloud115_id) return '-'
@@ -383,13 +390,13 @@ const loadEmbyLibraries = async () => {
   }
 }
 
-const handleAdd = () => {
-  formDialog.value?.openCreate()
+const handleAdd = async () => {
+  ;(await withFormDialog())?.openCreate()
   loadEmbyLibraries()
 }
 
-const handleEdit = (row) => {
-  formDialog.value?.openEdit(row)
+const handleEdit = async (row) => {
+  ;(await withFormDialog())?.openEdit(row)
   loadEmbyLibraries()
 }
 

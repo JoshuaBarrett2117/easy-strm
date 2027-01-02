@@ -3,80 +3,43 @@
   支持面包屑导航、搜索过滤、文件选择，以及识别、重命名、整理、刮削、删除等操作
   兼容本地存储和 115 云盘两种媒体源类型
 -->
+<!--
+  FileBrowser - 文件浏览（文件页 ?source= 视图中的页面内组件，不再是弹窗）
+  支持面包屑导航、搜索过滤、文件选择，以及识别、重命名、整理、刮削、删除等操作
+  兼容本地存储和 115 云盘两种媒体源类型；目录切换通过 navigate 事件交给父组件写入 URL。
+-->
 <template>
-  <n-modal
-    v-model:show="visible"
-    preset="card"
-    title="文件浏览"
-    class="w-[96vw] max-w-[1400px]"
-  >
-    <div class="space-y-4">
-      <!-- 工作区概览 -->
-      <section class="grid gap-4 lg:grid-cols-[minmax(260px,1fr)_minmax(0,2fr)]">
-        <div class="rounded-2xl border border-cyan-500/10 bg-gradient-to-br from-cyan-500/10 to-amber-400/10 p-4 lg:p-5">
-          <h2 class="text-xl font-bold text-slate-800 dark:text-white">{{ currentDirectoryName || '文件浏览工作区' }}</h2>
-          <p class="mt-2 text-sm leading-relaxed text-slate-500 dark:text-slate-400">
-            当前正在浏览 {{ isCloud115 ? '115 云盘媒体源' : '本地媒体源' }}，
-            可在这里完成目录切换、筛选、识别、重命名、整理和删除操作。
+  <section class="surface-card min-w-0 rounded-2xl p-3 lg:p-4" data-testid="file-browser">
+    <div class="space-y-3">
+      <!-- 面包屑 + 当前目录计数 -->
+      <div class="flex flex-col gap-2 rounded-xl bg-[var(--surface-sunken)] px-3 py-2 md:flex-row md:items-center md:justify-between">
+        <div class="min-w-0">
+          <n-breadcrumb separator="/">
+            <n-breadcrumb-item>
+              <button type="button" class="inline-flex items-center gap-1 transition-colors hover:text-cyan-500" @click="navigateToRoot">
+                <n-icon :component="HomeOutline" />
+                {{ currentSource?.name || '根目录' }}
+              </button>
+            </n-breadcrumb-item>
+            <n-breadcrumb-item
+              v-for="(item, index) in breadcrumbItems"
+              :key="index"
+            >
+              <button type="button" class="inline-flex items-center gap-1 transition-colors hover:text-cyan-500" @click="navigateToPath(item.path)">
+                <n-icon :component="FolderOutline" />
+                {{ item.name }}
+              </button>
+            </n-breadcrumb-item>
+          </n-breadcrumb>
+          <p class="mt-1 text-xs text-[var(--text-subtle)]" data-testid="file-browser-summary">
+            {{ isCloud115 ? '115 云盘' : '本地' }} · {{ currentDisplayPath }} · 共 {{ total || filteredFileList.length }} 项（{{ directoryCount }} 个目录、{{ videoCount }} 个视频，已识别 {{ identifiedCount }}）
           </p>
         </div>
-        <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <article
-            v-for="card in browserOverviewCards"
-            :key="card.label"
-            class="rounded-2xl bg-slate-100 p-4 dark:bg-white/5"
-          >
-            <span class="block text-xs text-slate-400 dark:text-slate-500">{{ card.label }}</span>
-            <strong class="mt-2 block break-all text-xl font-extrabold tabular-nums text-slate-800 dark:text-white">{{ card.value }}</strong>
-            <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">{{ card.hint }}</p>
-          </article>
-        </div>
-      </section>
-
-      <!-- 面包屑导航 -->
-      <div class="flex flex-col gap-2 rounded-2xl bg-slate-100 px-4 py-3 md:flex-row md:items-center md:justify-between dark:bg-white/5">
-        <n-breadcrumb separator="/">
-          <n-breadcrumb-item>
-            <span class="inline-flex cursor-pointer items-center gap-1 transition-colors hover:text-cyan-500" @click="navigateToRoot">
-              <n-icon :component="HomeOutline" />
-              {{ isCloud115 ? (currentSource?.name || '根目录') : '根目录' }}
-            </span>
-          </n-breadcrumb-item>
-          <n-breadcrumb-item
-            v-for="(item, index) in breadcrumbItems"
-            :key="index"
-          >
-            <span class="inline-flex cursor-pointer items-center gap-1 transition-colors hover:text-cyan-500" @click="navigateToPath(item.path)">
-              <n-icon :component="FolderOutline" />
-              {{ item.name }}
-            </span>
-          </n-breadcrumb-item>
-        </n-breadcrumb>
         <div v-if="canGoBack" class="flex shrink-0 flex-wrap gap-2">
-          <n-button size="small" @click="navigateToRoot">
-            <template #icon><n-icon :component="HomeOutline" /></template>
-            返回根目录
-          </n-button>
           <n-button size="small" @click="navigateToParent">
             <template #icon><n-icon :component="ArrowBackOutline" /></template>
-            返回上一级
+            上一级
           </n-button>
-        </div>
-      </div>
-
-      <!-- 状态栏 -->
-      <div class="grid gap-3 md:grid-cols-3">
-        <div class="rounded-2xl border border-slate-200 bg-white px-4 py-3 dark:border-white/5 dark:bg-ink-900">
-          <span class="block text-xs text-slate-400 dark:text-slate-500">当前源</span>
-          <strong class="mt-1 block break-all text-sm font-semibold text-slate-800 dark:text-white">{{ currentSourceName }}</strong>
-        </div>
-        <div class="rounded-2xl border border-slate-200 bg-white px-4 py-3 dark:border-white/5 dark:bg-ink-900">
-          <span class="block text-xs text-slate-400 dark:text-slate-500">当前显示路径</span>
-          <strong class="mt-1 block break-all text-sm font-semibold text-slate-800 dark:text-white">{{ currentDisplayPath }}</strong>
-        </div>
-        <div class="rounded-2xl border border-slate-200 bg-white px-4 py-3 dark:border-white/5 dark:bg-ink-900">
-          <span class="block text-xs text-slate-400 dark:text-slate-500">已选文件</span>
-          <strong class="mt-1 block text-sm font-semibold text-slate-800 dark:text-white">{{ selectedFiles.length }} 项</strong>
         </div>
       </div>
 
@@ -168,7 +131,7 @@
           :columns="columns"
           :data="filteredFileList"
           :loading="loading"
-          :max-height="500"
+          :max-height="tableMaxHeight"
           :striped="true"
           :row-key="rowKey"
           :row-props="rowProps"
@@ -193,13 +156,12 @@
         />
       </div>
     </div>
-  </n-modal>
+  </section>
 </template>
 
 <script setup>
 import { ref, computed, watch } from 'vue'
 import {
-  NModal,
   NBreadcrumb,
   NBreadcrumbItem,
   NButton,
@@ -249,13 +211,16 @@ const emit = defineEmits([
   'batch-scrape',
   'batch-directory-identify',
   'batch-directory-scrape',
+  'open-organize',
+  'navigate'
 ])
-const visible = defineModel('visible', { type: Boolean, default: false })
 const message = useMessage()
 const activeSource = ref(null)
 
 // --- 响应式布局状态 ---
 const isMobile = useIsMobile()
+// 表格占满视口剩余高度（页面模式），窄屏保留更多行
+const tableMaxHeight = computed(() => (isMobile.value ? 'calc(100vh - 320px)' : 'calc(100vh - 400px)'))
 
 // --- 导航状态 ---
 const currentPath = ref('/')
@@ -318,23 +283,6 @@ const breadcrumbItems = computed(() => {
   }))
 })
 
-/** 当前目录名称 */
-const currentDirectoryName = computed(() => {
-  if (!props.currentSource) return ''
-  if (isCloud115.value) {
-    if (directoryStack.value.length === 0) return props.currentSource.name || '根目录'
-    return directoryStack.value[directoryStack.value.length - 1].name
-  }
-  if (currentPath.value === '/') return props.currentSource.name || '根目录'
-  const parts = currentPath.value.split('/').filter(p => p)
-  return parts[parts.length - 1] || props.currentSource.name || '根目录'
-})
-
-const currentSourceName = computed(() => {
-  const source = activeSource.value || props.currentSource
-  return source?.name || '未选择媒体源'
-})
-
 const currentDisplayPath = computed(() => {
   return isCloud115.value ? currentCloud115DisplayPath.value : currentPath.value
 })
@@ -363,29 +311,6 @@ const filteredFileList = computed(() => {
 const directoryCount = computed(() => filteredFileList.value.filter(item => item.is_dir).length)
 const videoCount = computed(() => filteredFileList.value.filter(item => !item.is_dir && getFileType(item.name) === 'video').length)
 const identifiedCount = computed(() => filteredFileList.value.filter(item => item.tmdb_title).length)
-const browserOverviewCards = computed(() => [
-  {
-    label: '当前目录项目',
-    value: total.value || filteredFileList.value.length,
-    hint: `${directoryCount.value} 个目录，${videoCount.value} 个视频文件`
-  },
-  {
-    label: 'TMDB 已识别',
-    value: identifiedCount.value,
-    hint: filteredFileList.value.length ? '可继续执行整理或刮削' : '进入目录后开始处理文件'
-  },
-  {
-    label: '筛选模式',
-    value: filterType.value || '全部',
-    hint: searchKeyword.value ? `关键词：${searchKeyword.value}` : '当前未设置关键词搜索'
-  },
-  {
-    label: '批量操作状态',
-    value: selectedFiles.value.length ? '已就绪' : '待选择',
-    hint: selectedFiles.value.length ? `已选 ${selectedFiles.value.length} 项` : '勾选文件后可直接批量处理'
-  }
-])
-
 /** 移动端批量操作下拉菜单 */
 const batchActionOptions = computed(() => {
   const noneSelected = selectedFiles.value.length === 0
@@ -454,6 +379,30 @@ const fetchFileList = async () => {
   }
 }
 
+/** 目录变化后：回到第一页、通知父组件写入 URL（可刷新、后退、收藏）、重新加载 */
+const afterNavigate = () => {
+  currentPage.value = 1
+  emit('navigate', { path: currentPath.value, stack: directoryStack.value.map(item => ({ ...item })) })
+  fetchFileList()
+}
+
+/**
+ * 按外部给定的位置（URL 恢复、浏览器后退）切换目录，不再回写 URL。
+ * stack 只对 115 有意义：[{ name, cid }]，用于面包屑与显示路径。
+ */
+const navigateTo = (path, stack = []) => {
+  const source = activeSource.value || props.currentSource
+  if (!source) return
+  const isCloud = source.source_type === 'cloud115'
+  const nextPath = path || '/'  // 与 open() 一致：URL 没带 path 时从 / 开始
+  const nextStack = isCloud && Array.isArray(stack) ? stack.filter(item => item && item.cid) : []
+  if (nextPath === currentPath.value && JSON.stringify(nextStack) === JSON.stringify(directoryStack.value)) return
+  currentPath.value = nextPath
+  directoryStack.value = nextStack
+  currentPage.value = 1
+  fetchFileList()
+}
+
 /**
  * 导航到根目录
  */
@@ -465,8 +414,7 @@ const navigateToRoot = () => {
   } else {
     currentPath.value = '/'
   }
-  currentPage.value = 1
-  fetchFileList()
+  afterNavigate()
 }
 
 /**
@@ -492,8 +440,7 @@ const navigateToParent = () => {
     parts.pop()
     currentPath.value = parts.length > 0 ? '/' + parts.join('/') : '/'
   }
-  currentPage.value = 1
-  fetchFileList()
+  afterNavigate()
 }
 
 /**
@@ -508,8 +455,7 @@ const navigateToPath = (path) => {
     }
   }
   currentPath.value = path
-  currentPage.value = 1
-  fetchFileList()
+  afterNavigate()
 }
 
 /**
@@ -527,8 +473,7 @@ const handleRowDblClick = (row) => {
       ? `/${row.name}`
       : `${currentPath.value}/${row.name}`
   }
-  currentPage.value = 1
-  fetchFileList()
+  afterNavigate()
 }
 
 const handleSearch = () => {
@@ -570,7 +515,7 @@ const handleCurrentChange = (page) => {
 
 const paginationPrefix = ({ itemCount }) => `共 ${itemCount} 项`
 
-const columns = computed(() => createFileBrowserColumns({ isCloud115, isMobile, emit }))
+const columns = computed(() => createFileBrowserColumns({ isCloud115, isMobile, emit, openDirectory: handleRowDblClick }))
 
 /** 行属性：目录行手型光标 + 双击进入 */
 const rowProps = (row) => ({
@@ -580,16 +525,16 @@ const rowProps = (row) => ({
 
 // --- 暴露方法供父组件调用 ---
 /**
- * 打开文件浏览对话框并初始化
+ * 打开某个媒体源（可带初始位置）并加载
  */
-const open = (source) => {
+const open = (source, location = {}) => {
   activeSource.value = source || props.currentSource || null
-  currentPath.value = '/'
+  const isCloud = activeSource.value?.source_type === 'cloud115'
+  currentPath.value = location.path || '/'
   currentPage.value = 1
   searchKeyword.value = ''
   filterType.value = ''
-  directoryStack.value = []
-  visible.value = true
+  directoryStack.value = isCloud && Array.isArray(location.stack) ? location.stack.filter(item => item && item.cid) : []
   fetchFileList()
 }
 
@@ -617,6 +562,7 @@ const getSelectedFiles = () => selectedFiles.value
 
 defineExpose({
   open,
+  navigateTo,
   refresh,
   fetchFileList,
   getCurrentPath,

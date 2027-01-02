@@ -1,14 +1,25 @@
 <!--
-  MediaManager - 媒体源管理主页面
+  文件浏览视图（文件页 ?source=<id>&path= 时显示）
   负责协调文件浏览、TMDB 识别、重命名预览、批量整理、手动识别修正与整理结果展示等子对话框。
+  当前媒体源和目录写在 URL 里：可刷新、后退、收藏。
 -->
 <template>
-  <div class="space-y-4">
-    <MediaSourceList @browse="handleBrowseFiles" @strm="emit('strm', $event)" />
+  <div class="space-y-3">
+    <div class="flex flex-wrap items-center gap-2">
+      <n-button size="small" data-testid="file-browser-back" @click="emit('back')">
+        <template #icon><n-icon :component="ArrowBackOutline" /></template>
+        媒体源列表
+      </n-button>
+      <span v-if="currentSource" class="text-sm font-semibold text-slate-700 dark:text-slate-200">{{ currentSource.name }}</span>
+      <span v-else-if="sourceError" class="text-sm text-rose-500">{{ sourceError }}</span>
+      <span v-else class="text-sm text-[var(--text-subtle)]">加载媒体源…</span>
+    </div>
 
     <FileBrowser
+      v-if="currentSource"
       ref="fileBrowserRef"
       :current-source="currentSource"
+      @navigate="handleNavigate"
       @selection-change="handleSelectionChange"
       @identify="handleIdentify"
       @rename="handleRename"
@@ -82,11 +93,11 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
-
-const emit = defineEmits(['strm'])
-import { NButton, NModal, NForm, NFormItem, NInput, useMessage } from 'naive-ui'
-import MediaSourceList from '../../components/media/MediaSourceList.vue'
+import { nextTick, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { NButton, NIcon, NModal, NForm, NFormItem, NInput, useMessage } from 'naive-ui'
+import { ArrowBackOutline } from '@vicons/ionicons5'
+import { browseLocationFromQuery, browseQuery } from '../../utils/filesLayout'
 import FileBrowser from '../../components/media/FileBrowser.vue'
 import TmdbCandidatesDialog from '../../components/media/TmdbCandidatesDialog.vue'
 import TmdbIdentifyDialog from '../../components/media/TmdbIdentifyDialog.vue'
@@ -96,6 +107,7 @@ import { getFileType } from '../../components/media/fileBrowserColumns'
 import { showConfirmDialog } from '../../utils/ui/messageBox'
 
 import {
+  getMediaSourceById,
   autoIdentifyFile,
   identifyFile,
   batchPreviewRename,
@@ -139,10 +151,44 @@ const singleRenameForm = ref({
 })
 const singleRenameLoading = ref(false)
 
-const handleBrowseFiles = (source) => {
-  currentSource.value = source
-  fileBrowserRef.value?.open(source)
+const props = defineProps({
+  sourceId: { type: Number, required: true }
+})
+const emit = defineEmits(['back'])
+const route = useRoute()
+const router = useRouter()
+const sourceError = ref('')
+
+const locationFromRoute = () => browseLocationFromQuery(route.query) || { sourceId: props.sourceId, path: '', stack: [] }
+
+const loadSource = async () => {
+  sourceError.value = ''
+  currentSource.value = null
+  try {
+    const response = await getMediaSourceById(props.sourceId)
+    const source = response.data?.data || null
+    if (!source) throw new Error('媒体源不存在')
+    currentSource.value = source
+    await nextTick()
+    const location = locationFromRoute()
+    fileBrowserRef.value?.open(source, location)
+  } catch (error) {
+    sourceError.value = error.response?.data?.error || error.message || '媒体源加载失败'
+  }
 }
+
+// 进入子目录用 push（浏览器后退回到上一级目录），URL 变化（后退/前进/粘贴链接）时同步到浏览器组件
+const handleNavigate = ({ path, stack }) => {
+  router.push({ path: route.path, query: browseQuery(route.query, { sourceId: props.sourceId, path, stack }) })
+}
+
+watch(() => [route.query.path, route.query.trail], () => {
+  if (!currentSource.value) return
+  const location = locationFromRoute()
+  fileBrowserRef.value?.navigateTo(location.path, location.stack)
+})
+watch(() => props.sourceId, loadSource)
+onMounted(loadSource)
 
 const handleSelectionChange = (selection) => {
   selectedFiles.value = selection

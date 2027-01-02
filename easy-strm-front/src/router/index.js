@@ -2,6 +2,8 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { createAuthGuard } from './guard'
 import { fetchUserInfo } from '../utils/api/auth'
 import { legacyRoutes } from './legacy'
+import { installNavigationFeedback } from './navigationFeedback'
+import { loadingBar, message } from '../utils/ui/feedback'
 
 const ShareHub = () => import('../views/share-hub/ShareHub.vue')
 const FilesPage = () => import('../views/files/FilesPage.vue')
@@ -19,6 +21,7 @@ const CacheCenter = () => import('../views/dashboard/CacheCenter.vue')
 const ResourceAggregation = () => import('../views/ResourceAggregation.vue')
 const EmbyManagement = () => import('../views/EmbyManagement.vue')
 const EmbyMonitor = () => import('../views/EmbyMonitor.vue')
+const NotFound = () => import('../views/NotFound.vue')
 
 // 侧栏分组与图标见 ./menu.js；第 4 阶段合并掉的旧路径在 ./legacy.js 中重定向到新页面对应标签。
 export const routes = [
@@ -118,8 +121,11 @@ export const routes = [
       ,{ path: 'files', component: FilesPage, meta: { title: '文件', description: '浏览媒体源并识别、整理、刮削；可切换双栏在位置之间复制或移动' } }
       ,{ path: 'recognition', component: RecognitionPage, meta: { title: '识别与命名', description: '整理规则、识别测试、AI 辅助识别、TMDB / MetaTube 数据源与命名模板' } }
       ,...legacyRoutes()
+      ,{ path: ':pathMatch(.*)*', component: NotFound, meta: { title: '页面不存在' } }
     ]
-  }
+  },
+  // 其余未知路径交给控制台内的 404 页（未登录时守卫会先转到登录页）
+  { path: '/:pathMatch(.*)*', redirect: (to) => `/dashboard/${[].concat(to.params.pathMatch || []).join('/')}` }
 ]
 
 export const router = createRouter({
@@ -128,5 +134,6 @@ export const router = createRouter({
 })
 
 router.beforeEach(createAuthGuard(fetchUserInfo))
+installNavigationFeedback(router, { loadingBar, message })
 
 export default router

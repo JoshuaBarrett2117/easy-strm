@@ -33,14 +33,14 @@
       </n-alert>
       <ResponsiveTable :row-key="row => row.id" :columns="columns" :data="rows" :loading="loading" :pagination="pagination" :checked-row-keys="selectedShareIDs" remote @update:checked-row-keys="selectedShareIDs=$event" @update:page="page=$event;load()" @update:page-size="changePageSize" />
     </n-card>
-    <ShareImportDialog v-model:show="batchImportShow" @imported="load" />
-    <ShareTaskSettingsDialog v-model:show="taskSettingsShow" />
+    <ShareImportDialog v-if="importDialogLoaded" v-model:show="batchImportShow" @imported="load" />
+    <ShareTaskSettingsDialog v-if="taskSettingsLoaded" v-model:show="taskSettingsShow" />
     <n-drawer :show="treeShareID > 0" :width="treeDrawerWidth" placement="right" @update:show="value => { if (!value) closeTree() }">
       <n-drawer-content :title="treeTitle" closable :native-scrollbar="false">
         <ShareTreeBrowser v-if="treeShareID > 0" :key="treeShareID" :share-id="treeShareID" :reveal-file-id="treeFileID" :reveal-path="treePath" height="calc(100vh - 170px)" />
       </n-drawer-content>
     </n-drawer>
-    <n-modal v-model:show="show"><n-card :title="editing ? '编辑分享' : '新增分享'" style="width:720px">
+    <n-modal v-model:show="show"><n-card :title="editing ? '编辑分享' : '新增分享'" style="width:min(720px,96vw)" closable @close="show=false">
       <n-form>
         <template v-if="!editing"><n-alert type="info" class="mb-4">新分享默认按单条媒体自动判断电影或电视剧。</n-alert><n-form-item label="分享内容"><n-input v-model:value="form.url" type="textarea" :autosize="{ minRows: 4, maxRows: 8 }" placeholder="粘贴115分享链接或完整分享文案，将自动识别链接和访问码" /></n-form-item></template>
         <template v-else>
@@ -55,10 +55,12 @@
 import { computed, h, ref, onBeforeUnmount, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { dialog } from '../../utils/ui/feedback'
-import ShareImportDialog from '../../components/ShareImportDialog.vue'
-import ShareTaskSettingsDialog from '../../components/ShareTaskSettingsDialog.vue'
 import ShareMediaGallery from '../../components/ShareMediaGallery.vue'
-import ShareTreeBrowser from '../../components/share-hub/ShareTreeBrowser.vue'
+import { lazyComponent, lazyDialog } from '../../utils/ui/lazyComponent'
+// 弹窗与目录树点开才加载
+const ShareImportDialog = lazyDialog(() => import('../../components/ShareImportDialog.vue'))
+const ShareTaskSettingsDialog = lazyDialog(() => import('../../components/ShareTaskSettingsDialog.vue'))
+const ShareTreeBrowser = lazyComponent(() => import('../../components/share-hub/ShareTreeBrowser.vue'))
 import ResponsiveTable from '../../components/common/ResponsiveTable.vue'
 import { NAlert, NButton, NCard, NCheckbox, NDrawer, NDrawerContent, NForm, NFormItem, NInput, NModal, NSpace, NProgress, NSelect, NTag, NUpload, useMessage } from 'naive-ui'
 import { getShareRecords,getUnsyncedShareRecordIDs, clearShareMedia, clearSelectedShareMedia, createShareRecord, updateShareRecord, deleteShareRecord, batchDeleteShareRecords, identifyShareMedia, identifyShareRecord, syncShareRecord, deleteShareMedia, batchIdentifyShareRecords, batchSyncShareRecords, getShareIdentifyTask } from '../../utils/api/media'
@@ -149,6 +151,9 @@ const remove = row => {
 const clearingIDs = ref(new Set())
 const clearingAll = ref(false)
 const taskSettingsShow = ref(false)
+const importDialogLoaded = ref(false), taskSettingsLoaded = ref(false)
+watch(batchImportShow, value => { if (value) importDialogLoaded.value = true })
+watch(taskSettingsShow, value => { if (value) taskSettingsLoaded.value = true })
 const clearSelectedMedia = () => {
   const ids = [...selectedShareIDs.value]
   dialog.warning({

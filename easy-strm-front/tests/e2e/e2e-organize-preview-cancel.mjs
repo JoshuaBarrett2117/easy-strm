@@ -109,7 +109,7 @@ async function main() {
     await row.waitFor({ timeout: 15000 });
     await row.getByRole("button", { name: "浏览" }).click();
 
-    const browserDialog = page.getByRole("dialog").filter({ hasText: "文件浏览" });
+    const browserDialog = page.getByTestId("file-browser");
     await browserDialog.waitFor({ timeout: 15000 });
 
     const fileRow = browserDialog.getByRole("row").filter({ hasText: "Movie.Cancel.2024.1080p.mkv" });
@@ -138,7 +138,7 @@ async function main() {
       fail(`关闭弹窗后轮询未停止，关闭后计数 ${countAfterClose}，当前 ${statusPollCount}`);
     }
 
-    const browserDialogAgain = page.getByRole("dialog").filter({ hasText: "文件浏览" });
+    const browserDialogAgain = page.getByTestId("file-browser");
     await browserDialogAgain.waitFor({ timeout: 15000 });
 
     await browserDialogAgain.getByRole("button", { name: /批量整理/ }).click();

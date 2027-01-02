@@ -36,3 +36,33 @@ export const strmPanelQuery = (query = {}, mediaSourceId = null, open = true) =>
   }
   return next
 }
+
+// 文件浏览（F-1 路由化）：?source=<媒体源ID>&path=<目录> 打开某个媒体源的文件浏览；
+// 115 媒体源的 path 是目录 cid，另带 trail=<JSON [{name,cid}]> 还原面包屑。去掉 source 回到媒体源列表。
+const first = (value) => (Array.isArray(value) ? value[0] : value)
+
+export const browseLocationFromQuery = (query = {}) => {
+  const id = Number(first(query.source))
+  if (!Number.isInteger(id) || id <= 0) return null
+  let stack = []
+  const rawTrail = first(query.trail)
+  if (rawTrail) {
+    try {
+      const parsed = JSON.parse(rawTrail)
+      if (Array.isArray(parsed)) stack = parsed.filter(item => item && item.cid).map(item => ({ name: String(item.name ?? ''), cid: String(item.cid) }))
+    } catch { /* 链接被截断等情况按根目录处理 */ }
+  }
+  return { sourceId: id, path: first(query.path) || '', stack }
+}
+
+export const browseQuery = (query = {}, location = null) => {
+  const next = { ...query }
+  delete next.source
+  delete next.path
+  delete next.trail
+  if (!location?.sourceId) return next
+  next.source = String(location.sourceId)
+  if (location.path && location.path !== '/') next.path = location.path
+  if (location.stack?.length) next.trail = JSON.stringify(location.stack.map(item => ({ name: item.name, cid: item.cid })))
+  return next
+}

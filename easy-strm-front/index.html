@@ -4,12 +4,16 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Easy Stream - 影视资源管理平台</title>
+    <title>Easy Stream</title>
     <script>
-      // 首屏防闪白:在 CSS 加载前根据本地主题设置 dark class(默认为深色)
-      if ((localStorage.getItem('theme') ?? 'dark') === 'dark') {
-        document.documentElement.classList.add('dark')
-      }
+      // 首屏防闪白:在 CSS 加载前设置 dark class;没有手动选过主题时跟随系统
+      (function () {
+        var stored = localStorage.getItem('theme')
+        var dark = stored === 'dark' || stored === 'light'
+          ? stored === 'dark'
+          : !window.matchMedia || window.matchMedia('(prefers-color-scheme: dark)').matches
+        if (dark) document.documentElement.classList.add('dark')
+      })()
     </script>
   </head>
   <body>
