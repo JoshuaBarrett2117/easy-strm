@@ -198,3 +198,81 @@ describe('手动核对：第 0 集', () => {
     wrapper.unmount()
   })
 })
+
+describe('手动核对：提效', () => {
+  const Host = defineComponent({ render: () => h(NMessageProvider, null, { default: () => h(ShareReviewTab) }) })
+  const items = [item, { ...item, id: 11, file_name: '剧集/黑镜/Season 1/Black.Mirror.S01E02.mkv', episodes: [{ season_number: 1, episode_number: 2 }] }]
+  beforeEach(() => {
+    Object.values(api).forEach(fn => fn.mockReset())
+    aiApi.getAIConfig.mockReset()
+    aiApi.getAIConfig.mockResolvedValue({ data: { data: { enabled: false } } })
+    document.body.innerHTML = ''
+    api.getShareRecords.mockResolvedValue({ data: { data: { data: [] } } })
+    api.searchTmdb.mockResolvedValue({ data: { data: { data: [candidate] } } })
+    api.manualIdentifyShareMedia.mockResolvedValue({ data: { data: { identified_count: 1 } } })
+  })
+
+  it('打开核对即自动搜索 TMDB', async () => {
+    api.getShareReviewItems.mockResolvedValue({ data: { data: { data: items, total: 2 } } })
+    const wrapper = mount(Host, { attachTo: document.body })
+    await flushPromises()
+    buttonByText('核对').click(); await flushPromises()
+    expect(api.searchTmdb).toHaveBeenCalledTimes(1)
+    expect(api.searchTmdb.mock.calls[0][0]).toMatchObject({ keyword: 'Black Mirror', type: 'tv' })
+    expect(document.body.textContent).toContain('选用并保存下一个')
+    wrapper.unmount()
+  })
+
+  it('选用并保存后自动打开下一条', async () => {
+    api.getShareReviewItems
+      .mockResolvedValueOnce({ data: { data: { data: items, total: 2 } } })
+      .mockResolvedValue({ data: { data: { data: [items[1]], total: 1 } } })
+    const wrapper = mount(Host, { attachTo: document.body })
+    await flushPromises()
+    buttonByText('核对').click(); await flushPromises()
+    buttonByText('选用并保存下一个').click(); await flushPromises()
+    expect(api.manualIdentifyShareMedia.mock.calls[0][0]).toBe(10)
+    expect(document.body.textContent).toContain('Black.Mirror.S01E02.mkv')
+    expect(api.searchTmdb).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('键盘：Enter 选用当前候选并保存，S 跳到下一条', async () => {
+    api.getShareReviewItems.mockResolvedValue({ data: { data: { data: items, total: 2 } } })
+    const wrapper = mount(Host, { attachTo: document.body })
+    await flushPromises()
+    buttonByText('核对').click(); await flushPromises()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 's' })); await flushPromises()
+    expect(document.body.textContent).toContain('本页第 2 / 2 条')
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); await flushPromises()
+    expect(api.manualIdentifyShareMedia.mock.calls[0][0]).toBe(11)
+    wrapper.unmount()
+  })
+
+  it('批量核对：同一候选逐条提交，各用自己的季集', async () => {
+    api.getShareReviewItems.mockResolvedValue({ data: { data: { data: items, total: 2 } } })
+    const wrapper = mount(Host, { attachTo: document.body })
+    await flushPromises()
+    const boxes = document.body.querySelectorAll('.n-data-table-tbody .n-checkbox')
+    boxes[0].click(); await flushPromises()
+    boxes[1].click(); await flushPromises()
+    expect(buttonByText('批量核对').textContent).toContain('已选 2')
+    buttonByText('批量核对').click(); await flushPromises()
+    buttonByText('选择候选').click(); await flushPromises()
+    syncBox().click(); await flushPromises()
+    buttonByText('保存核对结果').click(); await flushPromises()
+    expect(api.manualIdentifyShareMedia).toHaveBeenCalledTimes(2)
+    expect(api.manualIdentifyShareMedia.mock.calls[1][1].episodes).toEqual([{ season_number: 1, episode_number: 2 }])
+    expect(api.manualIdentifyShareMedia.mock.calls[1][1].apply_to_series).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('AI 未配置时给出去「识别与命名」配置的入口', async () => {
+    api.getShareReviewItems.mockResolvedValue({ data: { data: { data: items, total: 2 } } })
+    const wrapper = mount(Host, { attachTo: document.body })
+    await flushPromises()
+    buttonByText('去「识别与命名').click()
+    expect(router.push).toHaveBeenCalledWith({ path: '/dashboard/recognition', query: { tab: 'ai' } })
+    wrapper.unmount()
+  })
+})
