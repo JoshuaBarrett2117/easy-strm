@@ -86,6 +86,7 @@
 </template>
 
 <script setup>
+import { formatBytes } from '../../utils/format'
 import { ref, onUnmounted } from 'vue'
 import {
   NInput,
@@ -114,17 +115,7 @@ let parseTimeout = null
 // ===== 公共方法 =====
 
 /** 格式化文件大小 */
-const formatSize = (bytes) => {
-  if (!bytes || bytes === 0) return '0 B'
-  const units = ['B', 'KB', 'MB', 'GB', 'TB']
-  let idx = 0
-  let size = bytes
-  while (size >= 1024 && idx < units.length - 1) {
-    size /= 1024
-    idx++
-  }
-  return `${size.toFixed(idx > 0 ? 1 : 0)} ${units[idx]}`
-}
+const formatSize = (bytes) => formatBytes(bytes)
 
 /** 从URL中提取密码（URL query参数） */
 const extractPassword = (url) => {

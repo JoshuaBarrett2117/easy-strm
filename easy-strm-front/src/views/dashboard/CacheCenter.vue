@@ -1,7 +1,7 @@
 <template>
   <div class="space-y-4">
     <!-- 页头 -->
-    <PageCard title="缓存管理" subtitle="Cache Center">
+    <PageCard>
       <template #action>
         <n-button :loading="loading" @click="loadOverview">
           <template #icon>
@@ -13,7 +13,7 @@
           一键清理
         </n-button>
       </template>
-      <p class="text-sm text-slate-400 dark:text-slate-500">
+      <p class="text-sm text-slate-500 dark:text-slate-400">
         集中查看识别、刮削和 Redis 热点缓存，并支持按类型手动清理。
       </p>
     </PageCard>
@@ -34,7 +34,7 @@
     <!-- 缓存分组 -->
     <PageCard>
       <div class="overflow-x-auto">
-        <n-data-table
+        <ResponsiveTable
           :columns="cacheColumns"
           :data="overview.groups"
           :loading="loading"
@@ -46,11 +46,11 @@
 
     <n-modal v-model:show="details.visible" preset="card" style="width: min(1100px, 92vw)" :title="`缓存详情：${details.name}`">
       <div class="mb-3 flex flex-wrap gap-2">
-        <n-input v-model:value="details.keyword" clearable placeholder="按 Key 或缓存值筛选" style="width: 280px" @keyup.enter="loadDetails" />
+        <n-input v-model:value="details.keyword" clearable placeholder="按 Key 或缓存值筛选" style="width: 280px; max-width: 100%" @keyup.enter="loadDetails" />
         <n-select v-model:value="details.pageSize" :options="pageSizeOptions" style="width: 120px" @update:value="loadDetails" />
         <n-button :loading="details.loading" @click="loadDetails">查询</n-button>
       </div>
-      <n-data-table :columns="detailColumns" :data="details.items" :loading="details.loading" :pagination="false" :max-height="520" />
+      <ResponsiveTable :columns="detailColumns" :data="details.items" :loading="details.loading" :pagination="false" :row-key="row => row.key" :max-height="520" />
       <div class="mt-3 flex justify-end">
         <n-pagination v-model:page="details.page" :page-size="details.pageSize" :item-count="details.total" show-size-picker :page-sizes="[10, 20, 50, 100]" @update:page="loadDetails" @update:page-size="onDetailPageSizeChange" />
       </div>
@@ -59,8 +59,9 @@
 </template>
 
 <script setup>
+import ResponsiveTable from '../../components/common/ResponsiveTable.vue'
 import { h, reactive, ref } from 'vue'
-import { NButton, NDataTable, NIcon, NInput, NModal, NPagination, NSelect, NTag, useMessage } from 'naive-ui'
+import { NButton, NIcon, NInput, NModal, NPagination, NSelect, NTag, useMessage } from 'naive-ui'
 import {
   RefreshOutline,
   PulseOutline,

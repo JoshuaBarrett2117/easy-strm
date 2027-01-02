@@ -22,7 +22,7 @@ async function main() {
     await page.route('**/api/emby/servers/1/users/*/avatar', route => route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ error: 'no avatar' }) }))
 
     await page.goto(`${FRONTEND_URL}/dashboard/emby-monitor`, { waitUntil: 'networkidle' })
-    await page.getByText('Emby 观影监控').waitFor()
+    await page.getByRole('heading', { name: 'Emby 监控' }).waitFor()
     await page.getByText('正在观看').waitFor()
     await page.getByText('测试电影').last().waitFor()
 

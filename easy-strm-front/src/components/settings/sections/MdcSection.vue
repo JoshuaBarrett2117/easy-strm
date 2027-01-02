@@ -10,7 +10,7 @@
       <n-form-item label="MDC-NG 服务地址">
         <div class="w-full">
           <n-input v-model:value="model.url" :disabled="!adultEnabled" placeholder="例如 http://192.168.31.12:9208" clearable />
-          <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">easy-strm 将通过该地址连接 MDC-NG；任务仍由 MDC-NG 负责执行。</p>
+          <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">easy-strm 将通过该地址连接 MDC-NG；任务仍由 MDC-NG 负责执行。</p>
         </div>
       </n-form-item>
     </n-form>

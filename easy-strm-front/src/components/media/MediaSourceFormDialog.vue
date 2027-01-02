@@ -24,7 +24,7 @@
               <template #checked>启用</template>
               <template #unchecked>停用</template>
             </n-switch>
-            <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">停用后不会启动目录监控或自动整理。</p>
+            <p class="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">停用后不会启动目录监控或自动整理。</p>
           </div>
         </n-form-item>
         <n-form-item label="路径" path="path" class="sm:col-span-2">
@@ -53,7 +53,7 @@
               placeholder="请选择要轮询的 115 目录"
               @update:path="form.watch_path = $event"
             />
-            <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">保存为绝对路径，例如 /影视资源；可以和媒体源根目录不同。</p>
+            <p class="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">保存为绝对路径，例如 /影视资源；可以和媒体源根目录不同。</p>
           </div>
         </n-form-item>
         <n-form-item v-if="form.source_type !== 'cloud115'" label="整理目标目录" path="organize_target_path" class="sm:col-span-2">
@@ -62,7 +62,7 @@
               v-model:value="form.organize_target_path"
               placeholder="如 /已整理，留空则使用媒体源路径作为默认目标"
             />
-            <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">整理时文件将以此路径为根目录进行分类分发。</p>
+            <p class="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">整理时文件将以此路径为根目录进行分类分发。</p>
           </div>
         </n-form-item>
       </div>
@@ -73,25 +73,25 @@
         <n-form-item label="媒体类型" path="media_type">
           <div class="w-full">
             <n-select v-model:value="form.media_type" :options="mediaTypeOptions" />
-            <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">自动整理时默认采用的媒体类型筛选条件。</p>
+            <p class="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">自动整理时默认采用的媒体类型筛选条件。</p>
           </div>
         </n-form-item>
         <n-form-item label="元数据来源" path="metadata_source">
           <div class="w-full">
             <n-select v-model:value="form.metadata_source" :options="metadataSourceOptions" />
-            <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">自动跟随系统设置；TMDB 或 MetaTube 会强制该媒体源使用指定来源。剧集固定使用 TMDB。</p>
+            <p class="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">自动跟随系统设置；TMDB 或 MetaTube 会强制该媒体源使用指定来源。剧集固定使用 TMDB。</p>
           </div>
         </n-form-item>
         <n-form-item label="冲突策略" path="conflict_policy">
           <div class="w-full">
             <n-select v-model:value="form.conflict_policy" :options="conflictPolicyOptions" />
-            <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">目标已存在同名文件时的默认处理方式。</p>
+            <p class="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">目标已存在同名文件时的默认处理方式。</p>
           </div>
         </n-form-item>
         <n-form-item label="整理方式" path="operation_mode" class="sm:col-span-2">
           <div class="w-full">
             <n-select v-model:value="form.operation_mode" :options="operationModeOptions" />
-            <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">
+            <p class="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
               {{ form.source_type === 'cloud115' ? '115 云盘不支持硬链接和软链接，保存时会自动回退为安全模式。' : '本地源可选硬链接或软链接以节省磁盘空间。' }}
             </p>
           </div>
@@ -124,7 +124,7 @@
                 placeholder="请选择整理目标目录"
                 @update:path="form.organize_target_path = $event"
               />
-              <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">建议为 115 自动监控整理单独设置归档目录，便于后续浏览和复查。</p>
+              <p class="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">建议为 115 自动监控整理单独设置归档目录，便于后续浏览和复查。</p>
             </div>
           </n-form-item>
           <n-form-item label="目录监控">
@@ -133,7 +133,7 @@
                 <template #checked>开启</template>
                 <template #unchecked>关闭</template>
               </n-switch>
-              <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">开启后会按设定间隔轮询 115 云盘目录，发现新增文件后继续执行自动整理。</p>
+              <p class="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">开启后会按设定间隔轮询 115 云盘目录，发现新增文件后继续执行自动整理。</p>
             </div>
           </n-form-item>
           <n-form-item label="自动整理">
@@ -142,7 +142,7 @@
                 <template #checked>开启</template>
                 <template #unchecked>关闭</template>
               </n-switch>
-              <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">
+              <p class="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
                 {{ form.watch_enabled ? '发现新增文件后自动创建整理任务，结果可在任务列表中查看。' : '请先开启目录监控，自动整理才会生效。' }}
               </p>
             </div>
@@ -157,9 +157,9 @@
                   :step="60"
                   class="w-[200px]"
                 />
-                <span class="text-[13px] text-slate-400 dark:text-slate-500">秒</span>
+                <span class="text-[13px] text-slate-500 dark:text-slate-400">秒</span>
               </div>
-              <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">建议 10 到 30 分钟之间，兼顾及时性和 115 轮询开销。</p>
+              <p class="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">建议 10 到 30 分钟之间，兼顾及时性和 115 轮询开销。</p>
             </div>
           </n-form-item>
         </div>
@@ -171,7 +171,7 @@
               <template #checked>开启</template>
               <template #unchecked>关闭</template>
             </n-switch>
-            <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">开启后，监控到新文件时会自动触发整理流程。</p>
+            <p class="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">开启后，监控到新文件时会自动触发整理流程。</p>
           </div>
         </n-form-item>
         <n-form-item label="目录监控">
@@ -180,7 +180,7 @@
               <template #checked>开启</template>
               <template #unchecked>关闭</template>
             </n-switch>
-            <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">本地目录使用 fsnotify 实时监控，115 云盘使用轮询监控。</p>
+            <p class="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">本地目录使用 fsnotify 实时监控，115 云盘使用轮询监控。</p>
           </div>
         </n-form-item>
       </template>
@@ -193,7 +193,7 @@
             clearable
             :options="embyLibraryOptions"
           />
-          <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">绑定后，该媒体源整理完成时会自动刷新对应的Emby媒体库。</p>
+          <p class="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">绑定后，该媒体源整理完成时会自动刷新对应的Emby媒体库。</p>
         </div>
       </n-form-item>
     </n-form>

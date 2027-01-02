@@ -24,7 +24,7 @@
             clearable
             :placeholder="model.has_secret ? '已配置，留空则保持不变' : '请输入企业微信应用 Secret'"
           secret-key="wecom_secret" :has-saved="model.has_secret" :reset-key="saved" />
-          <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">
+          <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
             Secret 不会通过配置读取接口返回；保存时留空会保留原值。
           </p>
         </div>
@@ -37,7 +37,7 @@
             placeholder="例如：http://192.168.1.10:8080"
             clearable
           />
-          <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">
+          <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
             用于 ddsderek/wxchat 等企业微信 API 转发服务；留空则直连 https://qyapi.weixin.qq.com。
           </p>
         </div>
@@ -50,7 +50,7 @@
             placeholder="例如：https://example.com/dashboard/tasks"
             clearable
           />
-          <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">
+          <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
             配置后使用微信兼容的文本卡片并显示“查看详情”；留空时发送纯文本。
           </p>
         </div>
@@ -67,7 +67,7 @@
           <n-input v-model:value="model.to_tag" placeholder="标签 ID 用 | 分隔" clearable />
         </n-form-item>
       </div>
-      <p class="-mt-3 mb-5 text-xs text-slate-400 dark:text-slate-500">
+      <p class="-mt-3 mb-5 text-xs text-slate-500 dark:text-slate-400">
         接收成员、部门、标签至少填写一项。
       </p>
 
@@ -98,7 +98,7 @@
             secret-key="wecom_callback_token" :has-saved="model.has_callback_token" :reset-key="saved" />
             <n-button @click="generateCallbackToken">随机生成</n-button>
           </n-input-group>
-          <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">
+          <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
             保存后将同一个 Token 填入企业微信后台；读取接口不会返回明文。
           </p>
         </div>
@@ -113,7 +113,7 @@
             secret-key="wecom_encoding_aes_key" :has-saved="model.has_encoding_aes_key" :reset-key="saved" />
             <n-button @click="generateEncodingAESKey">随机生成</n-button>
           </n-input-group>
-          <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">
+          <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
             必须为 43 位，并与企业微信后台保持完全一致；读取接口不会返回明文。
           </p>
         </div>

@@ -24,8 +24,8 @@
         <n-button type="primary" size="small" secondary @click="handleDetail">详情</n-button>
         <n-button v-if="canCancel" type="error" size="small" secondary @click="handleCancel">取消任务</n-button>
         <n-button v-if="canResume" type="warning" size="small" secondary @click="handleResume">{{ resumeButtonText }}</n-button>
-        <span class="text-xs text-slate-400 dark:text-slate-500">{{ task.create_time || '' }}</span>
-        <span v-if="durationText !== '-'" class="text-xs text-slate-400 dark:text-slate-500" data-testid="task-card-duration">耗时 {{ durationText }}</span>
+        <span class="text-xs text-slate-500 dark:text-slate-400">{{ task.create_time || '' }}</span>
+        <span v-if="durationText !== '-'" class="text-xs text-slate-500 dark:text-slate-400" data-testid="task-card-duration">耗时 {{ durationText }}</span>
       </div>
     </div>
 
@@ -51,7 +51,7 @@
           :key="item.label"
           class="rounded-xl bg-slate-50 px-3 py-2.5 dark:bg-white/5"
         >
-          <span class="block text-xs text-slate-400 dark:text-slate-500">{{ item.label }}</span>
+          <span class="block text-xs text-slate-500 dark:text-slate-400">{{ item.label }}</span>
           <span class="mt-0.5 block break-words text-sm font-medium text-slate-700 dark:text-slate-200">{{ item.value }}</span>
         </div>
       </div>
@@ -62,15 +62,15 @@
         class="mb-3 grid grid-cols-3 gap-2.5 rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3"
       >
         <div class="flex flex-col gap-1 text-center">
-          <span class="text-xs text-slate-400 dark:text-slate-500">检测</span>
+          <span class="text-xs text-slate-500 dark:text-slate-400">检测</span>
           <span class="text-sm font-bold tabular-nums text-slate-700 dark:text-slate-200">{{ watchDetectedCount }}</span>
         </div>
         <div class="flex flex-col gap-1 text-center">
-          <span class="text-xs text-slate-400 dark:text-slate-500">成功</span>
+          <span class="text-xs text-slate-500 dark:text-slate-400">成功</span>
           <span class="text-sm font-bold tabular-nums text-emerald-600 dark:text-emerald-400">{{ watchSuccessCount }}</span>
         </div>
         <div class="flex flex-col gap-1 text-center">
-          <span class="text-xs text-slate-400 dark:text-slate-500">失败</span>
+          <span class="text-xs text-slate-500 dark:text-slate-400">失败</span>
           <span class="text-sm font-bold tabular-nums text-red-500 dark:text-red-400">{{ watchFailedCount }}</span>
         </div>
         <div
@@ -104,7 +104,7 @@
           >
             <div class="mb-1 flex flex-wrap items-center gap-2">
               <span class="break-all text-sm font-semibold text-slate-800 dark:text-white">{{ item.file_name }}</span>
-              <span v-if="item.file_id" class="break-all text-xs text-slate-400 dark:text-slate-500">{{ item.file_id }}</span>
+              <span v-if="item.file_id" class="break-all text-xs text-slate-500 dark:text-slate-400">{{ item.file_id }}</span>
               <n-tag v-if="item.category" :type="watchFailureTagType(item.category)" size="small">
                 {{ watchFailureTagLabel(item.category) }}
               </n-tag>
@@ -116,7 +116,7 @@
             </div>
           </div>
         </div>
-        <div v-if="watchFailedItemsHiddenCount > 0" class="mt-2 text-xs text-slate-400 dark:text-slate-500">
+        <div v-if="watchFailedItemsHiddenCount > 0" class="mt-2 text-xs text-slate-500 dark:text-slate-400">
           还有 {{ watchFailedItemsHiddenCount }} 项失败文件未展开
         </div>
       </div>
@@ -149,24 +149,24 @@
       <div v-if="showFileStats" class="mb-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
         <div class="rounded-xl bg-slate-50 p-3 text-center dark:bg-white/5">
           <div class="text-lg font-bold tabular-nums text-cyan-600 dark:text-cyan-400">{{ task.total_files || 0 }}</div>
-          <div class="text-xs text-slate-400 dark:text-slate-500">总文件</div>
+          <div class="text-xs text-slate-500 dark:text-slate-400">总文件</div>
         </div>
         <div class="rounded-xl bg-slate-50 p-3 text-center dark:bg-white/5">
           <div class="text-lg font-bold tabular-nums text-emerald-600 dark:text-emerald-400">{{ task.success_files || 0 }}</div>
-          <div class="text-xs text-slate-400 dark:text-slate-500">成功</div>
+          <div class="text-xs text-slate-500 dark:text-slate-400">成功</div>
         </div>
         <div class="rounded-xl bg-slate-50 p-3 text-center dark:bg-white/5">
           <div class="text-lg font-bold tabular-nums text-red-500 dark:text-red-400">{{ task.failed_files || 0 }}</div>
-          <div class="text-xs text-slate-400 dark:text-slate-500">失败</div>
+          <div class="text-xs text-slate-500 dark:text-slate-400">失败</div>
         </div>
         <div class="rounded-xl bg-slate-50 p-3 text-center dark:bg-white/5">
           <div class="text-lg font-bold tabular-nums text-amber-600 dark:text-amber-400">{{ pendingCount }}</div>
-          <div class="text-xs text-slate-400 dark:text-slate-500">处理中</div>
+          <div class="text-xs text-slate-500 dark:text-slate-400">处理中</div>
         </div>
       </div>
 
       <!-- 计划执行时间 -->
-      <div v-if="task.scheduled_time" class="mt-2 flex items-center gap-1.5 text-xs text-slate-400 dark:text-slate-500">
+      <div v-if="task.scheduled_time" class="mt-2 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
         <n-icon size="14" :component="TimeOutline" />
         <span>计划执行时间: {{ task.scheduled_time }}</span>
       </div>

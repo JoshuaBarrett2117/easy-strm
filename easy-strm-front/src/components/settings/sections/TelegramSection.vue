@@ -36,7 +36,7 @@
             clearable
             :placeholder="model.has_bot_token ? '已配置，留空则保持不变' : '请输入 BotFather 提供的 Bot Token'"
           secret-key="telegram_bot_token" :has-saved="model.has_bot_token" :reset-key="saved" />
-          <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">
+          <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
             Token 不会通过配置读取接口返回；保存时留空会保留原值。
           </p>
         </div>
@@ -49,7 +49,7 @@
             placeholder="例如：123456789"
             clearable
           />
-          <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">
+          <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
             仅该私聊可以接收通知和执行机器人操作，不支持群组或多用户。
           </p>
         </div>

@@ -115,6 +115,7 @@
 </template>
 
 <script setup>
+import { formatBytes } from '../../utils/format'
 import { ref, computed, watch, onMounted } from 'vue'
 import {
   NCheckbox,
@@ -331,17 +332,7 @@ const selectedSize = computed(() => {
 
 // ===== 方法 =====
 
-const formatSize = (bytes) => {
-  if (!bytes || bytes === 0) return '0 B'
-  const units = ['B', 'KB', 'MB', 'GB', 'TB']
-  let idx = 0
-  let size = bytes
-  while (size >= 1024 && idx < units.length - 1) {
-    size /= 1024
-    idx++
-  }
-  return `${size.toFixed(idx > 0 ? 1 : 0)} ${units[idx]}`
-}
+const formatSize = (bytes) => formatBytes(bytes)
 
 const getFileIcon = (type) => {
   switch (type) {

@@ -16,7 +16,7 @@
       >
         <span class="min-w-0">
           <strong class="block text-sm text-slate-700 dark:text-slate-100">{{ item.label }}</strong>
-          <small class="mt-0.5 block truncate text-[11px]" :class="item.error ? 'text-red-500' : 'text-slate-400 dark:text-slate-500'">{{ item.hint }}</small>
+          <small class="mt-0.5 block truncate text-[11px]" :class="item.error ? 'text-red-500' : 'text-slate-500 dark:text-slate-400'">{{ item.hint }}</small>
         </span>
         <span class="shrink-0 text-2xl font-extrabold tracking-tight tabular-nums transition-transform duration-300 group-hover:scale-110" :class="item.count ? 'text-slate-800 dark:text-white' : 'text-slate-300 dark:text-slate-600'">
           {{ item.count === null ? '—' : item.count }}

@@ -15,7 +15,7 @@
 
       <!-- 渠道选择（仅 Cookie 登录） -->
       <div v-if="loginMode === 'cookie'" class="mb-4 w-full">
-        <p class="mb-2 text-center text-xs font-medium text-slate-400 dark:text-slate-500">扫码渠道</p>
+        <p class="mb-2 text-center text-xs font-medium text-slate-500 dark:text-slate-400">扫码渠道</p>
         <div class="flex flex-wrap justify-center gap-2">
           <button
             v-for="channel in loginChannels"
@@ -51,7 +51,7 @@
           <img :src="qrcodeDataUrl" alt="115登录二维码" class="h-[200px] w-[200px]" />
         </div>
         <n-tag :type="loginStatusType" size="large" round>{{ loginStatusText }}</n-tag>
-        <div class="text-center text-sm text-slate-400 dark:text-slate-500">
+        <div class="text-center text-sm text-slate-500 dark:text-slate-400">
           <p>{{ channelTip }}</p>
           <p v-if="qrcodeExpireTime > 0" class="mt-1 font-bold text-amber-500">
             二维码有效期：{{ formatExpireTime(qrcodeExpireTime) }}

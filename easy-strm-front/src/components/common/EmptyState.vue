@@ -5,7 +5,7 @@
       <n-icon size="24" :component="icon || FileTrayOutline" />
     </div>
     <p class="relative text-sm font-semibold text-slate-700 dark:text-slate-200">{{ title }}</p>
-    <p v-if="description" class="relative mt-1.5 max-w-sm text-xs leading-5 text-slate-400 dark:text-slate-500">{{ description }}</p>
+    <p v-if="description" class="relative mt-1.5 max-w-sm text-xs leading-5 text-slate-500 dark:text-slate-400">{{ description }}</p>
     <div v-if="$slots.default" class="relative mt-5">
       <slot />
     </div>

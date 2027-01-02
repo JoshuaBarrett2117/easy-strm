@@ -1,6 +1,6 @@
 <template>
   <div class="space-y-4">
-    <PageCard title="Emby 管理" subtitle="多实例、用户、媒体库、封面与神医助手统一工作台">
+    <PageCard>
       <template #action>
         <n-button type="primary" @click="openServerDialog()">新增实例</n-button>
       </template>

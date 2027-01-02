@@ -50,12 +50,31 @@
             @update:value="resetParams"
         /></n-form-item>
         <n-form-item v-for="parameter in currentHandler?.parameters || []" :key="parameter.key" :label="parameter.label"
-          ><n-checkbox v-if="parameter.type === 'boolean'" v-model:checked="form.params[parameter.key]">清空目标目录全部内容</n-checkbox><n-input-number v-else v-model:value="form.params[parameter.key]" :min="1" :precision="0"
+          ><n-checkbox v-if="parameter.type === 'boolean'" v-model:checked="form.params[parameter.key]">清空目标目录全部内容</n-checkbox><n-select
+            v-else-if="paramOptions[parameter.key]"
+            v-model:value="form.params[parameter.key]"
+            :options="paramOptions[parameter.key]"
+            filterable
+            :placeholder="`选择${parameter.label.replace(/ID$/, '')}`"
+            :data-testid="`cron-param-${parameter.key}`"
+            @update:value="value => onParamSelected(parameter.key, value)"
+          /><n-input-number v-else v-model:value="form.params[parameter.key]" :min="1" :precision="0"
         /></n-form-item>
         <CronCleanupTargets v-if="form.handler === 'cleanup_directories'" v-model="form.cleanup_targets" />
-        <n-form-item label="Cron表达式（五段或六段）"
-          ><n-input v-model:value="form.cron_expr" placeholder="0 0 3 * * *"
-        /></n-form-item>
+        <n-form-item label="Cron表达式（五段或六段）" :validation-status="cronPreviewState.ok ? undefined : 'error'" :feedback="cronPreviewState.ok ? undefined : cronPreviewState.error"
+          ><div class="cron-expr-field"><n-select
+            :value="cronPresetValue"
+            :options="cronPresetOptions"
+            placeholder="常用周期"
+            class="cron-preset"
+            data-testid="cron-preset"
+            @update:value="value => (form.cron_expr = value)"
+          /><n-input v-model:value="form.cron_expr" placeholder="0 0 3 * * *" data-testid="cron-expr"
+        /></div></n-form-item>
+        <div v-if="cronPreviewState.ok && cronPreviewState.runs.length" class="cron-next-runs" data-testid="cron-next-runs">
+          <span>接下来运行（{{ cronPreviewState.zoneHint }}）：</span>
+          <ol><li v-for="item in cronPreviewState.runs" :key="item">{{ item }}</li></ol>
+        </div>
         <n-form-item label="时区"
           ><n-input v-model:value="form.timezone" placeholder="Local 或 Asia/Shanghai"
         /></n-form-item>
@@ -91,6 +110,9 @@ import { useRoute, useRouter } from 'vue-router'
 import CronCleanupTargets from '../components/CronCleanupTargets.vue'
 import ResponsiveTable from '../components/common/ResponsiveTable.vue'
 import { parseSchedulePrefill } from '../utils/strmOutputs'
+import { CRON_PRESETS, cronPreview } from '../utils/cronPreview'
+import { getCloud115List } from '../utils/api/cloud115'
+import { getStrmOutputs } from '../utils/api/strm'
 import {
   NAlert,
   NButton,
@@ -190,7 +212,28 @@ const resetParams = () => {
     if (!form.value.task_name || handlers.value.some(handler => handler.name === form.value.task_name)) form.value.task_name = currentHandler.value.name
   }
 }
+// 参数下拉：115 账号与 STRM 输出按名称选择，不再手填 ID
+const paramSources = ref({ cloud115_id: null, strm_config_id: null })
+const loadParamSources = async () => {
+  const [accounts, outputs] = await Promise.allSettled([getCloud115List(), getStrmOutputs()])
+  const listOf = r => { const d = r?.data?.data; return Array.isArray(d) ? d : (d?.data || []) }
+  paramSources.value = {
+    cloud115_id: accounts.status === 'fulfilled' ? listOf(accounts.value).map(a => ({ label: `${a.name || '115 账号'}（ID ${a.id}）`, value: a.id })) : null,
+    strm_config_id: outputs.status === 'fulfilled' ? listOf(outputs.value).map(o => ({ label: `#${o.id} ${o.local_path || o.net_disk_path || ''}`.trim(), value: o.id, cloud115_id: o.cloud115_id })) : null
+  }
+}
+const paramOptions = computed(() => Object.fromEntries(Object.entries(paramSources.value).filter(([, list]) => Array.isArray(list) && list.length)))
+const onParamSelected = (key, value) => {
+  if (key !== 'strm_config_id') return
+  const output = paramSources.value.strm_config_id?.find(item => item.value === value)
+  const needsAccount = (currentHandler.value?.parameters || []).some(p => p.key === 'cloud115_id')
+  if (output?.cloud115_id && needsAccount) form.value.params.cloud115_id = output.cloud115_id
+}
+const cronPresetOptions = CRON_PRESETS.map(preset => ({ label: `${preset.label}（${preset.value}）`, value: preset.value }))
+const cronPresetValue = computed(() => CRON_PRESETS.find(preset => preset.value === String(form.value.cron_expr || '').trim())?.value || null)
+const cronPreviewState = computed(() => (showEdit.value ? cronPreview(form.value.cron_expr, form.value.timezone, 3) : { ok: true, runs: [] }))
 const edit = (row) => {
+  loadParamSources()
   form.value = row
     ? JSON.parse(JSON.stringify(row))
     : {
@@ -382,6 +425,29 @@ onBeforeUnmount(() => {
 <style scoped>
 .schedule-page {
   padding: 24px;
+}
+.cron-expr-field {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  flex-wrap: wrap;
+}
+.cron-preset {
+  flex: 0 0 220px;
+  max-width: 100%;
+}
+.cron-expr-field :deep(.n-input) {
+  flex: 1 1 180px;
+}
+.cron-next-runs {
+  margin: -8px 0 16px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.cron-next-runs ol {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-variant-numeric: tabular-nums;
 }
 .schedule-page p {
   color: var(--text-color-3);

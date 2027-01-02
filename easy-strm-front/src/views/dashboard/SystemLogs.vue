@@ -1,7 +1,7 @@
 <template>
   <div class="system-logs-panel space-y-4">
     <!-- 工具栏 -->
-    <PageCard title="系统日志中心" subtitle="Logs">
+    <PageCard>
       <div class="flex flex-wrap items-center gap-3">
         <n-select
           v-model:value="selectedLogFile"
@@ -62,8 +62,33 @@
         <span class="text-slate-400">debug 文件是包含所有级别的完整时间线；点击 req / task 可只看该请求或任务的全部日志。</span>
       </div>
       <n-spin :show="logLoading" class="system-logs-content">
+        <!-- 行数多时用虚拟滚动（5000 行也只渲染可见部分）；少量行直接渲染 -->
+        <div v-if="useVirtualLogs" data-testid="system-logs-virtual">
+        <n-virtual-list
+          class="system-logs-virtual rounded-xl bg-slate-950 font-mono text-xs leading-relaxed text-slate-300"
+          :items="virtualLines"
+          :item-size="20"
+          item-resizable
+          :padding-top="16"
+          :padding-bottom="16"
+        >
+          <template #default="{ item: line }">
+            <div :key="line.key" class="whitespace-pre-wrap break-words px-4">
+              <template v-if="line.parsed">
+              <span class="text-slate-500">{{ line.time }} </span>
+              <span :class="levelClass(line.level)">{{ line.level.padEnd(5) }} </span>
+              <span v-if="line.req !== '-'" class="log-token text-sky-400" title="只看该请求" @click="filterBy('req=' + line.req)">req={{ shortId(line.req) }} </span>
+              <span v-if="line.task !== '-'" class="log-token text-emerald-400" title="只看该任务" @click="filterBy('task=' + line.task)">task={{ line.task }} </span>
+              <span class="log-token text-violet-300" title="只看该模块" @click="filterBy('module=' + line.module)">[{{ line.module }}] </span>
+              <span :class="messageClass(line.level)">{{ line.message }}</span>
+            </template>
+            <span v-else>{{ line.raw }}</span>
+            </div>
+          </template>
+        </n-virtual-list>
+        </div>
         <div
-          v-if="parsedLines.length"
+          v-else-if="parsedLines.length"
           class="system-logs-text rounded-xl bg-slate-950 p-4 font-mono text-xs leading-relaxed text-slate-300 overflow-auto"
         >
           <div v-for="(line, index) in parsedLines" :key="index" class="whitespace-pre-wrap break-words">
@@ -87,7 +112,7 @@
 <script setup>
 import { computed, h, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { NButton, NIcon, NInput, NInputNumber, NSelect, NSpin, NSwitch, NTag, useMessage } from 'naive-ui'
+import { NButton, NIcon, NInput, NInputNumber, NSelect, NSpin, NSwitch, NTag, NVirtualList, useMessage } from 'naive-ui'
 import { RefreshOutline } from '@vicons/ionicons5'
 import PageCard from '../../components/common/PageCard.vue'
 import EmptyState from '../../components/common/EmptyState.vue'
@@ -129,6 +154,10 @@ const logFileOptions = computed(() => {
 })
 
 const parsedLines = computed(() => logLines.value.map(parseLogLine))
+// 超过该行数改用虚拟滚动
+const VIRTUAL_LOG_THRESHOLD = 300
+const useVirtualLogs = computed(() => parsedLines.value.length > VIRTUAL_LOG_THRESHOLD)
+const virtualLines = computed(() => parsedLines.value.map((line, index) => ({ ...line, key: index })))
 
 const summaryText = computed(() => {
   const base = `${selectedLogFile.value || '未选择文件'}：显示最近 ${logMeta.value.matched} 条匹配日志，最新在上方`
@@ -246,6 +275,10 @@ Promise.all([loadLogFiles(), loadLogConfig()])
 @media (max-width: 639px) {
   .logs-toolbar-file,
   .logs-toolbar-keyword { width: 100%; }
+}
+.system-logs-virtual {
+  height: calc(100vh - 300px);
+  min-height: 240px;
 }
 .log-token {
   cursor: pointer;

@@ -123,7 +123,7 @@
         </div>
         <n-button size="small" quaternary @click="handleCheckedRowKeys([])">清除选择</n-button>
       </div>
-      <p v-else class="text-xs text-slate-400 dark:text-slate-500" data-testid="file-selection-hint">勾选文件或目录后，可执行识别、整理、重命名、刮削等操作。</p>
+      <p v-else class="text-xs text-slate-500 dark:text-slate-400" data-testid="file-selection-hint">勾选文件或目录后，可执行识别、整理、重命名、刮削等操作。</p>
 
       <!-- 文件列表 -->
       <div class="overflow-x-auto">

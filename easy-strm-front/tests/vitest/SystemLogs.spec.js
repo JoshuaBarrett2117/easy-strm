@@ -93,4 +93,15 @@ describe('SystemLogs 过滤', () => {
     expect(api.getLogFileContent).toHaveBeenCalledWith('debug_2026-11-25.log', 500, { level: '', q: '' })
     wrapper.unmount()
   })
+
+  it('超过 300 行时改用虚拟滚动，只渲染可见部分', async () => {
+    globalThis.ResizeObserver ||= class { observe() {} unobserve() {} disconnect() {} }
+    window.matchMedia ||= () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })
+    const many = Array.from({ length: 2000 }, (_, i) => `[2026-11-25 10:00:00][INFO][req=-][task=-][module=m][trace=-] 第 ${i} 行`).join('\n')
+    api.getLogFileContent.mockResolvedValue({ data: { data: { content: many, matched: 2000, truncated: false } } })
+    const wrapper = await mountLogs()
+    expect(wrapper.find('[data-testid="system-logs-virtual"]').exists()).toBe(true)
+    expect(wrapper.findAll('.log-token').length).toBeLessThan(2000)
+    wrapper.unmount()
+  })
 })

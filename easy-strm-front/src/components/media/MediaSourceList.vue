@@ -35,7 +35,7 @@
     <section v-if="mediaSources.length" class="mb-4">
       <div>
         <h3 class="text-base font-bold text-slate-800 dark:text-white">最近媒体源</h3>
-        <span class="mt-1 block text-xs text-slate-400 dark:text-slate-500">优先从这里进入浏览和整理</span>
+        <span class="mt-1 block text-xs text-slate-500 dark:text-slate-400">优先从这里进入浏览和整理</span>
       </div>
       <div class="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <button
@@ -52,7 +52,7 @@
             </n-tag>
           </div>
           <div class="mt-3 break-all font-mono text-xs text-slate-500 dark:text-slate-400">{{ source.path || '/' }}</div>
-          <div class="mt-3 flex flex-wrap justify-between gap-2 text-xs text-slate-400 dark:text-slate-500">
+          <div class="mt-3 flex flex-wrap justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
             <span>{{ getOrganizeDefaultsSummary(source) }}</span>
             <span>{{ getWatchStatusLabel(source) }}</span>
           </div>
@@ -173,7 +173,7 @@ const sourceOverviewCards = computed(() => [
 const highlightedSources = computed(() => mediaSources.value.slice(0, 3))
 
 // --- 表格列定义(render 中读取的 ref 会被表格渲染副作用跟踪，自动响应更新) ---
-const mutedText = 'text-[13px] text-slate-400 dark:text-slate-500'
+const mutedText = 'text-[13px] text-slate-500 dark:text-slate-400'
 
 const rowActionOptions = [
   {
@@ -265,7 +265,7 @@ const columns = [
         { type: getWatchStatusType(row), size: 'small' },
         { default: () => getWatchStatusLabel(row) }
       ),
-      h('span', { class: 'text-xs leading-snug text-slate-400 dark:text-slate-500' }, getWatchStatusDescription(row))
+      h('span', { class: 'text-xs leading-snug text-slate-500 dark:text-slate-400' }, getWatchStatusDescription(row))
     ])
   },
   {

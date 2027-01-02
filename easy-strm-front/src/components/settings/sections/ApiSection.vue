@@ -7,13 +7,13 @@
       <n-form-item label="外部 API 地址">
         <div class="w-full">
           <n-input v-model:value="model.base_url" placeholder="例如 https://example.com/api" clearable />
-          <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">用于生成外部访问地址，留空时使用当前服务地址。</p>
+          <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">用于生成外部访问地址，留空时使用当前服务地址。</p>
         </div>
       </n-form-item>
       <n-form-item label="API Key">
         <div class="w-full">
           <SecretConfigInput v-model:value="model.api_key" :placeholder="model.has_api_key ? '已配置，留空保持不变' : '保存时自动生成'" clearable secret-key="global_api_key" :has-saved="model.has_api_key" :reset-key="saved" />
-          <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">第三方请求请使用 X-API-Key 请求头访问现有 API。</p>
+          <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">第三方请求请使用 X-API-Key 请求头访问现有 API。</p>
         </div>
       </n-form-item>
     </n-form>

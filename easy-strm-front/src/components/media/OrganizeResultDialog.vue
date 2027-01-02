@@ -16,19 +16,19 @@
     <div v-if="normalizedSummary" class="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
       <div class="flex flex-col items-center rounded-xl bg-slate-500/10 px-4 py-3">
         <span class="text-2xl font-bold tabular-nums text-slate-600 dark:text-slate-300">{{ normalizedSummary.total || 0 }}</span>
-        <span class="mt-1 text-xs text-slate-400 dark:text-slate-500">总计</span>
+        <span class="mt-1 text-xs text-slate-500 dark:text-slate-400">总计</span>
       </div>
       <div class="flex flex-col items-center rounded-xl bg-emerald-500/10 px-4 py-3">
         <span class="text-2xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400">{{ normalizedSummary.success || 0 }}</span>
-        <span class="mt-1 text-xs text-slate-400 dark:text-slate-500">成功</span>
+        <span class="mt-1 text-xs text-slate-500 dark:text-slate-400">成功</span>
       </div>
       <div class="flex flex-col items-center rounded-xl bg-amber-500/10 px-4 py-3">
         <span class="text-2xl font-bold tabular-nums text-amber-600 dark:text-amber-400">{{ normalizedSummary.skipped || 0 }}</span>
-        <span class="mt-1 text-xs text-slate-400 dark:text-slate-500">跳过</span>
+        <span class="mt-1 text-xs text-slate-500 dark:text-slate-400">跳过</span>
       </div>
       <div class="flex flex-col items-center rounded-xl bg-red-500/10 px-4 py-3">
         <span class="text-2xl font-bold tabular-nums text-red-600 dark:text-red-400">{{ normalizedSummary.failed || 0 }}</span>
-        <span class="mt-1 text-xs text-slate-400 dark:text-slate-500">失败</span>
+        <span class="mt-1 text-xs text-slate-500 dark:text-slate-400">失败</span>
       </div>
     </div>
 
