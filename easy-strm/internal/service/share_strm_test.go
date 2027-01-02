@@ -290,6 +290,7 @@ func TestShareStrmPathsAndValidation(t *testing.T) {
 }
 
 func TestShareStrmExportCreatesEpisodesWithoutTransfer(t *testing.T) {
+	jobs := captureSubtitleJobs(t)
 	s, store, c := strmFixture(t)
 	mini := miniredis.RunT(t)
 	redisClient := redis.NewClient(&redis.Options{Addr: mini.Addr()})
@@ -331,6 +332,15 @@ func TestShareStrmExportCreatesEpisodesWithoutTransfer(t *testing.T) {
 	}
 	if c.receives != 0 {
 		t.Fatal("导出时不应转存")
+	}
+	// 新建的两个 STRM 都排队同步分享内同目录字幕。
+	if len(*jobs) != 2 {
+		t.Fatalf("字幕排队: %+v", *jobs)
+	}
+	for _, job := range *jobs {
+		if job.ShareCode != "share" || job.CloudDir != "Show" || job.Video != "Show.S02E03E04.mkv" || job.ConfigID != ShareSubtitleConfigID || job.Account != cfg.Cloud115ID || job.Source != "share" {
+			t.Fatalf("字幕任务字段: %+v", job)
+		}
 	}
 	for key, entry := range store.entries {
 		if key != "entry" && (entry.FilePath == "" || entry.FileID != "") {

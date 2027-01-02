@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path"
 	"path/filepath"
 	"reflect"
@@ -745,6 +746,7 @@ func (e *shareSourceExport) writeLocked(ctx context.Context, localPath, identity
 	}
 	defer unlock()
 
+	_, statErr := os.Stat(localPath)
 	changed, err := e.write(ctx, localPath, exportKey)
 	if changed {
 		e.result.Written++
@@ -753,7 +755,19 @@ func (e *shareSourceExport) writeLocked(ctx context.Context, localPath, identity
 		return changed, err
 	}
 	e.recordAttemptKey(identity, exportKey, false)
-	return changed, e.registerExportedFile(ctx, localPath)
+	if err = e.registerExportedFile(ctx, localPath); err != nil {
+		return changed, err
+	}
+	if changed && os.IsNotExist(statErr) {
+		e.queueSubtitles(localPath)
+	}
+	return changed, nil
+}
+
+// queueSubtitles 新建的分享 STRM 排队同步分享内同目录字幕（异步；开关为 strm_subtitle_sync:-1，默认开）。
+func (e *shareSourceExport) queueSubtitles(localPath string) {
+	EnqueueStrmSubtitles(SubtitleJob{ConfigID: ShareSubtitleConfigID, Account: e.cfg.Cloud115ID, CloudDir: path.Dir(e.file.Path), Video: e.file.Name,
+		StrmPath: localPath, Source: "share", ShareCode: e.entry.ShareCode, SharePassword: e.entry.Password})
 }
 
 // write 写出 STRM：有输出锁时先登记计划导出键再发布，否则直接写本地文件。

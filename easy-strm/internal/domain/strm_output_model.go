@@ -20,6 +20,8 @@ type StrmOutputView struct {
 	MediaSourceName string               `json:"media_source_name"`
 	Schedules       []StrmOutputSchedule `json:"schedules"`
 	FileCount       int                  `json:"file_count"`
+	// SubtitleSyncEnabled 新生成 STRM 时是否同步拉取同目录字幕（默认开启）。
+	SubtitleSyncEnabled bool `json:"subtitle_sync_enabled"`
 }
 
 // StrmOutputFilter 列表筛选：MediaSourceID>0 只看该媒体源；Unattached 只看未关联媒体源的输出。
@@ -38,4 +40,6 @@ type StrmOutputInput struct {
 	Extension            string `json:"extension"`
 	BehaviorSyncEnabled  bool   `json:"behavior_sync_enabled"`
 	BehaviorSyncInterval int    `json:"behavior_sync_interval"`
+	// SubtitleSyncEnabled 字幕同步开关；nil 表示不修改（新建输出默认开启）。
+	SubtitleSyncEnabled *bool `json:"subtitle_sync_enabled"`
 }

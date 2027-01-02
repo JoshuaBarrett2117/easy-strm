@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -113,6 +114,18 @@ func (s *Scheduler) collectCloud115StrmFiles(strmConfig *store.StrmConfig, accou
 	return files, nil
 }
 
+// queueStrmSubtitles 新建 STRM 后排队同步同目录字幕（异步，不影响生成）。
+func queueStrmSubtitles(strmConfig *store.StrmConfig, source string) func(service.Cloud115StrmFile, string) {
+	return func(file service.Cloud115StrmFile, strmPath string) {
+		account := file.Account
+		if account <= 0 {
+			account = strmConfig.Cloud115Id
+		}
+		service.EnqueueStrmSubtitles(service.SubtitleJob{ConfigID: strmConfig.ID, Account: account,
+			CloudDir: path.Join(filepath.ToSlash(strmConfig.NetDiskPath), filepath.ToSlash(file.Dir)), Video: file.Filename, StrmPath: strmPath, Source: source})
+	}
+}
+
 func recordStrmFile(configID int) func(service.Cloud115StrmFile, string) error {
 	return func(file service.Cloud115StrmFile, localPath string) error {
 		_, err := store.UpsertStrmFile(configID, file.Name, file.Key, file.PickCode, file.Sha1, file.Size, localPath)
@@ -150,7 +163,7 @@ func (s *Scheduler) RunIncrementalSync(strmConfig *store.StrmConfig, account *st
 	}
 	synced, err := service.SyncCloud115Strm(context.Background(), output, service.Cloud115StrmSyncRequest{
 		Mode: service.StrmModeIncremental, Root: strmConfig.LocalPath, ServerURL: config.Get().ServerURL, CloudBase: strmConfig.NetDiskPath,
-		Files: files, Existing: existing, Record: recordStrmFile(strmConfig.ID),
+		Files: files, Existing: existing, Record: recordStrmFile(strmConfig.ID), Created: queueStrmSubtitles(strmConfig, "incremental"),
 		Forget:    func(record service.StrmRecord) error { return store.DeleteStrmFileByPath(strmConfig.ID, record.Key) },
 		Cancelled: func() bool { return s.tasks.IsCancelled(taskID) },
 		Warn:      pkglogger.Warn,
@@ -224,7 +237,7 @@ func (s *Scheduler) runFullStrmGenerate(strmConfig *store.StrmConfig, account *s
 	pkglogger.Info("[cron] Found %d files for full STRM generation", result.Total)
 	synced, err := service.SyncCloud115Strm(context.Background(), output, service.Cloud115StrmSyncRequest{
 		Mode: mode, Root: strmConfig.LocalPath, ServerURL: config.Get().ServerURL, CloudBase: strmConfig.NetDiskPath,
-		Files: files, Record: recordStrmFile(strmConfig.ID),
+		Files: files, Record: recordStrmFile(strmConfig.ID), Created: queueStrmSubtitles(strmConfig, string(mode)),
 		Cancelled: func() bool { return s.tasks.IsCancelled(taskID) },
 		Progress: func(total, processed, success, failed int) {
 			s.tasks.UpdateProgress(taskID, total, processed, success, failed)

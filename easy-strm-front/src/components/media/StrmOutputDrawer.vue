@@ -45,7 +45,7 @@
                     <div class="font-bold text-slate-800 dark:text-white">#{{ output.id }} · {{ accountName(output.cloud115_id) }}</div>
                     <div class="break-all"><span class="text-slate-400">网盘目录：</span><span class="font-mono">{{ output.net_disk_path }}</span></div>
                     <div class="break-all"><span class="text-slate-400">本地输出：</span><span class="font-mono">{{ output.local_path }}</span></div>
-                    <div class="text-slate-400">已登记 {{ output.file_count || 0 }} 个文件 · 115 事件增量 {{ output.behavior_sync_enabled ? `开（${output.behavior_sync_interval}s）` : '关' }}</div>
+                    <div class="text-slate-400">已登记 {{ output.file_count || 0 }} 个文件 · 115 事件增量 {{ output.behavior_sync_enabled ? `开（${output.behavior_sync_interval}s）` : '关' }} · 同步字幕 {{ output.subtitle_sync_enabled === false ? '关' : '开' }}</div>
                   </div>
                   <div class="flex flex-wrap gap-1">
                     <n-button size="tiny" @click="openEdit(output)">编辑</n-button>
@@ -113,6 +113,12 @@
           <n-switch v-model:value="form.behavior_sync_enabled" />
           <n-input-number v-model:value="form.behavior_sync_interval" :min="1" :disabled="!form.behavior_sync_enabled" class="w-40" />
           <span class="text-xs text-slate-400">秒</span>
+        </div>
+      </n-form-item>
+      <n-form-item label="同步字幕">
+        <div class="flex w-full items-center gap-3">
+          <n-switch v-model:value="form.subtitle_sync_enabled" data-testid="strm-output-subtitle-sync" />
+          <span class="text-xs text-slate-400">新生成 STRM 时，把网盘同目录的字幕（srt/ass/ssa/vtt/sub/idx/sup）下载到 STRM 旁；只处理新文件</span>
         </div>
       </n-form-item>
       <n-alert type="info" :show-icon="false">定时生成不在这里设置：保存后可在「定时任务管理」为该输出添加全量生成或增量同步任务。</n-alert>

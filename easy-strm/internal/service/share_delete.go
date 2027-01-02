@@ -217,6 +217,7 @@ func removeOwnedStrm(p string, ids map[string]bool) error {
 		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("删除STRM失败，保留分享记录供重试：%w", err)
 		}
+		RemoveStrmSubtitles(p)
 		return nil
 	}
 	if _, statErr := os.Stat(p); statErr == nil {

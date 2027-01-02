@@ -38,9 +38,17 @@ describe('STRM 输出：表单', () => {
   it('提交体不含 cron，编辑回填保留增量周期', () => {
     const form = formFromOutput({ id: 5, media_source_id: 1, cloud115_id: 2, net_disk_path: '/a', local_path: ' /strm ', extension: '.mkv', behavior_sync_enabled: true, behavior_sync_interval: 120, cron: '0 0 * * *' })
     const payload = buildOutputPayload(form)
-    expect(payload).toEqual({ media_source_id: 1, cloud115_id: 2, net_disk_path: '/a', local_path: '/strm', extension: '.mkv', behavior_sync_enabled: true, behavior_sync_interval: 120 })
+    expect(payload).toEqual({ media_source_id: 1, cloud115_id: 2, net_disk_path: '/a', local_path: '/strm', extension: '.mkv', behavior_sync_enabled: true, behavior_sync_interval: 120, subtitle_sync_enabled: true })
     expect('cron' in payload).toBe(false)
     expect(buildOutputPayload({ ...form, media_source_id: undefined, behavior_sync_interval: 0 })).toMatchObject({ media_source_id: null, behavior_sync_interval: 600 })
+  })
+
+  it('同步字幕默认开启，编辑回填与提交保留开关', () => {
+    expect(defaultOutputForm().subtitle_sync_enabled).toBe(true)
+    expect(formFromOutput({ id: 1 }).subtitle_sync_enabled).toBe(true)
+    const off = formFromOutput({ id: 1, subtitle_sync_enabled: false })
+    expect(off.subtitle_sync_enabled).toBe(false)
+    expect(buildOutputPayload(off).subtitle_sync_enabled).toBe(false)
   })
 
   it('校验：账号必须与媒体源一致，目录和后缀必填', () => {
