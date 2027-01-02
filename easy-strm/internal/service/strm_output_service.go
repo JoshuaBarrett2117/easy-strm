@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"sort"
 
@@ -39,8 +40,39 @@ func (s *StrmService) allMediaSources() ([]*domain.MediaSource, error) {
 
 // ListOutputs 列出 STRM 输出及其媒体源和定时任务。
 func (s *StrmService) ListOutputs(filter domain.StrmOutputFilter) ([]*domain.StrmOutputView, error) {
-	return s.strmConfigDAO.ListOutputs(filter)
+	list, err := s.strmConfigDAO.ListOutputs(filter)
+	if err != nil {
+		return nil, err
+	}
+	disabled, settingErr := strmSubtitleSyncDisabled(context.Background())
+	if settingErr != nil {
+		logger.Warnf("读取字幕同步开关失败，按默认开启展示: %v", settingErr)
+	}
+	for _, item := range list {
+		item.SubtitleSyncEnabled = !disabled[item.ID]
+	}
+	return list, nil
 }
+
+// ShareSubtitleSyncEnabled 分享 STRM 的字幕同步开关（默认开启）。
+func ShareSubtitleSyncEnabled(ctx context.Context) bool {
+	disabled, err := strmSubtitleSyncDisabled(ctx)
+	if err != nil {
+		logger.Warnf("读取分享字幕同步开关失败，按默认开启展示: %v", err)
+	}
+	return !disabled[ShareSubtitleConfigID]
+}
+
+// SetShareSubtitleSync 保存分享 STRM 的字幕同步开关。
+func SetShareSubtitleSync(enabled bool) error {
+	return setStrmSubtitleSync(ShareSubtitleConfigID, enabled)
+}
+
+// 字幕同步开关读写（便于测试替换）。
+var (
+	strmSubtitleSyncDisabled = dao.StrmSubtitleSyncDisabled
+	setStrmSubtitleSync      = dao.SetStrmSubtitleSync
+)
 
 // validateOutputSource 媒体源必须存在、为 115 类型且与输出同一账号。
 func (s *StrmService) validateOutputSource(mediaSourceID *int, cloud115ID int) error {
@@ -112,7 +144,16 @@ func (s *StrmService) SaveOutput(input domain.StrmOutputInput) (*domain.StrmConf
 	if err = s.strmConfigDAO.SaveOutput(c); err != nil {
 		return nil, err
 	}
-	logger.Infof("STRM 输出已保存: id=%d media_source=%v account=%d", c.ID, derefInt(c.MediaSourceID), c.Cloud115Id)
+	if input.SubtitleSyncEnabled != nil {
+		if err = setStrmSubtitleSync(c.ID, *input.SubtitleSyncEnabled); err != nil {
+			return nil, err
+		}
+	}
+	subtitle := "unchanged"
+	if input.SubtitleSyncEnabled != nil {
+		subtitle = fmt.Sprint(*input.SubtitleSyncEnabled)
+	}
+	logger.Infof("STRM 输出已保存: id=%d media_source=%v account=%d subtitle_sync=%s", c.ID, derefInt(c.MediaSourceID), c.Cloud115Id, subtitle)
 	return s.strmConfigDAO.GetByID(c.ID)
 }
 

@@ -147,6 +147,7 @@ type behaviorRun struct {
 	store   dao.BehaviorSession
 	account int
 	cookie  string
+	config  int // 本轮处理的 STRM 输出 ID（字幕同步读开关用）
 	roots   []behaviorScope
 	stats   *BehaviorStats
 	changed map[string]bool
@@ -194,7 +195,7 @@ func (service *BehaviorSyncService) Run(ctx context.Context, strmConfigID, limit
 	if len(batch) == 0 {
 		return stats, nil
 	}
-	run := &behaviorRun{service: service, store: store, account: account, cookie: cookie, stats: &stats, changed: map[string]bool{}}
+	run := &behaviorRun{service: service, store: store, account: account, cookie: cookie, config: strmConfigID, stats: &stats, changed: map[string]bool{}}
 	defer run.logSkipSummary(ctx)
 	resolved, err := run.resolveRoots(ctx, configured)
 	if err != nil {

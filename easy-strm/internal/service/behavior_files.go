@@ -197,7 +197,8 @@ func (run *behaviorRun) unlink(item domain.BehaviorIndex) error {
 	}
 	defer directory.Close()
 	err = directory.Remove(relative)
-	if errors.Is(err, os.ErrNotExist) {
+	if err == nil || errors.Is(err, os.ErrNotExist) {
+		RemoveStrmSubtitles(item.Path)
 		return nil
 	}
 	return err
@@ -248,6 +249,7 @@ func (run *behaviorRun) write(ctx context.Context, node BehaviorNode, root behav
 	}
 	run.stats.Generated++
 	run.changed[target] = true
+	EnqueueStrmSubtitles(SubtitleJob{ConfigID: run.config, Account: run.account, CloudDir: path.Dir(cloudPath), Video: path.Base(cloudPath), StrmPath: target, Source: "behavior"})
 	return nil
 }
 
@@ -565,6 +567,7 @@ func (run *behaviorRun) finishMove(ctx context.Context, item domain.BehaviorInde
 		}
 	}
 	if oldExists {
+		MoveStrmSubtitles(item.Path, item.PendingPath)
 		if err = run.unlink(item); err != nil {
 			return err
 		}

@@ -46,19 +46,40 @@ func (c *ShareStrmController) Settings(x *gin.Context) {
 		ErrorResp(x, 500, err.Error())
 		return
 	}
-	SuccessResp(x, v)
+	SuccessResp(x, shareStrmSettingsView{ShareStrmSettings: v, SubtitleSyncEnabled: shareSubtitleSyncEnabled(x.Request.Context())})
 }
+
+// shareStrmSettingsView 导出配置 + 字幕同步开关（开关单独保存在系统配置，不进入导出配置 JSON）。
+type shareStrmSettingsView struct {
+	domain.ShareStrmSettings
+	SubtitleSyncEnabled bool `json:"subtitle_sync_enabled"`
+}
+
+// 便于测试替换。
+var (
+	shareSubtitleSyncEnabled = service.ShareSubtitleSyncEnabled
+	setShareSubtitleSync     = service.SetShareSubtitleSync
+)
 
 // SaveSettings 验证并保存导出和转存目标。
 func (c *ShareStrmController) SaveSettings(x *gin.Context) {
-	var v domain.ShareStrmSettings
+	var v struct {
+		domain.ShareStrmSettings
+		SubtitleSyncEnabled *bool `json:"subtitle_sync_enabled"`
+	}
 	if x.ShouldBindJSON(&v) != nil {
 		ErrorResp(x, 400, "配置格式无效")
 		return
 	}
-	if err := c.s.SaveSettings(v); err != nil {
+	if err := c.s.SaveSettings(v.ShareStrmSettings); err != nil {
 		ErrorResp(x, 400, err.Error())
 		return
+	}
+	if v.SubtitleSyncEnabled != nil {
+		if err := setShareSubtitleSync(*v.SubtitleSyncEnabled); err != nil {
+			ErrorResp(x, 500, err.Error())
+			return
+		}
 	}
 	SuccessResp(x, nil)
 }

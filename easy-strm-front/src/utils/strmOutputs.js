@@ -40,7 +40,8 @@ export const defaultOutputForm = (source = null) => ({
   local_path: '',
   extension: DEFAULT_STRM_EXTENSION,
   behavior_sync_enabled: false,
-  behavior_sync_interval: 600
+  behavior_sync_interval: 600,
+  subtitle_sync_enabled: true
 })
 
 export const formFromOutput = output => ({
@@ -51,7 +52,8 @@ export const formFromOutput = output => ({
   local_path: output.local_path || '',
   extension: output.extension || DEFAULT_STRM_EXTENSION,
   behavior_sync_enabled: !!output.behavior_sync_enabled,
-  behavior_sync_interval: output.behavior_sync_interval || 600
+  behavior_sync_interval: output.behavior_sync_interval || 600,
+  subtitle_sync_enabled: output.subtitle_sync_enabled !== false
 })
 
 /** 提交体：不含 cron（定时只在定时任务中配置）。 */
@@ -62,7 +64,8 @@ export const buildOutputPayload = form => ({
   local_path: String(form.local_path || '').trim(),
   extension: String(form.extension || '').trim(),
   behavior_sync_enabled: !!form.behavior_sync_enabled,
-  behavior_sync_interval: Math.max(1, Number(form.behavior_sync_interval) || 600)
+  behavior_sync_interval: Math.max(1, Number(form.behavior_sync_interval) || 600),
+  subtitle_sync_enabled: form.subtitle_sync_enabled !== false
 })
 
 /** 表单校验，返回第一条错误；通过返回空串。 */

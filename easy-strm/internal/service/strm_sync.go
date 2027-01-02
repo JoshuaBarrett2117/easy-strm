@@ -53,6 +53,7 @@ func (s *StrmOutput) RemoveOwned(ctx context.Context, key, path string, forget f
 	if err = os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return false, err
 	}
+	RemoveStrmSubtitles(path)
 	if forget != nil {
 		if err = forget(); err != nil {
 			return false, err
@@ -152,6 +153,8 @@ type Cloud115StrmSyncRequest struct {
 	Progress  func(total, processed, success, failed int)
 	Processed func(file Cloud115StrmFile)
 	Warn      func(format string, args ...interface{})
+	// Created 在本次新建（之前不存在）的 STRM 写入并登记后调用，用于排队同步字幕等伴生文件；不得阻塞。
+	Created func(file Cloud115StrmFile, strmPath string)
 }
 
 // Cloud115StrmSyncResult 一次普通 STRM 生成的结果。Written 是成功写入（含内容未变）的文件数。
@@ -181,6 +184,10 @@ func SyncCloud115Strm(ctx context.Context, output *StrmOutput, req Cloud115StrmS
 		if req.Progress != nil {
 			req.Progress(result.Total, processed, success, failed)
 		}
+	}
+	if req.Mode == StrmModeFullClear {
+		// 先清空再全量重建属于重建历史数据，不触发字幕补拉。
+		req.Created = nil
 	}
 	switch req.Mode {
 	case StrmModeFull, StrmModeFullClear, StrmModeOrganize, StrmModeIncremental:
@@ -221,6 +228,7 @@ func SyncCloud115Strm(ctx context.Context, output *StrmOutput, req Cloud115StrmS
 				return result, nil
 			}
 			entry := PlanCloud115Strm(req.Root, req.ServerURL, req.Extension, req.CloudBase, file)
+			added := output.Added
 			if _, err := output.Publish(ctx, entry); err != nil {
 				warn("生成STRM文件失败 %s: %v", file.Name, err)
 				continue
@@ -229,6 +237,9 @@ func SyncCloud115Strm(ctx context.Context, output *StrmOutput, req Cloud115StrmS
 				if err := req.Record(file, entry.Path); err != nil {
 					return result, err
 				}
+			}
+			if req.Created != nil && output.Added > added {
+				req.Created(file, entry.Path)
 			}
 			result.Written++
 		}
@@ -251,6 +262,7 @@ func SyncCloud115Strm(ctx context.Context, output *StrmOutput, req Cloud115StrmS
 			return result, nil
 		}
 		entry := PlanCloud115Strm(req.Root, req.ServerURL, req.Extension, req.CloudBase, file)
+		added := output.Added
 		_, err := output.Publish(ctx, entry)
 		processed++
 		if err != nil {
@@ -263,6 +275,9 @@ func SyncCloud115Strm(ctx context.Context, output *StrmOutput, req Cloud115StrmS
 			if err = req.Record(file, entry.Path); err != nil {
 				return result, err
 			}
+		}
+		if req.Created != nil && output.Added > added {
+			req.Created(file, entry.Path)
 		}
 		result.Written++
 		progress(processed, result.Written, result.Failed)

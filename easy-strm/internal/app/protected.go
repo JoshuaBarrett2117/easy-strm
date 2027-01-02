@@ -180,6 +180,7 @@ func SetupProtectedRoutes(r *gin.Engine, deps Deps) *service.EmbyProxyService {
 		return link.Url.Url, nil
 	})
 	shareStrmController := controller.NewShareStrmController(shareStrmService)
+	configureSubtitleSync(client, cloud115DAO, systemConfigDAO)
 	shareRecordService.SetAutoStrmExportContext(shareStrmService.StartAutoExportContext)
 	shareRecordService.SetStrmDeleteGuard(shareStrmService)
 	if err := shareRecordService.RecoverOperations(context.Background()); err != nil {
