@@ -33,9 +33,17 @@ describe('侧栏菜单', () => {
 
   it('非管理员隐藏 Emby 管理与监控、系统设置、系统日志', () => {
     const paths = visibleMenuSections(false).flatMap(section => section.items.map(item => item.path))
-    for (const path of ['/dashboard/emby-management', '/dashboard/emby-monitor', '/dashboard/settings', '/dashboard/system-logs']) expect(paths).not.toContain(path)
+    for (const path of ['/dashboard/emby-management', '/dashboard/emby-monitor', '/dashboard/settings', '/dashboard/system-logs', '/dashboard/network', '/dashboard/cache']) expect(paths).not.toContain(path)
     expect(paths).toContain('/dashboard/files?panel=strm')
     expect(visibleMenuSections(true).flatMap(section => section.items).length).toBe(items.length)
+  })
+
+  it('仅管理员的菜单项对应路由同样标记 adminOnly（无 403 入口）', () => {
+    const children = routes.find(route => route.path === '/dashboard').children
+    for (const item of items.filter(entry => entry.adminOnly)) {
+      const route = children.find(child => `/dashboard/${child.path}` === item.path.split('?')[0])
+      expect(route?.meta?.adminOnly, item.path).toBe(true)
+    }
   })
 
   it('STRM 输出菜单 = 文件页 ?panel=strm，两项高亮互斥', () => {

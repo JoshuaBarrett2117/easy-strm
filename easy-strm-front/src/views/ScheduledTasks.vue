@@ -321,15 +321,18 @@ const columns = [
     width: 170,
     render: (r) => handlers.value.find((h) => h.key === r.handler)?.name || r.handler
   },
-  { title: '周期 / 时区', key: 'cron_expr', width: 200, render: (r) => `${r.cron_expr} / ${r.timezone}` },
+  { title: '周期 / 时区', key: 'cron_expr', width: 200, render: (r) => (r.manual_only ? '—' : `${r.cron_expr} / ${r.timezone}`) },
   {
     title: '状态',
     key: 'status',
     width: 80,
-    render: (r) => h(NTag, { type: r.status === 'enabled' ? 'success' : 'default' }, () => stateNames[r.status])
+    // 仅手动任务不进调度器：显示“仅手动”，不显示启用/停用与下次执行
+    render: (r) => (r.manual_only
+      ? h(NTag, { type: 'info' }, () => '仅手动')
+      : h(NTag, { type: r.status === 'enabled' ? 'success' : 'default' }, () => stateNames[r.status]))
   },
   { title: '最近结果', key: 'last_run_status', width: 110, render: (r) => stateNames[r.last_run_status] || '未执行' },
-  { title: '下次执行', key: 'next_run_time', width: 185, render: (r) => time(r.next_run_time) },
+  { title: '下次执行', key: 'next_run_time', width: 185, render: (r) => (r.manual_only ? '—' : time(r.next_run_time)) },
   {
     title: '操作',
     key: 'actions',
@@ -337,7 +340,7 @@ const columns = [
     render: (r) =>
       h(NSpace, {}, () => [
         button('编辑', () => edit(r), r),
-        button(r.status === 'enabled' ? '停用' : '启用', () => toggle(r), r),
+        ...(r.manual_only ? [] : [button(r.status === 'enabled' ? '停用' : '启用', () => toggle(r), r)]),
         button('立即执行', () => run(r), r),
         button('记录', () => openRuns(r), r),
         button('删除', () => remove(r), r, r.builtin)

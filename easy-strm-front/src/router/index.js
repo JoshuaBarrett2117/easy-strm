@@ -62,6 +62,7 @@ export const routes = [
         component: NetworkCenter,
         meta: {
           title: '网络测试',
+          adminOnly: true,
           description: '关键外部站点连通性检测与代理路径观察。'
         }
       },
@@ -70,6 +71,7 @@ export const routes = [
         component: CacheCenter,
         meta: {
           title: '缓存管理',
+          adminOnly: true,
           description: '查看 Redis 与识别/刮削缓存占用，并按类型清理。'
         }
       },
