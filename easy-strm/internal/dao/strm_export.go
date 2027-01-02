@@ -329,3 +329,107 @@ func (d *StrmExportDAO) MarkMissing(ctx context.Context, paths []string, id stri
 	}
 	return tx.Commit()
 }
+
+// TryLockPaths 在已有目录共享锁内一次性尝试独占多个规范路径，返回实际拿到的路径（其余由调用方逐个等待）。
+func (d *StrmExportDAO) TryLockPaths(ctx context.Context, paths []string) ([]string, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	rows, err := d.Conn.QueryContext(ctx, `SELECT p FROM unnest($1::text[]) WITH ORDINALITY AS t(p,i)
+ WHERE pg_try_advisory_lock(hashtextextended(p,34981)) ORDER BY i`, pq.Array(paths))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	locked := make([]string, 0, len(paths))
+	for rows.Next() {
+		var p string
+		if err = rows.Scan(&p); err != nil {
+			return locked, err
+		}
+		locked = append(locked, p)
+	}
+	return locked, rows.Err()
+}
+
+// UnlockPaths 释放 TryLockPaths 拿到的路径锁。
+func (d *StrmExportDAO) UnlockPaths(paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	d.Conn.ExecContext(context.Background(), `SELECT pg_advisory_unlock(hashtextextended(p,34981)) FROM unnest($1::text[]) p`, pq.Array(paths))
+}
+
+// PathOwner 是某个输出路径上的一条归属记录（export_key 为空表示只有路径级归属）。
+type PathOwner struct{ Owner, Key string }
+
+// CheckPaths 批量读取多个路径的归属记录，语义与逐个 CheckPath 相同。
+func (d *StrmExportDAO) CheckPaths(ctx context.Context, paths []string) (map[string][]PathOwner, error) {
+	out := make(map[string][]PathOwner, len(paths))
+	if len(paths) == 0 {
+		return out, nil
+	}
+	rows, err := d.Conn.QueryContext(ctx, strmExportCheckPathsSQL, pq.Array(paths))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var p string
+		var o PathOwner
+		if err = rows.Scan(&p, &o.Owner, &o.Key); err != nil {
+			return nil, err
+		}
+		out[p] = append(out[p], o)
+	}
+	return out, rows.Err()
+}
+
+const strmExportCheckPathsSQL = `SELECT output_path,owner_key,export_key FROM t_strm_export_state WHERE output_path=ANY($1::text[]) AND state<>'missing'
+ UNION ALL SELECT output_path,owner_key,'' FROM t_strm_export_history WHERE output_path=ANY($1::text[])
+ UNION ALL SELECT f.local_strm_path,CASE WHEN f.strm_config_id=-1 THEN 'share:default' ELSE 'cloud115:'||f.strm_config_id::text END,''
+ FROM t_strm_file f WHERE f.local_strm_path=ANY($1::text[])
+ AND NOT EXISTS(SELECT 1 FROM t_strm_export_state s WHERE s.output_path=f.local_strm_path)`
+
+// ReserveMany 批量在写文件前保留归属（同 Reserve）。
+func (d *StrmExportDAO) ReserveMany(ctx context.Context, owner string, paths []string) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	_, e := d.Conn.ExecContext(ctx, `INSERT INTO t_strm_export_history SELECT $1,p,'写入预留' FROM unnest($2::text[]) p ON CONFLICT DO NOTHING`, owner, pq.Array(paths))
+	return e
+}
+
+// SaveMany 在一个事务内批量登记写入结果，语义与逐个 Save 相同；同一批内 owner 相同且 export_key 不得重复。
+func (d *StrmExportDAO) SaveMany(ctx context.Context, owner, run string, states []ExportState) error {
+	if len(states) == 0 {
+		return nil
+	}
+	keys := make([]string, len(states))
+	paths := make([]string, len(states))
+	contents := make([]string, len(states))
+	mappings := make([]string, len(states))
+	playbacks := make([]string, len(states))
+	for i, s := range states {
+		keys[i], paths[i], contents[i], mappings[i], playbacks[i] = s.Key, s.Path, s.Content, s.Mapping, s.Playback
+	}
+	tx, e := d.Conn.BeginTx(ctx, nil)
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	if _, e = tx.ExecContext(ctx, `INSERT INTO t_strm_export_history SELECT s.owner_key,s.output_path,'路径变化'
+ FROM t_strm_export_state s JOIN unnest($2::text[],$3::text[]) t(k,p) ON s.export_key=t.k
+ WHERE s.owner_key=$1 AND s.output_path<>t.p ON CONFLICT DO NOTHING`, owner, pq.Array(keys), pq.Array(paths)); e != nil {
+		return e
+	}
+	if _, e = tx.ExecContext(ctx, `INSERT INTO t_strm_export_state AS cur(owner_key,export_key,output_path,content_fingerprint,mapping_fingerprint,share_strm_id,last_seen_run_id,exported_at)
+ SELECT $1,k,p,c,m,pb,$7,now() FROM unnest($2::text[],$3::text[],$4::text[],$5::text[],$6::text[]) t(k,p,c,m,pb)
+ ON CONFLICT(owner_key,export_key) DO UPDATE SET output_path=EXCLUDED.output_path,content_fingerprint=EXCLUDED.content_fingerprint,
+ mapping_fingerprint=EXCLUDED.mapping_fingerprint,share_strm_id=EXCLUDED.share_strm_id,last_seen_run_id=EXCLUDED.last_seen_run_id,state='active',
+ exported_at=CASE WHEN cur.content_fingerprint<>EXCLUDED.content_fingerprint OR cur.mapping_fingerprint<>EXCLUDED.mapping_fingerprint THEN now() ELSE cur.exported_at END`,
+		owner, pq.Array(keys), pq.Array(paths), pq.Array(contents), pq.Array(mappings), pq.Array(playbacks), run); e != nil {
+		return e
+	}
+	return tx.Commit()
+}

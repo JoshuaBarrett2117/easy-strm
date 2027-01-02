@@ -1,0 +1,32 @@
+# golangci-lint v2。CI 只报告新增问题（only-new-issues），历史遗留问题不阻塞合并。
+version: "2"
+run:
+  timeout: 10m
+  tests: true
+linters:
+  default: standard # errcheck, govet, ineffassign, staticcheck, unused
+  settings:
+    errcheck:
+      exclude-functions:
+        - (*database/sql.Rows).Close
+        - (*database/sql.Tx).Rollback
+        - (io.Closer).Close
+        - (net/http.ResponseWriter).Write
+    staticcheck:
+      checks:
+        - all
+        - -ST1000 # 包注释
+        - -ST1003 # 命名风格（历史代码大量中文/缩写）
+        - -ST1016 # 接收者名一致
+        - -ST1020
+        - -ST1021
+        - -ST1022
+        - -QF1008
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - std-error-handling
+formatters:
+  enable:
+    - gofmt

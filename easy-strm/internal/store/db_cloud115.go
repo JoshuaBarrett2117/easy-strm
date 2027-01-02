@@ -1,14 +1,24 @@
 package store
 
 import (
+	"database/sql"
 	pkglogger "easy-strm/internal/pkg/logger"
 	"fmt"
 )
 
 func GetCloud115ByID(id int) (*Cloud115, error) {
+	return getCloud115ByID(db, id)
+}
+
+// GetCloud115ByIDForPlayback 同 GetCloud115ByID，走播放专用连接池（查询本身不变，不增加往返）。
+func GetCloud115ByIDForPlayback(id int) (*Cloud115, error) {
+	return getCloud115ByID(PlaybackDB(), id)
+}
+
+func getCloud115ByID(database *sql.DB, id int) (*Cloud115, error) {
 	pkglogger.Debug("Getting cloud_115 by ID: %d", id)
 	cloud115 := &Cloud115{}
-	err := db.QueryRow(`SELECT id, name, cookie, COALESCE(cookie_source, ''), refresh_token, access_token, expires_in,
+	err := database.QueryRow(`SELECT id, name, cookie, COALESCE(cookie_source, ''), refresh_token, access_token, expires_in,
 		COALESCE(transfer_account_id, 0), COALESCE(transfer_directory, ''),
 		COALESCE(account_type, 'resource'), COALESCE(quota_used, 0), COALESCE(priority, 5),
 		COALESCE(status, 'active'), cooling_start_time,

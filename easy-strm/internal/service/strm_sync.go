@@ -148,11 +148,13 @@ type Cloud115StrmSyncRequest struct {
 	Files     []Cloud115StrmFile
 	Existing  []StrmRecord // 增量模式：本配置已登记的文件
 	Record    func(file Cloud115StrmFile, localPath string) error
-	Forget    func(record StrmRecord) error
-	Cancelled func() bool
-	Progress  func(total, processed, success, failed int)
-	Processed func(file Cloud115StrmFile)
-	Warn      func(format string, args ...interface{})
+	// RecordBatch 非空时替代 Record，按批登记（每批一次 PG 往返）；files 与 localPaths 一一对应。
+	RecordBatch func(files []Cloud115StrmFile, localPaths []string) error
+	Forget      func(record StrmRecord) error
+	Cancelled   func() bool
+	Progress    func(total, processed, success, failed int)
+	Processed   func(file Cloud115StrmFile)
+	Warn        func(format string, args ...interface{})
 	// Created 在本次新建（之前不存在）的 STRM 写入并登记后调用，用于排队同步字幕等伴生文件；不得阻塞。
 	Created func(file Cloud115StrmFile, strmPath string)
 }
@@ -195,6 +197,77 @@ func SyncCloud115Strm(ctx context.Context, output *StrmOutput, req Cloud115StrmS
 		return result, fmt.Errorf("未知的 STRM 生成模式: %s", req.Mode)
 	}
 
+	// flush 批量写入一批并按原有逐个语义汇总：strict=true（全量）时写入失败计入失败，否则（增量）只告警。
+	processed := 0
+	flush := func(batch []Cloud115StrmFile, strict bool) error {
+		if len(batch) == 0 {
+			return nil
+		}
+		entries := make([]StrmEntry, len(batch))
+		for i, file := range batch {
+			entries[i] = PlanCloud115Strm(req.Root, req.ServerURL, req.Extension, req.CloudBase, file)
+		}
+		outcomes := output.PublishBatch(ctx, entries)
+		okFiles := make([]Cloud115StrmFile, 0, len(batch))
+		okPaths := make([]string, 0, len(batch))
+		okAdded := make([]bool, 0, len(batch))
+		for i, outcome := range outcomes {
+			if outcome.Err != nil {
+				if strict {
+					result.Failed++
+				}
+				warn("生成STRM文件失败 %s: %v", batch[i].Name, outcome.Err)
+				continue
+			}
+			okFiles = append(okFiles, batch[i])
+			okPaths = append(okPaths, entries[i].Path)
+			okAdded = append(okAdded, outcome.Added)
+		}
+		if req.RecordBatch != nil {
+			if err := req.RecordBatch(okFiles, okPaths); err != nil {
+				return err
+			}
+		} else if req.Record != nil {
+			for i, file := range okFiles {
+				if err := req.Record(file, okPaths[i]); err != nil {
+					return err
+				}
+			}
+		}
+		for i, file := range okFiles {
+			if req.Created != nil && okAdded[i] {
+				req.Created(file, okPaths[i])
+			}
+			result.Written++
+			if strict && req.Processed != nil {
+				req.Processed(file)
+			}
+		}
+		if strict {
+			processed += len(batch)
+			progress(processed, result.Written, result.Failed)
+		}
+		return nil
+	}
+	// publishAll 逐个检查取消（调用方自行节流取消检查），攒满一批再写；取消时先写完已攒的部分。
+	publishAll := func(strict bool) error {
+		batch := make([]Cloud115StrmFile, 0, strmPublishBatchSize)
+		for _, file := range req.Files {
+			if cancelled() {
+				result.Cancelled = true
+				return flush(batch, strict)
+			}
+			batch = append(batch, file)
+			if len(batch) >= strmPublishBatchSize {
+				if err := flush(batch, strict); err != nil {
+					return err
+				}
+				batch = batch[:0]
+			}
+		}
+		return flush(batch, strict)
+	}
+
 	if req.Mode == StrmModeIncremental {
 		present := make(map[string]bool, len(req.Files))
 		for _, file := range req.Files {
@@ -222,26 +295,8 @@ func SyncCloud115Strm(ctx context.Context, output *StrmOutput, req Cloud115StrmS
 				result.Removed++
 			}
 		}
-		for _, file := range req.Files {
-			if cancelled() {
-				result.Cancelled = true
-				return result, nil
-			}
-			entry := PlanCloud115Strm(req.Root, req.ServerURL, req.Extension, req.CloudBase, file)
-			added := output.Added
-			if _, err := output.Publish(ctx, entry); err != nil {
-				warn("生成STRM文件失败 %s: %v", file.Name, err)
-				continue
-			}
-			if req.Record != nil {
-				if err := req.Record(file, entry.Path); err != nil {
-					return result, err
-				}
-			}
-			if req.Created != nil && output.Added > added {
-				req.Created(file, entry.Path)
-			}
-			result.Written++
+		if err := publishAll(false); err != nil {
+			return result, err
 		}
 		return result, nil
 	}
@@ -255,35 +310,11 @@ func SyncCloud115Strm(ctx context.Context, output *StrmOutput, req Cloud115StrmS
 			return result, fmt.Errorf("清空STRM目标目录失败: %w", err)
 		}
 	}
-	processed := 0
-	for _, file := range req.Files {
-		if cancelled() {
-			result.Cancelled = true
-			return result, nil
-		}
-		entry := PlanCloud115Strm(req.Root, req.ServerURL, req.Extension, req.CloudBase, file)
-		added := output.Added
-		_, err := output.Publish(ctx, entry)
-		processed++
-		if err != nil {
-			result.Failed++
-			progress(processed, result.Written, result.Failed)
-			warn("生成STRM文件失败 %s: %v", file.Name, err)
-			continue
-		}
-		if req.Record != nil {
-			if err = req.Record(file, entry.Path); err != nil {
-				return result, err
-			}
-		}
-		if req.Created != nil && output.Added > added {
-			req.Created(file, entry.Path)
-		}
-		result.Written++
-		progress(processed, result.Written, result.Failed)
-		if req.Processed != nil {
-			req.Processed(file)
-		}
+	if err := publishAll(true); err != nil {
+		return result, err
+	}
+	if result.Cancelled {
+		return result, nil
 	}
 	if result.Failed > 0 {
 		return result, fmt.Errorf("生成结束：成功%d，失败%d", result.Written, result.Failed)

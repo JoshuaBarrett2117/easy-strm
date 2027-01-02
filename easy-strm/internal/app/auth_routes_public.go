@@ -81,7 +81,7 @@ func SetupPublicRoutes(r *gin.Engine, deps Deps) {
 	playbackService := service.NewPlaybackRecordService(dao.NewPlaybackRecordDAO(store.Redis()))
 	directLinkController.SetRecordPlayback(playbackService.Record)
 	directLinkController.SetGetCloud115ByID(func(id int) (*controller.Cloud115AccountBrief, error) {
-		cloud115, err := store.GetCloud115ByID(id)
+		cloud115, err := store.GetCloud115ByIDForPlayback(id)
 		if err != nil {
 			return nil, err
 		}

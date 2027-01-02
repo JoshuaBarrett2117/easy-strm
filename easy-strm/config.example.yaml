@@ -11,3 +11,18 @@ emby_proxy:
   # 默认关闭；启用后客户端不支持的音视频编码可能直接播放失败，无法依靠转码兼容。
   force_direct_play: false
   proxy_error_strategy: reject
+
+# PostgreSQL 连接池（可选，以下为默认值；也可用环境变量 PG_MAX_OPEN_CONNS / PG_MAX_IDLE_CONNS /
+# PG_CONN_MAX_LIFETIME_SECONDS / PG_CONN_MAX_IDLE_TIME_SECONDS / PG_PLAYBACK_CONNS 覆盖）。
+# playback_conns 是播放取链专用的小连接池，后台任务占满主池时播放不排队；设为 0 则与主池共用。
+# postgresql:
+#   pool:
+#     max_open_conns: 40
+#     max_idle_conns: 10
+#     conn_max_lifetime_seconds: 3600
+#     conn_max_idle_time_seconds: 300
+#     playback_conns: 4
+
+# TMDB 全局限速（所有 TMDB 调用共用，429 时按 Retry-After 退避重试）；环境变量 TMDB_RATE_LIMIT。
+# tmdb:
+#   rate_limit: 30

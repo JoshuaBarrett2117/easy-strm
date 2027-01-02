@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math/rand"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -164,105 +166,120 @@ func (t *TaskRedisDAO) Get(taskID string) (map[string]interface{}, error) {
 }
 
 // UpdateStatus 更新任务状态
+// 已取消的任务不会被工作协程迟到的“运行中”等非终态状态改回（恢复请用 Resume）。
 func (t *TaskRedisDAO) UpdateStatus(taskID, status string) error {
-	task, err := t.Get(taskID)
-	if err != nil || task == nil {
-		return err
-	}
-
-	task["status"] = status
-	task["update_time"] = time.Now().Format("2006-01-02 15:04:05")
-	return t.save(taskID, task)
+	return t.mutate(taskID, func(task map[string]interface{}) bool {
+		if fmt.Sprint(task["status"]) == "cancelled" && status != "pending" && !domain.IsTerminalTaskStatus(status) {
+			return false
+		}
+		task["status"] = status
+		return true
+	})
 }
 
 // UpdateProgress 更新任务进度
 func (t *TaskRedisDAO) UpdateProgress(taskID string, totalFiles, processedFiles, successFiles, failedFiles int) error {
-	task, err := t.Get(taskID)
-	if err != nil || task == nil {
-		return err
-	}
-
-	task["total_files"] = totalFiles
-	task["processed_files"] = processedFiles
-	task["success_files"] = successFiles
-	task["failed_files"] = failedFiles
-
-	if totalFiles > 0 {
-		task["progress"] = int(float64(processedFiles) / float64(totalFiles) * 100)
-	}
-
-	task["update_time"] = time.Now().Format("2006-01-02 15:04:05")
-	return t.save(taskID, task)
+	return t.mutate(taskID, func(task map[string]interface{}) bool {
+		task["total_files"] = totalFiles
+		task["processed_files"] = processedFiles
+		task["success_files"] = successFiles
+		task["failed_files"] = failedFiles
+		if totalFiles > 0 {
+			task["progress"] = int(float64(processedFiles) / float64(totalFiles) * 100)
+		}
+		return true
+	})
 }
 
 // UpdateProgressPercent 更新非文件型任务的真实百分比，不伪造文件统计。
 func (t *TaskRedisDAO) UpdateProgressPercent(taskID string, progress int) error {
-	task, err := t.Get(taskID)
-	if err != nil || task == nil {
-		return err
-	}
 	if progress < 0 {
 		progress = 0
 	}
 	if progress > 100 {
 		progress = 100
 	}
-	task["progress"] = progress
-	task["update_time"] = time.Now().Format("2006-01-02 15:04:05")
-	return t.save(taskID, task)
+	return t.mutate(taskID, func(task map[string]interface{}) bool {
+		task["progress"] = progress
+		return true
+	})
 }
 
 // SetError 设置任务错误信息
 func (t *TaskRedisDAO) SetError(taskID, errMsg string) error {
-	task, err := t.Get(taskID)
-	if err != nil || task == nil {
-		return err
-	}
-
-	task["status"] = "failed"
-	task["error_message"] = errMsg
-	task["update_time"] = time.Now().Format("2006-01-02 15:04:05")
-	return t.save(taskID, task)
+	return t.mutate(taskID, func(task map[string]interface{}) bool {
+		task["status"] = "failed"
+		task["error_message"] = errMsg
+		return true
+	})
 }
 
 // UpdateMetadata 更新任务附加元数据
 func (t *TaskRedisDAO) UpdateMetadata(taskID string, metadata map[string]interface{}) error {
-	task, err := t.Get(taskID)
-	if err != nil || task == nil {
-		return err
-	}
-
 	if metadata == nil {
 		metadata = map[string]interface{}{}
 	}
+	return t.mutate(taskID, func(task map[string]interface{}) bool {
+		task["metadata"] = metadata
+		return true
+	})
+}
 
-	task["metadata"] = metadata
-	task["update_time"] = time.Now().Format("2006-01-02 15:04:05")
-	return t.save(taskID, task)
+// MergeMetadata 原子合并元数据：只覆盖 patch 中的键，其余键保留（并发写入者互不冲掉对方的键）。
+func (t *TaskRedisDAO) MergeMetadata(taskID string, patch map[string]interface{}) error {
+	return t.mutate(taskID, func(task map[string]interface{}) bool {
+		metadata, _ := task["metadata"].(map[string]interface{})
+		if metadata == nil {
+			metadata = map[string]interface{}{}
+		}
+		for key, value := range patch {
+			metadata[key] = value
+		}
+		task["metadata"] = metadata
+		return true
+	})
 }
 
 // Cancel 取消任务（设置状态为 cancelled）
+// 状态检查与写入在同一个 Redis 事务里完成，并同时写取消标记，进度写入者不会把状态改回去。
 func (t *TaskRedisDAO) Cancel(taskID string) error {
-	task, err := t.Get(taskID)
+	var stateErr error
+	found := false
+	err := t.mutateWith(taskID, func(task map[string]interface{}) bool {
+		found = true
+		status, _ := task["status"].(string)
+		// 处理器可能在取消函数返回后先写入终态；重复取消保持幂等。
+		if status == "cancelled" {
+			return false
+		}
+		if status != "pending" && status != "running" {
+			stateErr = fmt.Errorf("TaskRedisDAO[Cancel] 任务状态不允许取消: %s (当前: %s)", taskID, status)
+			return false
+		}
+		task["status"] = "cancelled"
+		return true
+	}, func(pipe redis.Pipeliner) {
+		pipe.Set(t.context(), taskCancelKeyPrefix+taskID, "1", taskActiveTTL)
+	})
 	if err != nil {
-		return fmt.Errorf("TaskRedisDAO[Cancel] 获取任务失败: %v", err)
+		return fmt.Errorf("TaskRedisDAO[Cancel] %v", err)
 	}
-	if task == nil {
-		return fmt.Errorf("TaskRedisDAO[Cancel] 任务不存在: %s", taskID)
-	}
-
-	status, _ := task["status"].(string)
-	// 处理器可能在取消函数返回后先写入终态；重复取消保持幂等。
-	if status == "cancelled" {
-		return nil
-	}
-	if status != "pending" && status != "running" {
+	if !found {
+		// 只在 PG 历史里（已终态归档且 Redis 过期）或不存在。
+		task, getErr := t.Get(taskID)
+		if getErr != nil {
+			return fmt.Errorf("TaskRedisDAO[Cancel] 获取任务失败: %v", getErr)
+		}
+		if task == nil {
+			return fmt.Errorf("TaskRedisDAO[Cancel] 任务不存在: %s", taskID)
+		}
+		status, _ := task["status"].(string)
+		if status == "cancelled" {
+			return nil
+		}
 		return fmt.Errorf("TaskRedisDAO[Cancel] 任务状态不允许取消: %s (当前: %s)", taskID, status)
 	}
-
-	task["status"] = "cancelled"
-	task["update_time"] = time.Now().Format("2006-01-02 15:04:05")
-	return t.save(taskID, task)
+	return stateErr
 }
 
 // Delete 删除任务
@@ -645,25 +662,114 @@ func (t *TaskRedisDAO) ClearCancelFlag(taskID string) error {
 
 // Resume 恢复已取消或失败的任务
 func (t *TaskRedisDAO) Resume(taskID string) error {
-	task, err := t.Get(taskID)
+	var stateErr error
+	found := false
+	err := t.mutateWith(taskID, func(task map[string]interface{}) bool {
+		found = true
+		status, _ := task["status"].(string)
+		if status != "cancelled" && status != "failed" {
+			stateErr = fmt.Errorf("TaskRedisDAO[Resume] 任务状态不允许恢复: %s (当前: %s)", taskID, status)
+			return false
+		}
+		// 重置状态为 pending，保留进度信息
+		task["status"] = "pending"
+		task["error_message"] = ""
+		return true
+	}, func(pipe redis.Pipeliner) {
+		// 清除取消标记与状态写入在同一事务内。
+		pipe.Del(t.context(), taskCancelKeyPrefix+taskID)
+	})
 	if err != nil {
 		return fmt.Errorf("TaskRedisDAO[Resume] 获取任务失败: %v", err)
 	}
-	if task == nil {
+	if !found {
 		return fmt.Errorf("TaskRedisDAO[Resume] 任务不存在: %s", taskID)
 	}
+	return stateErr
+}
 
-	status, _ := task["status"].(string)
-	if status != "cancelled" && status != "failed" {
-		return fmt.Errorf("TaskRedisDAO[Resume] 任务状态不允许恢复: %s (当前: %s)", taskID, status)
+// taskMutateRetries 乐观事务冲突（WATCH 的键被并发修改）时的重试次数。
+const taskMutateRetries = 100
+
+// mutate 原子读改写一个任务：WATCH 任务键 → 读取（Redis 没有时回落 PG 历史）→ fn 修改 → MULTI/EXEC 写回；
+// 并发写入冲突时重试，不会丢掉其他写入者的字段。fn 返回 false 表示不写。终态写入后同步归档到 PG（PG 为终态真源）。
+func (t *TaskRedisDAO) mutate(taskID string, fn func(task map[string]interface{}) bool) error {
+	return t.mutateWith(taskID, fn, nil)
+}
+
+// mutateWith 同 mutate，extra 在同一个 MULTI 内追加命令（如取消标记）。
+func (t *TaskRedisDAO) mutateWith(taskID string, fn func(task map[string]interface{}) bool, extra func(redis.Pipeliner)) error {
+	ctx := t.context()
+	key := taskKeyPrefix + taskID
+	var task map[string]interface{}
+	var changed bool
+	apply := func(tx *redis.Tx) error {
+		task, changed = nil, false
+		raw, err := tx.Get(ctx, key).Result()
+		switch {
+		case err == redis.Nil:
+			if t.history == nil {
+				return nil
+			}
+			// Redis 只保留活跃与刚结束的任务，更早的从 PG 历史读取（写回后重新进入 Redis）。
+			if task, err = t.history.Get(ctx, taskID); err != nil {
+				return fmt.Errorf("TaskRedisDAO[Get] %w", err)
+			}
+			if task == nil {
+				return nil
+			}
+		case err != nil:
+			return fmt.Errorf("TaskRedisDAO[Get] 获取失败: %w", err)
+		default:
+			if err = json.Unmarshal([]byte(raw), &task); err != nil {
+				return fmt.Errorf("TaskRedisDAO[Get] 反序列化失败: %v", err)
+			}
+		}
+		if task == nil || !fn(task) {
+			return nil
+		}
+		task["update_time"] = time.Now().Format("2006-01-02 15:04:05")
+		stampTaskTimes(task)
+		taskJSON, err := json.Marshal(task)
+		if err != nil {
+			return fmt.Errorf("TaskRedisDAO[save] 序列化失败: %v", err)
+		}
+		_, err = tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+			pipe.Set(ctx, key, taskJSON, taskActiveTTL)
+			if extra != nil {
+				extra(pipe)
+			}
+			return nil
+		})
+		if err == nil {
+			changed = true
+		}
+		return err
 	}
-
-	// 清除取消标记
-	t.ClearCancelFlag(taskID)
-
-	// 重置状态为 pending，保留进度信息
-	task["status"] = "pending"
-	task["error_message"] = ""
-	task["update_time"] = time.Now().Format("2006-01-02 15:04:05")
-	return t.save(taskID, task)
+	var err error
+	for attempt := 0; attempt < taskMutateRetries; attempt++ {
+		if err = t.client.Watch(ctx, apply, key); err != redis.TxFailedErr {
+			break
+		}
+		if attempt >= 2 {
+			// 多个写入者激烈竞争时退避，避免空转。
+			time.Sleep(time.Duration(rand.Intn(attempt+1)) * time.Millisecond)
+		}
+	}
+	if err == redis.TxFailedErr {
+		return fmt.Errorf("TaskRedisDAO[save] 并发写入冲突，重试 %d 次仍失败", taskMutateRetries)
+	}
+	if err != nil {
+		if strings.HasPrefix(err.Error(), "TaskRedisDAO[") {
+			return err
+		}
+		return fmt.Errorf("TaskRedisDAO[save] 保存失败: %v", err)
+	}
+	if changed && t.history != nil && domain.IsTerminalTaskStatus(fmt.Sprint(task["status"])) {
+		if t.archive(taskID, task) && !TaskHasSensitiveMetadata(task) {
+			// 带提取码等敏感字段的任务（PG 中已脱敏）在 Redis 保留原 24h，保证原有重试窗口。
+			t.client.Expire(ctx, key, taskArchivedTTL)
+		}
+	}
+	return nil
 }

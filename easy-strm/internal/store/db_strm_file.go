@@ -1,6 +1,12 @@
 package store
 
-import pkglogger "easy-strm/internal/pkg/logger"
+import (
+	"database/sql"
+
+	pkglogger "easy-strm/internal/pkg/logger"
+
+	"github.com/lib/pq"
+)
 
 // GetStrmFilesByConfigID 根据STRM配置ID获取所有STRM文件记录
 
@@ -55,4 +61,50 @@ func DeleteStrmFileByPath(strmConfigID int, filePath string) error {
 		return err
 	}
 	return nil
+}
+
+// StrmFileUpsert 是批量登记的一行 t_strm_file。
+type StrmFileUpsert struct {
+	FileName, FilePath, PickCode, Sha1, LocalStrmPath string
+	FileSize                                          int64
+}
+
+// UpsertStrmFiles 按 (strm_config_id,file_path) 批量登记，语义与逐个 UpsertStrmFile 相同（同批 file_path 去重，后者为准）。
+func UpsertStrmFiles(strmConfigID int, rows []StrmFileUpsert) error {
+	return UpsertStrmFilesDB(db, strmConfigID, rows)
+}
+
+// UpsertStrmFilesDB 同 UpsertStrmFiles，使用指定连接池（测试用）。
+func UpsertStrmFilesDB(database *sql.DB, strmConfigID int, rows []StrmFileUpsert) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	index := make(map[string]int, len(rows))
+	unique := make([]StrmFileUpsert, 0, len(rows))
+	for _, row := range rows {
+		if i, ok := index[row.FilePath]; ok {
+			unique[i] = row
+			continue
+		}
+		index[row.FilePath] = len(unique)
+		unique = append(unique, row)
+	}
+	names := make([]string, len(unique))
+	paths := make([]string, len(unique))
+	picks := make([]string, len(unique))
+	shas := make([]string, len(unique))
+	sizes := make([]int64, len(unique))
+	locals := make([]string, len(unique))
+	for i, row := range unique {
+		names[i], paths[i], picks[i], shas[i], sizes[i], locals[i] = row.FileName, row.FilePath, row.PickCode, row.Sha1, row.FileSize, row.LocalStrmPath
+	}
+	_, err := database.Exec(`INSERT INTO t_strm_file (strm_config_id, file_name, file_path, pick_code, sha1, file_size, local_strm_path)
+		SELECT $1, n, p, pc, sh, sz, l FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::bigint[], $7::text[]) AS t(n, p, pc, sh, sz, l)
+		ON CONFLICT (strm_config_id, file_path) DO UPDATE SET file_name = EXCLUDED.file_name, pick_code = EXCLUDED.pick_code,
+		sha1 = EXCLUDED.sha1, file_size = EXCLUDED.file_size, local_strm_path = EXCLUDED.local_strm_path`,
+		strmConfigID, pq.Array(names), pq.Array(paths), pq.Array(picks), pq.Array(shas), pq.Array(sizes), pq.Array(locals))
+	if err != nil {
+		pkglogger.Error("Failed to upsert strm files: %v", err)
+	}
+	return err
 }
