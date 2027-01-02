@@ -158,7 +158,9 @@ func (s *SystemConfigService) BatchUpsert(configs map[string]string) map[string]
 
 func isRemovedSystemConfigKey(key string) bool {
 	// 全局 API 密钥只能通过专用接口访问，避免通用设置接口泄露明文。
-	return key == "share_strm_incremental_watermark" || key == AIRecognitionConfigKey || key == "alist_url" || key == "alist_token" || key == GlobalAPIKeyKey || key == GlobalAPIEnabledKey || key == GlobalAPIBaseURLKey || key == notifyTaskKeysKey || key == notifyTaskScopeConfiguredKey
+	return key == "share_strm_incremental_watermark" || key == AIRecognitionConfigKey || key == "alist_url" || key == "alist_token" || key == GlobalAPIKeyKey || key == GlobalAPIEnabledKey || key == GlobalAPIBaseURLKey || key == notifyTaskKeysKey || key == notifyTaskScopeConfiguredKey ||
+		// STRM 签名密钥只在进程内使用；Emby 地址统一读 t_emby_server（emby_url/emby_api_key 已废弃）。
+		key == StrmSignKeyKey || key == StrmSignPreviousKeyKey || key == StrmSignEnforceKey || key == "emby_url" || key == "emby_api_key"
 }
 
 // DefaultLogSaveDayLimit 日志保留天数默认值（与 applog 默认一致）。

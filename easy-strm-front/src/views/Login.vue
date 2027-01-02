@@ -108,7 +108,6 @@
 import { ref } from 'vue'
 import { NForm, NFormItem, NInput, NButton, NIcon, useMessage } from 'naive-ui'
 import { PersonOutline, LockClosedOutline, PlayCircleOutline, FilmOutline, CloudOutline, FlashOutline, SunnyOutline, MoonOutline } from '@vicons/ionicons5'
-import md5 from 'crypto-js/md5'
 import { login } from '../utils/api/auth'
 import { useTheme } from '../composables/useTheme'
 
@@ -137,11 +136,10 @@ const handleLogin = () => {
     if (errors) return
     loading.value = true
 
-    const md5Password = md5(form.value.password).toString()
-
+    // 明文提交（HTTPS/内网），后端 bcrypt 校验；旧 MD5 存储在登录成功后自动升级。
     login({
       name: form.value.name.trim(),
-      password: md5Password
+      password: form.value.password
     }, {
       skipGlobalErrorMessage: true
     }).catch((error) => {

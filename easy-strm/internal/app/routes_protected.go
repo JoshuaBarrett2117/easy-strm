@@ -24,6 +24,7 @@ type protectedHandlers struct {
 	fileOperationController   *controller.FileOperationController
 	globalAPIController       *controller.GlobalAPIController
 	logController             *controller.LogController
+	maintenanceController     *controller.MaintenanceController
 	mcpController             *controller.MCPController
 	mediaCategoryController   *controller.MediaCategoryController
 	mediaSourceController     *controller.MediaSourceController
@@ -72,6 +73,15 @@ func registerProtectedRoutes(r *gin.Engine, h *protectedHandlers) {
 
 		// ========== 用户信息 ==========
 		auth.GET("/user/info", h.authController.GetUserInfo)
+		auth.PUT("/user/password", h.authController.ChangePassword)
+
+		// ========== 系统状态与运维（M1） ==========
+		auth.GET("/system/status", h.maintenanceController.SystemStatus)
+		auth.GET("/strm/sign/status", h.adminOnly, h.maintenanceController.SignStatus)
+		auth.PUT("/strm/sign/enforce", h.adminOnly, h.maintenanceController.SetSignEnforce)
+		auth.POST("/strm/sign/resign", h.adminOnly, h.maintenanceController.StartResign)
+		auth.GET("/strm/behavior-index/rebuild", h.adminOnly, h.maintenanceController.IndexRebuildStatus)
+		auth.POST("/strm/behavior-index/rebuild", h.adminOnly, h.maintenanceController.StartIndexRebuild)
 
 		// ========== 媒体分类管理 ==========
 		auth.GET("/media/categories", h.mediaCategoryController.GetAll)

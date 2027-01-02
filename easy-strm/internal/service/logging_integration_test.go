@@ -106,7 +106,7 @@ func TestExternalHTTPFailuresOmitResponseBodies(t *testing.T) {
 	client := &http.Client{Transport: playbackTransport(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 503, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("synthetic-private-response-body"))}, nil
 	})}
-	emby := NewEmbyService(&mockSystemConfigDAO{configs: map[string]string{"emby_url": "https://example.invalid", "emby_api_key": "synthetic-private-api-key", "emby_enabled": "true"}}, client)
+	emby := newConfigEmbyService(&mockSystemConfigDAO{configs: map[string]string{"emby_url": "https://example.invalid", "emby_api_key": "synthetic-private-api-key", "emby_enabled": "true"}}, client)
 	for _, action := range []func() error{
 		func() error { _, _, err := emby.CheckConnection(); return err },
 		func() error { _, err := emby.ListLibraries(); return err },

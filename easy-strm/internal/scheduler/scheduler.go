@@ -28,6 +28,8 @@ type Scheduler struct {
 	post     *postOrganizeState
 	// dirTreeStop 目录树文件定期清理的停止信号。
 	dirTreeStop chan struct{}
+	// indexRebuild 手动“重建增量索引”的进度（进程内，最近一次）。
+	indexRebuild behaviorIndexRebuild
 }
 
 // New 创建调度器并注册内置处理器；此时不启动调度，也不读取任务。
@@ -193,7 +195,7 @@ func newBehaviorSyncService() *service.BehaviorSyncService {
 	behaviorStore := dao.NewBehaviorDAO(store.DB())
 	// 每轮调度新建：同轮多个配置共享事件分页与路径解析结果，轮与轮之间不复用。
 	remote := service.NewBehaviorRemoteMemo(service.NewBehaviorHTTPClient(netproxy.NewHTTPClient(30 * time.Second)))
-	emby := service.NewEmbyService(dao.NewSystemConfigDAO(), netproxy.NewHTTPClient(15*time.Second))
+	emby := service.NewEmbyService(dao.NewSystemConfigDAO(), dao.NewEmbyServerDAO(store.DB()), netproxy.NewHTTPClient(15*time.Second))
 	refresher := service.NewEmbyBehaviorRefresher(emby)
 	return service.NewBehaviorSyncService(behaviorStore, remote, refresher, func() string { return config.Get().ServerURL })
 }

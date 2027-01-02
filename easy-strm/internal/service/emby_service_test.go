@@ -41,6 +41,28 @@ func (m *mockSystemConfigDAO) BatchUpsert(configs map[string]string) error {
 	return nil
 }
 
+// configEmbyServers 把测试配置里的 emby_url / emby_api_key 当作默认 Emby 实例（生产上来自 t_emby_server）。
+type configEmbyServers struct{ configs map[string]string }
+
+func (c configEmbyServers) GetDefault() (*domain.EmbyServer, error) {
+	if c.configs["emby_url"] == "" {
+		return nil, nil
+	}
+	return &domain.EmbyServer{ID: 1, BaseURL: c.configs["emby_url"], APIKey: c.configs["emby_api_key"], Enabled: true, IsDefault: true}, nil
+}
+
+func newConfigEmbyService(configs *mockSystemConfigDAO, client *http.Client) *EmbyService {
+	return NewEmbyService(configs, configEmbyServers{configs: configs.configs}, client)
+}
+
+func TestEmbyServiceIgnoresLegacyEmbyURL(t *testing.T) {
+	svc := NewEmbyService(&mockSystemConfigDAO{configs: map[string]string{"emby_url": "http://legacy.invalid", "emby_api_key": "k", "emby_enabled": "true"}}, configEmbyServers{configs: map[string]string{"emby_url": "http://lan:8096", "emby_api_key": "lan"}}, nil)
+	url, key, enabled, err := svc.getEmbyConfig()
+	if err != nil || url != "http://lan:8096" || key != "lan" || !enabled {
+		t.Fatalf("应只读默认 Emby 实例: %q %q %v %v", url, key, enabled, err)
+	}
+}
+
 func TestEmbyServiceGetConfig(t *testing.T) {
 	mockDAO := &mockSystemConfigDAO{
 		configs: map[string]string{
@@ -50,7 +72,7 @@ func TestEmbyServiceGetConfig(t *testing.T) {
 		},
 	}
 
-	embySvc := NewEmbyService(mockDAO, nil)
+	embySvc := newConfigEmbyService(mockDAO, nil)
 
 	enabled := embySvc.IsEnabled()
 	if !enabled {
@@ -67,7 +89,7 @@ func TestEmbyServiceIsDisabled(t *testing.T) {
 		},
 	}
 
-	embySvc := NewEmbyService(mockDAO, nil)
+	embySvc := newConfigEmbyService(mockDAO, nil)
 
 	enabled := embySvc.IsEnabled()
 	if enabled {
@@ -80,7 +102,7 @@ func TestEmbyServiceNoConfig(t *testing.T) {
 		configs: map[string]string{},
 	}
 
-	embySvc := NewEmbyService(mockDAO, nil)
+	embySvc := newConfigEmbyService(mockDAO, nil)
 
 	enabled := embySvc.IsEnabled()
 	if enabled {
@@ -112,7 +134,7 @@ func TestEmbyServiceCheckConnectionSuccess(t *testing.T) {
 		},
 	}
 
-	embySvc := NewEmbyService(mockDAO, nil)
+	embySvc := newConfigEmbyService(mockDAO, nil)
 
 	connected, info, err := embySvc.CheckConnection()
 	if err != nil {
@@ -143,7 +165,7 @@ func TestEmbyServiceCheckConnectionFailure(t *testing.T) {
 		},
 	}
 
-	embySvc := NewEmbyService(mockDAO, nil)
+	embySvc := newConfigEmbyService(mockDAO, nil)
 
 	connected, _, err := embySvc.CheckConnection()
 	if err != nil {
@@ -177,7 +199,7 @@ func TestEmbyServiceListLibraries(t *testing.T) {
 		},
 	}
 
-	embySvc := NewEmbyService(mockDAO, nil)
+	embySvc := newConfigEmbyService(mockDAO, nil)
 
 	libraries, err := embySvc.ListLibraries()
 	if err != nil {
@@ -216,7 +238,7 @@ func TestEmbyServiceRefreshLibrary(t *testing.T) {
 		},
 	}
 
-	embySvc := NewEmbyService(mockDAO, nil)
+	embySvc := newConfigEmbyService(mockDAO, nil)
 
 	result, err := embySvc.RefreshLibrary("lib-1")
 	if err != nil {
@@ -241,7 +263,7 @@ func TestEmbyServiceRefreshLibraryFailure(t *testing.T) {
 		},
 	}
 
-	embySvc := NewEmbyService(mockDAO, nil)
+	embySvc := newConfigEmbyService(mockDAO, nil)
 
 	result, err := embySvc.RefreshLibrary("lib-1")
 	if err != nil {
@@ -275,7 +297,7 @@ func TestEmbyServiceRefreshAll(t *testing.T) {
 		},
 	}
 
-	embySvc := NewEmbyService(mockDAO, nil)
+	embySvc := newConfigEmbyService(mockDAO, nil)
 
 	results, err := embySvc.RefreshAll()
 	if err != nil {
@@ -333,7 +355,7 @@ func TestEmbyServiceIsEnabledWithConfig(t *testing.T) {
 				configs: tt.configs,
 			}
 
-			embySvc := NewEmbyService(mockDAO, nil)
+			embySvc := newConfigEmbyService(mockDAO, nil)
 			result := embySvc.IsEnabled()
 
 			if result != tt.expected {

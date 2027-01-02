@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"easy-strm/internal/domain"
+	"easy-strm/internal/pkg/strmsign"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -41,7 +42,32 @@ func behaviorMovedContent(oldContent, cloudPath, relative string) string {
 	}
 	base := strings.TrimSuffix(filepath.ToSlash(relative), ".strm")
 	newCloudPath := path.Join(cloudPath, base+path.Ext(oldCloudPath))
-	return strings.Replace(oldContent, "?path="+url.QueryEscape(oldCloudPath), "?path="+url.QueryEscape(newCloudPath), 1)
+	line := strings.TrimSpace(oldContent)
+	parsed, err := url.Parse(line)
+	if err != nil {
+		return oldContent
+	}
+	// 只替换 path 参数、保持其余参数原顺序，使移动后的内容与全量/增量生成格式逐字一致（便于之后识别归属）。
+	parts := []string{}
+	for _, part := range strings.Split(parsed.RawQuery, "&") {
+		if part != "" {
+			parts = append(parts, part)
+		}
+	}
+	replaced := false
+	for index, part := range parts {
+		if part == "path" || strings.HasPrefix(part, "path=") {
+			parts[index] = "path=" + url.QueryEscape(newCloudPath)
+			replaced = true
+		}
+	}
+	if !replaced {
+		parts = append([]string{"path=" + url.QueryEscape(newCloudPath)}, parts...)
+	}
+	parsed.RawQuery = strings.Join(parts, "&")
+	// path 变了，签名必须按新路径重算（旧 sig 参数由 Resign 去掉）。
+	resigned, _ := strmsign.Resign(parsed.String() + "\n")
+	return resigned
 }
 
 func behaviorWithin(root, target string) bool {
@@ -227,14 +253,16 @@ func (run *behaviorRun) write(ctx context.Context, node BehaviorNode, root behav
 
 // recognizeContent 逐字校验服务地址、账号、参数和换行。仅旧版哈希地址返回非空 SHA1。
 func (run *behaviorRun) recognizeContent(content, cloudPath, sha1 string) (string, bool) {
+	// 签名不参与归属判断：签名前后、换过密钥的同一播放入口都算本账号内容。
 	server := run.service.serverURL()
+	content = strmsign.Strip(content)
 	if behaviorVideo(cloudPath) {
-		if content == BuildCloud115StrmContent(server, cloudPath, "", run.account) {
+		if content == strmsign.Strip(BuildCloud115StrmContent(server, cloudPath, "", run.account)) {
 			return "", true
 		}
 		// 全量生成器保留服务地址末尾的斜杠。
 		planned := PlanCloud115Strm("", server, "", path.Dir(cloudPath), Cloud115StrmFile{Filename: path.Base(cloudPath), Sha1: cloudPath, Account: run.account})
-		if content == planned.Content {
+		if content == strmsign.Strip(planned.Content) {
 			return "", true
 		}
 	}
@@ -424,7 +452,7 @@ func (run *behaviorRun) syncIndexed(ctx context.Context, item domain.BehaviorInd
 		return err
 	}
 	item.ParentID = node.ParentID
-	if node.Name == "" && run.legacySHA1(content, run.service.serverURL()) != "" {
+	if node.Name == "" && run.legacySHA1(strmsign.Strip(content), run.service.serverURL()) != "" {
 		node, err = run.findMoveVideo(ctx, item)
 		if err != nil {
 			return err

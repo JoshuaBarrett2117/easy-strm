@@ -808,3 +808,113 @@ INSERT INTO t_system_config(config_key, config_val) SELECT 'log_save_day_limit',
 		t.Fatalf("空库日志保留天数 %s，期望 7", v)
 	}
 }
+
+// TestEmbyServerUnifyWeeklyKeepMigration 00016：空 t_emby_server 时用旧 emby_url 回填默认实例并删旧配置；
+// 仍是初始形态（停用、未清空、每天 0 点）的全量任务改为每周日 05:00 保留模式（仍停用），改过的任务不动；重复执行幂等；Down 还原周期。
+func TestEmbyServerUnifyWeeklyKeepMigration(t *testing.T) {
+	database := isolatedPostgres(t)("emby_unify_weekly_keep")
+	provider, err := newProvider(database, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	if _, err := provider.UpTo(ctx, 15); err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`INSERT INTO t_system_config(config_key, config_val) VALUES ('emby_url', ' http://192.168.31.12:8096 '), ('emby_api_key', 'k1'), ('emby_enabled', 'true')`,
+		`INSERT INTO t_cloud_115(id, name) VALUES (2, '主号'), (3, '小号')`,
+		`INSERT INTO t_strm_config(id, cloud115_id, net_disk_path, local_path, cron) VALUES (1, 2, '/a', '/l/a', '0 0 * * *'), (2, 2, '/b', '/l/b', '0 0 * * *'), (3, 3, '/c', '/l/c', '0 0 * * *')`,
+		`INSERT INTO t_cron_task(id, task_name, task_type, strm_config_id, cron_expr, status, handler, params) VALUES
+			(901, 'STRM全量生成-/a', 'x', 1, '0 0 * * *', 'disabled', 'full_generate', '{}'),
+			(902, 'STRM全量生成-/b', 'x', 2, '0 0 * * *', 'enabled', 'full_generate', '{}'),
+			(903, 'STRM全量生成-/c', 'x', 3, '0 0 * * *', 'disabled', 'full_generate', '{"clear_before_generate": true}'),
+			(904, '其他', 'x', NULL, '0 0 * * *', 'disabled', 'behavior_sync', '{}')`,
+	} {
+		if _, err := database.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(stage string) {
+		t.Helper()
+		if n := scalar[int](t, database, `SELECT count(*) FROM t_emby_server WHERE is_default AND enabled AND base_url='http://192.168.31.12:8096' AND api_key='k1'`); n != 1 {
+			t.Fatalf("%s: 默认 Emby 实例 %d 条，期望 1", stage, n)
+		}
+		if n := scalar[int](t, database, `SELECT count(*) FROM t_emby_server`); n != 1 {
+			t.Fatalf("%s: Emby 实例 %d 条，期望 1", stage, n)
+		}
+		if n := scalar[int](t, database, `SELECT count(*) FROM t_system_config WHERE config_key IN ('emby_url','emby_api_key')`); n != 0 {
+			t.Fatalf("%s: 旧 Emby 配置仍有 %d 条", stage, n)
+		}
+		if n := scalar[int](t, database, `SELECT count(*) FROM t_system_config WHERE config_key='emby_enabled'`); n != 1 {
+			t.Fatalf("%s: emby_enabled 不应删除", stage)
+		}
+		got := scalar[string](t, database, `SELECT string_agg(id||':'||cron_expr||':'||status||':'||task_name, '|' ORDER BY id) FROM t_cron_task WHERE id>900`)
+		want := "901:0 0 5 * * 0:disabled:STRM每周全量（保留）-/a|902:0 0 * * *:enabled:STRM全量生成-/b|903:0 0 * * *:disabled:STRM全量生成-/c|904:0 0 * * *:disabled:其他"
+		if got != want {
+			t.Fatalf("%s: 任务 %s，期望 %s", stage, got, want)
+		}
+		if got := scalar[string](t, database, `SELECT string_agg(id||':'||cron, '|' ORDER BY id) FROM t_strm_config`); got != "1:0 0 5 * * 0|2:0 0 * * *|3:0 0 * * *" {
+			t.Fatalf("%s: t_strm_config.cron %s", stage, got)
+		}
+	}
+	if _, err := provider.UpTo(ctx, 16); err != nil {
+		t.Fatalf("00016 失败: %v", err)
+	}
+	check("Up")
+	// 重复执行：即使又出现旧配置，也因 t_emby_server 非空而不重复回填，只删旧配置。
+	if _, err := database.ExecContext(ctx, `INSERT INTO t_system_config(config_key, config_val) VALUES ('emby_url', 'http://other:8096')`); err != nil {
+		t.Fatal(err)
+	}
+	content, err := fs.ReadFile(migrationFiles, "migrations/00016_emby_server_unify_weekly_keep.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	up, down, ok := strings.Cut(string(content), "-- +goose Down")
+	if !ok {
+		t.Fatal("缺少 Down")
+	}
+	if _, err := database.ExecContext(ctx, up); err != nil {
+		t.Fatalf("重复执行失败: %v", err)
+	}
+	check("重复执行")
+	if _, err := provider.Down(ctx); err != nil {
+		t.Fatalf("Down 失败: %v", err)
+	}
+	if got := scalar[string](t, database, `SELECT string_agg(id||':'||cron_expr||':'||task_name, '|' ORDER BY id) FROM t_cron_task WHERE id=901`); got != "901:0 0 * * *:STRM全量生成-/a" {
+		t.Fatalf("Down 后任务 %s", got)
+	}
+	if got := scalar[string](t, database, `SELECT cron FROM t_strm_config WHERE id=1`); got != "0 0 * * *" {
+		t.Fatalf("Down 后 t_strm_config.cron %s", got)
+	}
+	if _, err := database.ExecContext(ctx, down); err != nil {
+		t.Fatalf("Down 重复执行失败: %v", err)
+	}
+	if err := Up(ctx, database); err != nil {
+		t.Fatalf("Down 后再次 Up 失败: %v", err)
+	}
+	check("再次 Up")
+
+	// 已有 Emby 实例时不回填，旧配置照删。
+	other := isolatedPostgres(t)("emby_unify_existing")
+	p2, err := newProvider(other, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p2.UpTo(ctx, 15); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.ExecContext(ctx, `INSERT INTO t_emby_server(name, base_url, is_default) VALUES ('现有', 'http://e:8096', true);
+		INSERT INTO t_system_config(config_key, config_val) VALUES ('emby_url', 'http://old:8096'), ('emby_api_key', 'k')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p2.UpTo(ctx, 16); err != nil {
+		t.Fatal(err)
+	}
+	if got := scalar[string](t, other, `SELECT string_agg(base_url, ',') FROM t_emby_server`); got != "http://e:8096" {
+		t.Fatalf("已有实例被改: %s", got)
+	}
+	if n := scalar[int](t, other, `SELECT count(*) FROM t_system_config WHERE config_key IN ('emby_url','emby_api_key')`); n != 0 {
+		t.Fatalf("旧配置未删: %d", n)
+	}
+}

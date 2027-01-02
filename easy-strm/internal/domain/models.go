@@ -123,19 +123,21 @@ type CronTask struct {
 	Params         map[string]interface{} `json:"params"`
 	Timezone       string                 `json:"timezone"`
 	Builtin        bool                   `json:"builtin"`
-	ID             int                    `json:"id"`
-	TaskName       string                 `json:"task_name"`
-	TaskType       string                 `json:"task_type"`
-	Cloud115ID     int                    `json:"cloud115_id"`
-	StrmConfigID   int                    `json:"strm_config_id"`
-	CronExpr       string                 `json:"cron_expr"`
-	Status         string                 `json:"status"`
-	LastRunTime    *time.Time             `json:"last_run_time"`
-	NextRunTime    *time.Time             `json:"next_run_time"`
-	LastRunStatus  string                 `json:"last_run_status"`
-	LastRunMessage string                 `json:"last_run_message"`
-	CreateTime     time.Time              `json:"create_time"`
-	UpdateTime     time.Time              `json:"update_time"`
+	// ManualOnly 处理器只允许手动触发（不进调度器），由服务层按处理器填充，不落库。
+	ManualOnly     bool       `json:"manual_only"`
+	ID             int        `json:"id"`
+	TaskName       string     `json:"task_name"`
+	TaskType       string     `json:"task_type"`
+	Cloud115ID     int        `json:"cloud115_id"`
+	StrmConfigID   int        `json:"strm_config_id"`
+	CronExpr       string     `json:"cron_expr"`
+	Status         string     `json:"status"`
+	LastRunTime    *time.Time `json:"last_run_time"`
+	NextRunTime    *time.Time `json:"next_run_time"`
+	LastRunStatus  string     `json:"last_run_status"`
+	LastRunMessage string     `json:"last_run_message"`
+	CreateTime     time.Time  `json:"create_time"`
+	UpdateTime     time.Time  `json:"update_time"`
 }
 
 // TaskType 任务类型枚举

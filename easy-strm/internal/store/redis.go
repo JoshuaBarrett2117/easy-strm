@@ -64,3 +64,20 @@ func GetToken(userID int) (string, error) {
 	}
 	return token, err
 }
+
+// passwordEpochTTL 略长于 token 有效期（24 小时），过期后早于它签发的 token 也已自然失效。
+const passwordEpochTTL = 25 * time.Hour
+
+// SetPasswordEpoch 记录用户修改密码的时间（Unix 秒），早于它签发的 token 失效。
+func SetPasswordEpoch(userID int, at int64) error {
+	return redisClient.Set(ctx, fmt.Sprintf("easy_strm:pwd_epoch:%d", userID), at, passwordEpochTTL).Err()
+}
+
+// GetPasswordEpoch 读取用户最近一次修改密码的时间；没有或读取失败返回 0（不额外拦截）。
+func GetPasswordEpoch(userID int) int64 {
+	value, err := redisClient.Get(ctx, fmt.Sprintf("easy_strm:pwd_epoch:%d", userID)).Int64()
+	if err != nil {
+		return 0
+	}
+	return value
+}

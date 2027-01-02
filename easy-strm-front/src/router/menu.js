@@ -55,8 +55,8 @@ export const menuSections = [
     items: [
       { path: '/dashboard/settings', label: '系统设置', icon: SettingsOutline, adminOnly: true },
       { path: '/dashboard/system-logs', label: '系统日志', icon: ReaderOutline, adminOnly: true },
-      { path: '/dashboard/network', label: '网络测试', icon: WifiOutline },
-      { path: '/dashboard/cache', label: '缓存管理', icon: LayersOutline }
+      { path: '/dashboard/network', label: '网络测试', icon: WifiOutline, adminOnly: true },
+      { path: '/dashboard/cache', label: '缓存管理', icon: LayersOutline, adminOnly: true }
     ]
   }
 ]

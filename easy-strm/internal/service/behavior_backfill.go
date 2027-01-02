@@ -4,8 +4,10 @@ import (
 	"context"
 	"easy-strm/internal/domain"
 	"easy-strm/internal/pkg/logger"
+	"easy-strm/internal/pkg/strmsign"
 	"errors"
 	"fmt"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -157,12 +159,17 @@ func (service *BehaviorSyncService) Backfill(ctx context.Context, strmConfigID i
 				stats.Missing++
 				continue
 			}
-			if content != entry.Content {
-				// 不是本次全量计划的内容（他人写入或旧格式）：不登记，保持“未索引即不动”的保守语义。
-				stats.Unowned++
-				continue
+			sha1 := ""
+			if strmsign.Strip(content) != strmsign.Strip(entry.Content) {
+				// 增量同步写出的 SHA1 格式同样是本账号内容；其余（他人写入或旧格式）不登记，保持“未索引即不动”的保守语义。
+				recognized, ours := run.recognizeContent(content, path.Join(root.CloudPath, dir, entry.Filename), node.SHA1)
+				if !ours {
+					stats.Unowned++
+					continue
+				}
+				sha1 = recognized
 			}
-			items = append(items, domain.BehaviorIndex{CloudID: account, FileID: node.ID, ParentID: cid, Path: entry.Path, Size: node.Size, Owned: true, ContentHash: behaviorHash(content)})
+			items = append(items, domain.BehaviorIndex{CloudID: account, FileID: node.ID, ParentID: cid, Path: entry.Path, Size: node.Size, SHA1: sha1, Owned: true, ContentHash: behaviorHash(content)})
 		}
 	}
 	if len(items) == 0 {

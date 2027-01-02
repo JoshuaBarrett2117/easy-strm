@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"easy-strm/internal/pkg/strmsign"
 	"errors"
 	"fmt"
 	"net/url"
@@ -149,5 +150,7 @@ func BuildStrm115Entry(serverURL string, candidate ShareCandidate) (Strm115Entry
 	if !strings.HasPrefix(cloud, "/") || strings.HasPrefix(cloud, "//") || path.Clean(cloud) != cloud || cloud == "/" || strings.Contains(cloud, "\\") || strings.IndexFunc(cloud, unicode.IsControl) >= 0 {
 		return Strm115Entry{}, fmt.Errorf("115云端路径无效")
 	}
-	return Strm115Entry{ExternalRef: candidate.ExternalRef, Content: strings.TrimRight(serverURL, "/") + "/direct-link?path=" + url.QueryEscape(cloud) + "&cloud115_id=" + strconv.Itoa(candidate.Cloud115ID) + "\n"}, nil
+	account := strconv.Itoa(candidate.Cloud115ID)
+	link := strings.TrimRight(serverURL, "/") + "/direct-link?path=" + url.QueryEscape(cloud) + "&cloud115_id=" + account
+	return Strm115Entry{ExternalRef: candidate.ExternalRef, Content: strmsign.AppendDirectLinkSig(link, "", cloud, account) + "\n"}, nil
 }

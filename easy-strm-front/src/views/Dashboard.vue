@@ -86,14 +86,14 @@
         class="relative mx-3 mb-2 overflow-hidden rounded-2xl border border-[var(--line)] bg-gradient-to-br from-emerald-500/[0.07] via-transparent to-cyan-500/[0.06] p-3"
         :class="collapsed ? 'lg:hidden' : ''"
       >
-        <div class="flex items-center gap-2.5">
-          <span class="relative flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-500/10">
-            <span class="absolute h-2.5 w-2.5 animate-ping rounded-full bg-emerald-400 opacity-40"></span>
-            <span class="relative h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.8)]"></span>
+        <div class="flex items-center gap-2.5" data-testid="system-status-card" :data-level="systemStatus.level" :title="systemStatus.detail">
+          <span class="relative flex h-8 w-8 items-center justify-center rounded-xl" :class="statusTone.bg">
+            <span v-if="systemStatus.level === 'ok'" class="absolute h-2.5 w-2.5 animate-ping rounded-full bg-emerald-400 opacity-40"></span>
+            <span class="relative h-2 w-2 rounded-full" :class="statusTone.dot"></span>
           </span>
           <div class="min-w-0">
-            <div class="text-xs font-bold text-slate-700 dark:text-slate-200">工作区已连接</div>
-            <div class="mt-0.5 text-[10.5px] text-slate-400 dark:text-slate-500">服务运行状态正常</div>
+            <div class="text-xs font-bold text-slate-700 dark:text-slate-200">{{ systemStatus.title }}</div>
+            <div class="mt-0.5 truncate text-[10.5px] text-slate-400 dark:text-slate-500">{{ systemStatus.detail }}</div>
           </div>
         </div>
       </div>
@@ -171,7 +171,7 @@
             </template>
             {{ isDark ? '切换浅色' : '切换深色' }}
           </n-tooltip>
-          <n-tooltip trigger="hover">
+          <n-tooltip v-if="isAdmin" trigger="hover">
             <template #trigger>
               <button type="button" class="icon-button" aria-label="查看系统日志" @click="systemLogsVisible = true">
                 <n-icon size="18" :component="ReaderOutline" />
@@ -180,6 +180,14 @@
             查看系统日志
           </n-tooltip>
           <span class="mx-0.5 hidden h-6 w-px bg-[var(--line-strong)] sm:block"></span>
+          <n-tooltip trigger="hover">
+            <template #trigger>
+              <button type="button" class="icon-button" aria-label="修改密码" data-testid="change-password-button" @click="passwordVisible = true">
+                <n-icon size="18" :component="KeyOutline" />
+              </button>
+            </template>
+            修改密码
+          </n-tooltip>
           <n-tooltip trigger="hover">
             <template #trigger>
               <button
@@ -200,6 +208,7 @@
         <SystemLogs />
       </n-modal>
       <PlaybackRecordsDrawer v-model:show="playbackVisible" />
+      <ChangePasswordDialog v-model:show="passwordVisible" :forced="passwordForced" @changed="passwordForced = false" />
 
       <!-- 内容 -->
       <main class="flex-1 overflow-y-auto overscroll-contain px-3 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4 sm:px-5 lg:px-8 lg:pb-8 lg:pt-6">
@@ -228,11 +237,15 @@ import {
   SunnyOutline,
   LogOutOutline,
   PlayCircleOutline,
-  ReaderOutline
+  ReaderOutline,
+  KeyOutline
 } from '@vicons/ionicons5'
 import { useTheme } from '../composables/useTheme'
 import { showConfirmDialog } from '../utils/ui/messageBox'
-import { logout } from '../utils/api/auth'
+import { MUST_CHANGE_PASSWORD_KEY, logout } from '../utils/api/auth'
+import { usePolling } from '../composables/usePolling'
+import { SYSTEM_STATUS_INTERVAL, fetchSystemStatus, summarizeSystemStatus } from '../utils/systemStatus'
+import ChangePasswordDialog from '../components/common/ChangePasswordDialog.vue'
 import { SIDEBAR_COLLAPSED_KEY, isMenuItemActive, sectionTitleFor, visibleMenuSections } from '../router/menu'
 import { currentRole, isAdminRole } from '../utils/auth/role'
 import SystemLogs from './dashboard/SystemLogs.vue'
@@ -245,6 +258,26 @@ const { isDark, toggleTheme } = useTheme()
 const mobileMenuOpen = ref(false)
 const systemLogsVisible = ref(false)
 const playbackVisible = ref(false)
+
+// 修改密码：仍是初始密码时登录后强制弹出且不可关闭
+const readMustChange = () => {
+  try { return localStorage.getItem(MUST_CHANGE_PASSWORD_KEY) === '1' } catch { return false }
+}
+const passwordForced = ref(readMustChange())
+const passwordVisible = ref(passwordForced.value)
+
+// 侧栏状态卡：每 60 秒读一次 /api/system/status（页面隐藏时暂停）
+const systemStatus = ref({ level: 'ok', title: '正在检查…', detail: '读取服务状态' })
+const statusTone = computed(() => ({
+  ok: { bg: 'bg-emerald-500/10', dot: 'bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.8)]' },
+  warn: { bg: 'bg-amber-500/10', dot: 'bg-amber-400 shadow-[0_0_10px_rgba(251,191,36,0.8)]' },
+  error: { bg: 'bg-red-500/10', dot: 'bg-red-500 shadow-[0_0_10px_rgba(239,68,68,0.8)]' }
+}[systemStatus.value.level] || {}))
+const refreshSystemStatus = async () => {
+  const { data, failure } = await fetchSystemStatus()
+  systemStatus.value = summarizeSystemStatus(data, failure)
+}
+usePolling(refreshSystemStatus, SYSTEM_STATUS_INTERVAL, { immediate: true, enabled: true })
 
 // 桌面端侧栏折叠状态，记在 localStorage
 const readCollapsed = () => {

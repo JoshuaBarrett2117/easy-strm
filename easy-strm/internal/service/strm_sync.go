@@ -2,11 +2,13 @@ package service
 
 import (
 	"context"
+	"easy-strm/internal/pkg/strmsign"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -91,7 +93,7 @@ type Cloud115StrmFile struct {
 }
 
 // PlanCloud115Strm 计算普通 STRM 的输出路径和内容，与旧 StrmGenerator.GenerateSingleStrmFile 逐字节一致：
-// 路径 = root/Dir/<文件名去扩展名>+extension；内容 = serverURL/direct-link?path=<SHA1 或 网盘全路径>[&cloud115_id=N]。
+// 路径 = root/Dir/<文件名去扩展名>+extension；内容 = serverURL/direct-link?path=<SHA1 或 网盘全路径>[&cloud115_id=N][&sig=签名]。
 func PlanCloud115Strm(root, serverURL, extension, cloudBase string, file Cloud115StrmFile) StrmEntry {
 	if extension == "" {
 		extension = ".strm"
@@ -106,9 +108,12 @@ func PlanCloud115Strm(root, serverURL, extension, cloudBase string, file Cloud11
 	}
 	location = strings.ReplaceAll(location, "\\", "/")
 	content := fmt.Sprintf("%s/direct-link?path=%s", serverURL, url.QueryEscape(location))
+	accountParam := ""
 	if file.Account > 0 {
-		content = fmt.Sprintf("%s&cloud115_id=%d", content, file.Account)
+		accountParam = strconv.Itoa(file.Account)
+		content += "&cloud115_id=" + accountParam
 	}
+	content = strmsign.AppendDirectLinkSig(content, "", location, accountParam)
 	return StrmEntry{Key: file.Key, Path: filepath.Join(root, file.Dir, name+extension), Content: content + "\n"}
 }
 

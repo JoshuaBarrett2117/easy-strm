@@ -7,7 +7,7 @@ const nav = vi.hoisted(() => ({ push: vi.fn(), route: { path: '/dashboard/system
 vi.mock('vue-router', () => ({ useRoute: () => nav.route, useRouter: () => ({ push: nav.push }) }))
 vi.mock('../../src/views/dashboard/SystemLogs.vue', () => ({ default: { render: () => null } }))
 vi.mock('../../src/components/dashboard/PlaybackRecordsDrawer.vue', () => ({ default: { render: () => null } }))
-vi.mock('../../src/utils/api/auth', () => ({ logout: vi.fn() }))
+vi.mock('../../src/utils/api/auth', () => ({ logout: vi.fn(), changePassword: vi.fn(), MUST_CHANGE_PASSWORD_KEY: 'must_change_password' }))
 
 const { default: Dashboard } = await import('../../src/views/Dashboard.vue')
 const { clearUserRole, setUserRole } = await import('../../src/utils/auth/role')
@@ -37,13 +37,37 @@ describe('Dashboard 侧栏', () => {
     wrapper.unmount()
   })
 
-  it('普通用户角色看不到管理员菜单（Emby、系统设置、系统日志）', async () => {
+  it('普通用户角色看不到管理员菜单（Emby、系统设置、系统日志、网络测试、缓存管理）与顶栏日志按钮', async () => {
     setUserRole('user')
     const wrapper = await mountDashboard()
     const text = wrapper.find('[data-testid="sidebar"]').text()
-    for (const label of ['Emby 管理', 'Emby 监控', '系统设置', '系统日志']) expect(text).not.toContain(label)
-    for (const label of ['任务中心', '文件', 'STRM 输出', '网络测试']) expect(text).toContain(label)
+    for (const label of ['Emby 管理', 'Emby 监控', '系统设置', '系统日志', '网络测试', '缓存管理']) expect(text).not.toContain(label)
+    for (const label of ['任务中心', '文件', 'STRM 输出']) expect(text).toContain(label)
+    expect(wrapper.find('button[aria-label="查看系统日志"]').exists()).toBe(false)
     clearUserRole()
+    wrapper.unmount()
+  })
+
+  it('管理员可见顶栏日志按钮；状态卡按 /api/system/status 显示，接口失败变红', async () => {
+    setUserRole('admin')
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: { checks: { postgres: { status: 'ok' }, redis: { status: 'error' } }, accounts: [] } }) })
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = await mountDashboard()
+    await flushPromises()
+    expect(wrapper.find('button[aria-label="查看系统日志"]').exists()).toBe(true)
+    const card = wrapper.find('[data-testid="system-status-card"]')
+    expect(fetchMock).toHaveBeenCalledWith('/api/system/status', expect.anything())
+    expect(card.attributes('data-level')).toBe('error')
+    expect(card.text()).toContain('Redis 不可用')
+    vi.unstubAllGlobals()
+    clearUserRole()
+    wrapper.unmount()
+  })
+
+  it('仍是初始密码时登录后强制弹出修改密码', async () => {
+    localStorage.setItem('must_change_password', '1')
+    const wrapper = await mountDashboard()
+    expect(document.body.querySelector('[data-testid="change-password-dialog"]')).not.toBeNull()
     wrapper.unmount()
   })
 

@@ -7,6 +7,7 @@ import (
 	"easy-strm/internal/dao"
 	"easy-strm/internal/domain"
 	"easy-strm/internal/pkg/logger"
+	pkgpassword "easy-strm/internal/pkg/password"
 
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -76,8 +77,7 @@ func (s *AuthService) Login(name, password string) (*domain.User, string, error)
 		return nil, "", fmt.Errorf("用户不存在")
 	}
 
-	// 前端已经对密码进行了MD5哈希，直接比较即可，避免双重哈希
-	if user.Password != password {
+	if ok, _ := pkgpassword.Check(user.Password, password); !ok {
 		logger.Warnf("AuthService[Login] 密码不匹配")
 		return nil, "", fmt.Errorf("密码错误")
 	}

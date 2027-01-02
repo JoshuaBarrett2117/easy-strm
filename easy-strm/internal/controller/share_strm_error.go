@@ -15,7 +15,7 @@ import (
 // 播放入口被 STRM 播放器或浏览器直接访问；默认返回文档，仅显式偏好 JSON 时使用 API 错误格式。
 func writeSharePlaybackError(x *gin.Context, status int, err error) {
 	info := service.DescribeSharePlaybackError(err)
-	if status == http.StatusBadRequest {
+	if status == http.StatusBadRequest || status == http.StatusForbidden {
 		info.Category, info.Advice = "播放地址无效", "请使用重新导出的 STRM 播放地址。"
 	}
 	if status == http.StatusNotFound {

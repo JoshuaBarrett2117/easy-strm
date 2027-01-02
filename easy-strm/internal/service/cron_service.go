@@ -221,7 +221,7 @@ func (s *CronService) replaceLocked(t *domain.CronTask) error {
 	if err != nil {
 		return err
 	}
-	handler, ok := s.handlers[t.Handler]
+	_, ok := s.handlers[t.Handler]
 	if !ok {
 		return fmt.Errorf("处理器未注册: %s", t.Handler)
 	}
@@ -230,7 +230,7 @@ func (s *CronService) replaceLocked(t *domain.CronTask) error {
 		delete(s.entries, t.ID)
 	}
 	t.NextRunTime = nil
-	if t.Status == "enabled" && !handler.ManualOnly {
+	if t.Status == "enabled" && !s.manualOnly(t.Handler) {
 		id := t.ID
 		s.entries[id] = s.engine.Schedule(schedule, cron.FuncJob(func() {
 			if _, err := s.Run(id, "scheduled"); err != nil {
@@ -430,8 +430,12 @@ func (s *CronService) reserveRun(id int, trigger string) (*cronRun, error) {
 	if t == nil {
 		return nil, fmt.Errorf("任务不存在")
 	}
-	if h := s.handlers[t.Handler]; (h.ManualOnly || t.Handler == "share_strm_full_reconciliation") && trigger != "manual" {
-		return nil, fmt.Errorf("分享库全量对账仅允许手动触发，禁止定时全量")
+	if s.manualOnly(t.Handler) && trigger != "manual" {
+		name := s.handlers[t.Handler].Name
+		if name == "" {
+			name = t.TaskName
+		}
+		return nil, fmt.Errorf("%s仅允许手动触发，禁止定时运行", name)
 	}
 	if trigger == "scheduled" && t.Status != "enabled" {
 		return nil, nil
@@ -669,7 +673,20 @@ func (s *CronService) GetByID(id int) (*domain.CronTask, error) {
 		return t, err
 	}
 	err = s.cronTaskDAO.Hydrate(t)
+	s.markManualOnly(t)
 	return t, err
+}
+
+// markManualOnly 按处理器标记“仅手动”任务：这类任务不进调度器，界面显示“仅手动”而不是启用状态。
+func (s *CronService) markManualOnly(t *domain.CronTask) {
+	if t != nil {
+		t.ManualOnly = s.manualOnly(t.Handler)
+	}
+}
+
+// manualOnly 分享库全量对账无论处理器如何注册都只允许手动（防止定时全量）。
+func (s *CronService) manualOnly(handler string) bool {
+	return s.handlers[handler].ManualOnly || handler == "share_strm_full_reconciliation"
 }
 
 // GetAll 返回任务配置列表。
@@ -682,6 +699,7 @@ func (s *CronService) GetAll() ([]*domain.CronTask, error) {
 		if err = s.cronTaskDAO.Hydrate(t); err != nil {
 			return nil, err
 		}
+		s.markManualOnly(t)
 	}
 	return list, nil
 }
