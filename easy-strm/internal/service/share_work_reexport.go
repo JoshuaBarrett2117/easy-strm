@@ -7,6 +7,7 @@ import (
 	"easy-strm/internal/dao"
 	"easy-strm/internal/domain"
 	"easy-strm/internal/pkg/logger"
+	"easy-strm/internal/pkg/strmsign"
 	"errors"
 	"fmt"
 	"net/url"
@@ -503,7 +504,7 @@ func readWorkReexportFile(filename string) (workReexportFile, error) {
 		return file, errors.Join(err, dao.ErrShareExportChanged)
 	}
 	parsed, err := url.Parse(strings.TrimSuffix(string(file.content), "\n"))
-	if err != nil || parsed == nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+	if err != nil || parsed == nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil || !strmsign.OnlySig(parsed.RawQuery) || parsed.Fragment != "" {
 		return file, fmt.Errorf("旧 STRM 不是可验证的分享播放 URL：%w", dao.ErrShareExportChanged)
 	}
 	marker := strings.LastIndex(parsed.Path, "/share-strm/")

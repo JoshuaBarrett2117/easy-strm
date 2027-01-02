@@ -20,16 +20,24 @@ type SystemConfigReader interface {
 	GetByKey(key string) (*domain.SystemConfig, error)
 }
 
+// EmbyServerReader 读取默认 Emby 实例（t_emby_server）。
+type EmbyServerReader interface {
+	GetDefault() (*domain.EmbyServer, error)
+}
+
 // EmbyService Emby 集成服务
 type EmbyService struct {
 	systemConfigDAO SystemConfigReader
+	servers         EmbyServerReader
 	httpClient      *http.Client
 }
 
-// NewEmbyService 创建 Emby 服务实例
-func NewEmbyService(systemConfigDAO SystemConfigReader, httpClient *http.Client) *EmbyService {
+// NewEmbyService 创建 Emby 服务实例。连接地址与 API Key 只来自默认 Emby 实例（t_emby_server，
+// 与 Emby 管理、监控、反代同一份）；t_system_config 只再提供 emby_enabled 开关，emby_url/emby_api_key 已废弃。
+func NewEmbyService(systemConfigDAO SystemConfigReader, servers EmbyServerReader, httpClient *http.Client) *EmbyService {
 	return &EmbyService{
 		systemConfigDAO: systemConfigDAO,
+		servers:         servers,
 		httpClient:      httpClient,
 	}
 }
@@ -70,17 +78,18 @@ type EmbyLibraryRefreshResult struct {
 
 // --- 配置读取 ---
 
-// getEmbyConfig 从系统配置中读取 Emby 连接参数
+// getEmbyConfig 读取默认 Emby 实例的地址与 API Key，以及系统配置里的 emby_enabled 开关。
 // Returns: (embyURL, apiKey, enabled, error)
 func (s *EmbyService) getEmbyConfig() (string, string, bool, error) {
-	embyURL, err := s.getConfigValue("emby_url")
-	if err != nil {
-		return "", "", false, fmt.Errorf("读取Emby URL失败: %v", err)
-	}
-
-	apiKey, err := s.getConfigValue("emby_api_key")
-	if err != nil {
-		return "", "", false, fmt.Errorf("读取Emby API Key失败: %v", err)
+	var embyURL, apiKey string
+	if s.servers != nil {
+		server, err := s.servers.GetDefault()
+		if err != nil {
+			return "", "", false, fmt.Errorf("读取默认Emby实例失败: %v", err)
+		}
+		if server != nil {
+			embyURL, apiKey = strings.TrimSpace(server.BaseURL), strings.TrimSpace(server.APIKey)
+		}
 	}
 
 	enabledStr, err := s.getConfigValue("emby_enabled")
@@ -113,7 +122,7 @@ func (s *EmbyService) CheckConnection() (bool, *EmbySystemInfo, error) {
 		return false, nil, err
 	}
 	if embyURL == "" {
-		return false, nil, fmt.Errorf("Emby URL 未配置")
+		return false, nil, fmt.Errorf("未配置默认 Emby 实例")
 	}
 
 	// 调用 Emby System/Info API
@@ -154,7 +163,7 @@ func (s *EmbyService) ListLibraries() ([]EmbyVirtualFolderInfo, error) {
 		return nil, err
 	}
 	if embyURL == "" {
-		return nil, fmt.Errorf("Emby URL 未配置")
+		return nil, fmt.Errorf("未配置默认 Emby 实例")
 	}
 
 	url := fmt.Sprintf("%s/emby/Library/VirtualFolders?api_key=%s", strings.TrimRight(embyURL, "/"), apiKey)
@@ -186,7 +195,7 @@ func (s *EmbyService) RefreshLibrary(libraryID string) (*EmbyLibraryRefreshResul
 		return nil, err
 	}
 	if embyURL == "" {
-		return &EmbyLibraryRefreshResult{Success: false, Message: "Emby URL 未配置"}, nil
+		return &EmbyLibraryRefreshResult{Success: false, Message: "未配置默认 Emby 实例"}, nil
 	}
 
 	// Emby 刷新指定媒体库的 API
@@ -232,7 +241,7 @@ func (s *EmbyService) RefreshAll() ([]EmbyLibraryRefreshResult, error) {
 		return nil, err
 	}
 	if embyURL == "" {
-		return nil, fmt.Errorf("Emby URL 未配置")
+		return nil, fmt.Errorf("未配置默认 Emby 实例")
 	}
 
 	url := fmt.Sprintf("%s/emby/Library/Refresh?api_key=%s", strings.TrimRight(embyURL, "/"), apiKey)

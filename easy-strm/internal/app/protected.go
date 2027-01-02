@@ -89,8 +89,8 @@ func SetupProtectedRoutes(r *gin.Engine, deps Deps) *service.EmbyProxyService {
 	)
 	authService := service.NewAuthService(dao.NewUserDAO(), cfg.JWTSecret)
 	watchService := service.NewWatchService(mediaSourceService, organizeService, cloud115DAO, client, taskService)
-	embyService := service.NewEmbyService(systemConfigDAO, netproxy.NewHTTPClient(15*time.Second))
 	embyServerDAO := dao.NewEmbyServerDAO(dao.DB)
+	embyService := service.NewEmbyService(systemConfigDAO, embyServerDAO, netproxy.NewHTTPClient(15*time.Second))
 	embyProxyService, proxyConfigErr := service.NewEmbyProxyServiceWithConfig(embyServerDAO, netproxy.NewHTTPClient(30*time.Second), cfg.EmbyProxy, 80, 8082)
 	if proxyConfigErr != nil {
 		panic(proxyConfigErr.Error())
@@ -278,10 +278,23 @@ func SetupProtectedRoutes(r *gin.Engine, deps Deps) *service.EmbyProxyService {
 	logController.SetIsAdminChecker(currentUserIsAdmin)
 
 	// --- 初始化 AuthController（用于 JWT 中间件和用户信息）---
+	strmSignService := service.NewStrmSignService(systemConfigDAO, dao.NewStrmResignDAO(dao.DB), embyService)
+	maintenanceController := controller.NewMaintenanceController(strmSignService, func(ids []int) (interface{}, error) {
+		status, err := sched.StartBehaviorIndexRebuild(ids)
+		return status, err
+	}, func() interface{} { return sched.BehaviorIndexRebuildStatus() }, collectSystemStatus)
 	authController := controller.NewAuthController(authService)
 	authController.SetGlobalAPIService(globalAPIService)
 	authController.SetJWTSecret(cfg.JWTSecret)
 	injectAuthCallbacks(authController)
+	authController.SetUpdatePassword(store.UpdateUserPassword)
+	authController.SetPasswordSession(func(userID int) (string, error) {
+		token, err := GenerateToken(userID, cfg.JWTSecret)
+		if err != nil {
+			return "", err
+		}
+		return token, store.SetToken(userID, token)
+	}, store.GetPasswordEpoch, store.SetPasswordEpoch)
 	adminOnly := controller.RequireRole(store.GetUserRole, domain.RoleAdmin, "仅管理员可以执行该操作")
 
 	configSecretController := controller.NewConfigSecretController(service.NewConfigSecretService(systemConfigDAO, notificationConfigService, embyServerDAO, tmdbService.GetAPIKey, aiRecognitionService))
@@ -292,6 +305,7 @@ func SetupProtectedRoutes(r *gin.Engine, deps Deps) *service.EmbyProxyService {
 	registerProtectedRoutes(r, &protectedHandlers{
 		aiRecognitionController:   aiRecognitionController,
 		authController:            authController,
+		maintenanceController:     maintenanceController,
 		cacheAdminController:      cacheAdminController,
 		cloud115Controller:        cloud115Controller,
 		configSecretController:    configSecretController,

@@ -12,6 +12,7 @@ import (
 
 	"easy-strm/internal/domain"
 	"easy-strm/internal/pkg/logger"
+	"easy-strm/internal/pkg/strmsign"
 	driver "github.com/SheltonZhu/115driver/pkg/driver"
 
 	"github.com/gin-gonic/gin"
@@ -181,6 +182,12 @@ func (c *DirectLinkController) GetDirectLink(ctx *gin.Context) {
 	if pickcode == "" && path == "" {
 		logger.Warnf("DirectLinkController[GetDirectLink] 缺少必要参数 from %s", ctx.ClientIP())
 		ctx.JSON(400, gin.H{"error": "pickcode or path is required"})
+		return
+	}
+	// 签名校验：纯内存 HMAC，不查库、不查 Redis。
+	if strmsign.VerifyDirectLink(pickcode, path, cloud115IdStr, ctx.Query(strmsign.Param)) == strmsign.Rejected {
+		logger.Warnf("DirectLinkController[GetDirectLink] 签名无效 from %s", ctx.ClientIP())
+		ctx.JSON(http.StatusForbidden, gin.H{"error": "invalid signature"})
 		return
 	}
 

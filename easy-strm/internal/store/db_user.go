@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"easy-strm/internal/domain"
 	pkglogger "easy-strm/internal/pkg/logger"
+	"easy-strm/internal/pkg/password"
 	"errors"
 	"fmt"
 )
@@ -54,7 +55,7 @@ func GetUserRole(id int) (string, error) {
 	return domain.NormalizeRole(role), nil
 }
 
-// CreateUser 创建新用户（前端已对密码做 md5，直接存储）。
+// CreateUser 创建新用户，password 为已生成的存储值（bcrypt 或旧版 MD5）。
 func CreateUser(name, password, role string) (*User, error) {
 	pkglogger.Debug("Creating new user")
 	user, err := scanUser(db.QueryRow("INSERT INTO t_user (name, password, role) VALUES ($1, $2, $3) RETURNING "+userColumns, name, password, domain.NormalizeRole(role)))
@@ -83,11 +84,23 @@ func ensureAdminRole(name string) error {
 	return nil
 }
 
-// VerifyPassword 验证密码（前端已发送MD5哈希值，直接比较）
-func VerifyPassword(hashedPassword, password string) error {
-	if hashedPassword != password {
+// VerifyPassword 校验口令：bcrypt 存储比对明文；旧版 MD5 存储兼容明文与旧页面提交的 MD5。
+func VerifyPassword(hashedPassword, input string) error {
+	if ok, _ := password.Check(hashedPassword, input); !ok {
 		pkglogger.Debug("Password verification failed")
 		return fmt.Errorf("invalid password")
+	}
+	return nil
+}
+
+// UpdateUserPassword 保存新的口令存储值（bcrypt）。
+func UpdateUserPassword(id int, hashed string) error {
+	result, err := db.Exec("UPDATE t_user SET password = $1, update_time = CURRENT_TIMESTAMP WHERE id = $2", hashed, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := result.RowsAffected(); n == 0 {
+		return sql.ErrNoRows
 	}
 	return nil
 }

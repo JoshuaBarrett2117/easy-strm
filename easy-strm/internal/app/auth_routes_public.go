@@ -55,6 +55,7 @@ func SetupPublicRoutes(r *gin.Engine, deps Deps) {
 	authController.SetVerifyPassword(func(hashedPassword, password string) error {
 		return store.VerifyPassword(hashedPassword, password)
 	})
+	authController.SetUpdatePassword(store.UpdateUserPassword)
 	authController.SetGenerateToken(func(userID int, secret string) (string, error) {
 		return GenerateToken(userID, secret)
 	})

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"easy-strm/internal/domain"
+	"easy-strm/internal/pkg/strmsign"
 	"easy-strm/internal/service"
 	"encoding/json"
 	"errors"
@@ -172,6 +173,11 @@ func (c *ShareStrmController) Playback(x *gin.Context) {
 	id, err := uuid.Parse(x.Param("id"))
 	if err != nil {
 		writeSharePlaybackError(x, 400, errors.New("播放标识无效"))
+		return
+	}
+	// 签名校验：纯内存 HMAC，不查库、不查 Redis。
+	if strmsign.VerifyShare(id.String(), x.Query(strmsign.Param)) == strmsign.Rejected {
+		writeSharePlaybackError(x, 403, errors.New("播放签名无效"))
 		return
 	}
 	link, err := c.s.Playback(x.Request.Context(), id.String(), x.Request.UserAgent())

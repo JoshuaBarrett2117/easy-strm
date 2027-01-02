@@ -13,6 +13,7 @@ import (
 	"easy-strm/internal/dao"
 	pkglogger "easy-strm/internal/pkg/logger"
 	"easy-strm/internal/scheduler"
+	"easy-strm/internal/service"
 	"easy-strm/internal/store"
 )
 
@@ -52,6 +53,10 @@ func main() {
 	dao.InitDAO(store.DB())
 	// 任务体系：终态任务归档到 t_task_history；全进程共用一个 TaskService。
 	dao.InitTaskHistory(store.DB())
+	// STRM 签名密钥在任何生成与播放之前载入内存；之后签名/校验不再访问数据库。
+	if err := service.InitStrmSigning(dao.NewSystemConfigDAO()); err != nil {
+		pkglogger.Error("STRM 签名初始化失败，本次运行不签名也不校验: %v", err)
+	}
 	tasks := app.NewSharedTaskService()
 	go tasks.ArchiveTerminalTasks(true) // 补写升级前 Redis 中已结束的任务
 	maintenanceCtx, stopMaintenance := context.WithCancel(context.Background())

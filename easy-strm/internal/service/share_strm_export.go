@@ -6,6 +6,7 @@ import (
 	"easy-strm/internal/dao"
 	"easy-strm/internal/domain"
 	"easy-strm/internal/pkg/logger"
+	"easy-strm/internal/pkg/strmsign"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -757,7 +758,7 @@ func (e *shareSourceExport) writeLocked(ctx context.Context, localPath, identity
 
 // write 写出 STRM：有输出锁时先登记计划导出键再发布，否则直接写本地文件。
 func (e *shareSourceExport) write(ctx context.Context, localPath, exportKey string) (bool, error) {
-	content := e.cfg.BaseURL + "/share-strm/" + e.entry.ID
+	content := strmsign.AppendShareSig(e.cfg.BaseURL+"/share-strm/"+e.entry.ID, e.entry.ID)
 	if e.output == nil {
 		err := writeShareStrm(localPath, content)
 		return err == nil, err

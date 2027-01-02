@@ -119,3 +119,14 @@ func (d *SystemConfigDAO) BatchUpsertContext(ctx context.Context, configs map[st
 	}
 	return nil
 }
+
+// InsertIfAbsent 仅在配置项不存在时写入（并发启动时只有第一个写入生效），返回是否写入。
+func (d *SystemConfigDAO) InsertIfAbsent(key, val string) (bool, error) {
+	defer InvalidateSystemConfigCache(DB)
+	result, err := DB.Exec(`INSERT INTO t_system_config (config_key, config_val) VALUES ($1, $2) ON CONFLICT (config_key) DO NOTHING`, key, val)
+	if err != nil {
+		return false, fmt.Errorf("SystemConfigDAO[InsertIfAbsent] 写入失败: %w", err)
+	}
+	n, _ := result.RowsAffected()
+	return n > 0, nil
+}

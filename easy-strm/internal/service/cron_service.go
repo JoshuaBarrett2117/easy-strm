@@ -430,8 +430,8 @@ func (s *CronService) reserveRun(id int, trigger string) (*cronRun, error) {
 	if t == nil {
 		return nil, fmt.Errorf("任务不存在")
 	}
-	if h := s.handlers[t.Handler]; (h.ManualOnly || t.Handler == "share_strm_full_reconciliation") && trigger != "manual" {
-		return nil, fmt.Errorf("分享库全量对账仅允许手动触发，禁止定时全量")
+	if h := s.handlers[t.Handler]; h.ManualOnly && trigger != "manual" {
+		return nil, fmt.Errorf("%s仅允许手动触发", h.Name)
 	}
 	if trigger == "scheduled" && t.Status != "enabled" {
 		return nil, nil
@@ -669,7 +669,15 @@ func (s *CronService) GetByID(id int) (*domain.CronTask, error) {
 		return t, err
 	}
 	err = s.cronTaskDAO.Hydrate(t)
+	s.markManualOnly(t)
 	return t, err
+}
+
+// markManualOnly 按处理器标记“仅手动”任务：这类任务不进调度器，界面显示“仅手动”而不是启用状态。
+func (s *CronService) markManualOnly(t *domain.CronTask) {
+	if t != nil {
+		t.ManualOnly = s.handlers[t.Handler].ManualOnly
+	}
 }
 
 // GetAll 返回任务配置列表。
@@ -682,6 +690,7 @@ func (s *CronService) GetAll() ([]*domain.CronTask, error) {
 		if err = s.cronTaskDAO.Hydrate(t); err != nil {
 			return nil, err
 		}
+		s.markManualOnly(t)
 	}
 	return list, nil
 }

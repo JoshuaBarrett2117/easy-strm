@@ -8,6 +8,7 @@ import (
 
 	"easy-strm/internal/domain"
 	"easy-strm/internal/pkg/logger"
+	"easy-strm/internal/pkg/password"
 	"easy-strm/internal/service"
 
 	"github.com/gin-gonic/gin"
@@ -49,6 +50,23 @@ type AuthController struct {
 	jwtSecret string
 	// verifyTokenAndReturnUserID: 验证token并返回userID（main.VerifyToken 的包装）
 	verifyTokenAndReturnUserID func(tokenString string, secret string) (int, error)
+	// updatePassword: 保存新的口令存储值（bcrypt）；登录时旧 MD5 升级、修改密码共用。
+	updatePassword func(userID int, hashed string) error
+	// issueToken: 修改密码后为当前用户签发并登记新 token。
+	issueToken func(userID int) (string, error)
+	// sessionEpoch / setSessionEpoch: 修改密码的时间点，早于它签发的 token 一律失效。
+	sessionEpoch    func(userID int) int64
+	setSessionEpoch func(userID int, at int64) error
+}
+
+// SetPasswordSession 注入修改密码所需的新 token 签发与“旧 token 失效时间点”读写。
+func (c *AuthController) SetPasswordSession(issue func(userID int) (string, error), epoch func(userID int) int64, setEpoch func(userID int, at int64) error) {
+	c.issueToken, c.sessionEpoch, c.setSessionEpoch = issue, epoch, setEpoch
+}
+
+// SetUpdatePassword 注入口令存储值的写入（store.UpdateUserPassword）。
+func (c *AuthController) SetUpdatePassword(fn func(userID int, hashed string) error) {
+	c.updatePassword = fn
 }
 
 // SetGlobalAPIService 注入全局 API Key 校验服务。
@@ -135,6 +153,8 @@ func (c *AuthController) Login(ctx *gin.Context) {
 		return
 	}
 
+	c.upgradeLegacyPassword(ctx, user, loginData.Password)
+
 	// 生成JWT token
 	token, err := c.generateToken(user.ID, c.jwtSecret)
 	if err != nil {
@@ -158,7 +178,91 @@ func (c *AuthController) Login(ctx *gin.Context) {
 		"user_id": user.ID,
 		"name":    user.Name,
 		"role":    domain.NormalizeRole(user.Role),
+		// 仍是初始口令时前端强制弹出修改密码。
+		"must_change_password": password.IsDefault(loginData.Password),
 	})
+}
+
+// upgradeLegacyPassword 旧版 MD5 存储在收到明文登录成功后升级为 bcrypt；失败只记日志，不影响本次登录。
+func (c *AuthController) upgradeLegacyPassword(ctx *gin.Context, user *UserInfo, input string) {
+	if c.updatePassword == nil || password.IsBcrypt(user.Password) {
+		return
+	}
+	if _, upgrade := password.Check(user.Password, input); !upgrade {
+		return
+	}
+	hashed, err := password.Hash(input)
+	if err == nil {
+		err = c.updatePassword(user.ID, hashed)
+	}
+	if err != nil {
+		logger.WithContext(ctx.Request.Context(), "auth").Log(logger.WARN, "旧口令升级为 bcrypt 失败", logger.Fields{"user_id": user.ID}, err)
+		return
+	}
+	logger.WithContext(ctx.Request.Context(), "auth").Log(logger.INFO, "旧口令已升级为 bcrypt", logger.Fields{"user_id": user.ID}, nil)
+}
+
+// ChangePassword 修改当前登录用户的密码：校验旧密码，存 bcrypt，并签发新 token（旧 token 随即失效）。
+// Route: PUT /user/password
+func (c *AuthController) ChangePassword(ctx *gin.Context) {
+	var req struct {
+		OldPassword string `json:"old_password"`
+		NewPassword string `json:"new_password"`
+	}
+	if err := ctx.ShouldBindJSON(&req); err != nil || req.OldPassword == "" || req.NewPassword == "" {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "请填写旧密码和新密码"})
+		return
+	}
+	if authType, _ := ctx.Get("authType"); authType == "api_key" {
+		ctx.JSON(http.StatusForbidden, gin.H{"error": "请登录后修改密码"})
+		return
+	}
+	if c.getUserByID == nil || c.verifyPassword == nil || c.updatePassword == nil || c.issueToken == nil || c.setSessionEpoch == nil {
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "Internal server error"})
+		return
+	}
+	userID, _ := ctx.Get("userID")
+	id, _ := userID.(int)
+	user, err := c.getUserByID(id)
+	if err != nil || user == nil {
+		ctx.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
+		return
+	}
+	log := logger.WithContext(ctx.Request.Context(), "auth")
+	if err = c.verifyPassword(user.Password, req.OldPassword); err != nil {
+		log.Log(logger.WARN, "修改密码：旧密码错误", logger.Fields{"user_id": id}, nil)
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "旧密码错误"})
+		return
+	}
+	if err = password.Validate(req.NewPassword); err != nil {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if req.NewPassword == req.OldPassword {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "新密码不能与旧密码相同"})
+		return
+	}
+	hashed, err := password.Hash(req.NewPassword)
+	if err == nil {
+		err = c.updatePassword(id, hashed)
+	}
+	if err != nil {
+		log.Log(logger.ERROR, "修改密码失败", logger.Fields{"user_id": id}, err)
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "修改密码失败"})
+		return
+	}
+	// 先记录失效时间点（秒），再签发新 token：新 token 的 iat 不早于它，旧 token 全部失效。
+	if err = c.setSessionEpoch(id, time.Now().Unix()); err != nil {
+		log.Log(logger.WARN, "记录旧 token 失效时间失败", logger.Fields{"user_id": id}, err)
+	}
+	token, err := c.issueToken(id)
+	if err != nil {
+		log.Log(logger.ERROR, "修改密码后签发新 token 失败", logger.Fields{"user_id": id}, err)
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "密码已修改，请重新登录"})
+		return
+	}
+	log.Log(logger.INFO, "密码已修改", logger.Fields{"user_id": id}, nil)
+	ctx.JSON(http.StatusOK, gin.H{"message": "密码已修改", "token": token})
 }
 
 // GetUserInfo 获取用户信息
@@ -289,6 +393,11 @@ func (c *AuthController) verifySessionToken(tokenString string) (int, string) {
 		claims, err := c.authService.VerifyToken(tokenString)
 		if err != nil {
 			return 0, "Invalid token"
+		}
+		if c.sessionEpoch != nil && claims.IssuedAt != nil {
+			if epoch := c.sessionEpoch(int(claims.UserID)); epoch > 0 && claims.IssuedAt.Unix() < epoch {
+				return 0, "Invalid token"
+			}
 		}
 		return int(claims.UserID), ""
 	}
