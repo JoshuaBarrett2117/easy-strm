@@ -26,7 +26,8 @@ function fixture(submit = async () => ({ data: { data: { task_id: 'batch-delete'
       complete = onComplete
       return { watch: async id => { watches.push(id); return null }, dispose() {} }
     },
-    NButton: {}, NSpace: {}, NTag: {}, ShareMediaGallery: {}
+    NButton: {}, NSpace: {}, NTag: {}, ShareMediaGallery: {},
+    lazyComponent: () => ({}), lazyDialog: () => ({})
   }
   runInNewContext(`${script}\nglobalThis.subject = { selectedShareIDs, taskStates, deletingSelected, deleteSelectedShares, shareBusy };`, sandbox)
   return { ...sandbox.subject, calls, dialogs, messages, watches, complete: task => complete(task), get refreshes() { return refreshes } }
