@@ -1,11 +1,22 @@
 <template>
   <div class="space-y-5">
-    <PageCard title="Emby 观影监控" subtitle="实时会话、播放历史与媒体入库的统一观察入口">
+    <PageCard>
       <template #action>
-        <div class="w-56"><n-select v-model:value="serverId" :options="serverOptions" placeholder="选择 Emby 实例" /></div>
-        <n-button :loading="loading" @click="reloadActive">刷新</n-button>
+        <template v-if="servers.length">
+          <div class="w-56 max-w-full"><n-select v-model:value="serverId" :options="serverOptions" placeholder="选择 Emby 实例" /></div>
+          <n-button :loading="loading" @click="reloadActive">刷新</n-button>
+        </template>
       </template>
 
+      <EmptyState
+        v-if="serversLoaded && !servers.length"
+        title="还没有连接 Emby 服务器"
+        description="观影监控读取 Emby 的实时会话和播放记录。先在 Emby 管理里添加一个服务器，回到这里即可查看。"
+        data-testid="emby-monitor-empty"
+      >
+        <router-link to="/dashboard/emby-management"><n-button type="primary">去添加 Emby 服务器</n-button></router-link>
+      </EmptyState>
+      <template v-else>
       <n-alert v-if="meta.degraded_reason" type="warning" :closable="false" class="mb-4">
         Playback Reporting 暂不可用，已使用 easy-strm 自采历史。{{ meta.degraded_reason }}
       </n-alert>
@@ -23,6 +34,7 @@
         <n-tab-pane name="heatmap" tab="活跃热力图"><HeatmapPanel :server-id="serverId" :active="activeTab === 'heatmap'" @meta="setMeta" /></n-tab-pane>
         <n-tab-pane name="recent" tab="最近入库"><RecentItemsPanel :server-id="serverId" :active="activeTab === 'recent'" @meta="setMeta" /></n-tab-pane>
       </n-tabs>
+      </template>
     </PageCard>
   </div>
 </template>
@@ -31,6 +43,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { NAlert, NButton, NSelect, NTabPane, NTabs, NTag } from 'naive-ui'
 import PageCard from '../components/common/PageCard.vue'
+import EmptyState from '../components/common/EmptyState.vue'
 import OverviewPanel from '../components/emby-monitor/OverviewPanel.vue'
 import RankingPanel from '../components/emby-monitor/RankingPanel.vue'
 import HeatmapPanel from '../components/emby-monitor/HeatmapPanel.vue'
@@ -43,6 +56,7 @@ import { EMBY_MONITOR_REFRESH_EVENT, formatDateTime, payload, revokeObjectURLs }
 // 窄屏六个分段标签挤不下，改用可横向滚动的线条标签
 const isMobile = useIsMobile()
 const servers = ref([])
+const serversLoaded = ref(false)
 const serverId = ref(null)
 const activeTab = ref('overview')
 const loading = ref(false)
@@ -102,8 +116,12 @@ const reloadActive = () => {
 }
 
 onMounted(async () => {
-  const data = payload(await getEmbyServers())
-  servers.value = data.data || []
+  try {
+    const data = payload(await getEmbyServers())
+    servers.value = data.data || []
+  } finally {
+    serversLoaded.value = true
+  }
   serverId.value = servers.value.find(item => item.is_default)?.id || servers.value[0]?.id || null
   if (serverId.value) await loadOverview()
   startOverviewTimer()

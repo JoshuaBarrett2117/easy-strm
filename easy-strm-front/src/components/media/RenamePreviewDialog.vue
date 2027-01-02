@@ -9,11 +9,11 @@
       <div class="max-h-[500px] overflow-y-auto sm:max-h-none">
         <section class="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
           <article class="rounded-2xl bg-slate-100 p-4 dark:border dark:border-white/10 dark:bg-white/5">
-            <span class="block text-xs text-slate-400 dark:text-slate-500">待处理项目</span>
+            <span class="block text-xs text-slate-500 dark:text-slate-400">待处理项目</span>
             <strong class="mt-2 block text-2xl font-extrabold tabular-nums text-slate-800 dark:text-white">{{ previewList.length }}</strong>
           </article>
           <article class="rounded-2xl bg-slate-100 p-4 dark:border dark:border-white/10 dark:bg-white/5">
-            <span class="block text-xs text-slate-400 dark:text-slate-500">当前动作</span>
+            <span class="block text-xs text-slate-500 dark:text-slate-400">当前动作</span>
             <strong class="mt-2 block text-2xl font-extrabold text-slate-800 dark:text-white">批量重命名</strong>
           </article>
         </section>
@@ -23,6 +23,8 @@
             :data="previewList"
             :striped="true"
             :scroll-x="650"
+            :max-height="480"
+            :virtual-scroll="previewList.length > 200"
           />
         </div>
       </div>

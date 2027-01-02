@@ -13,7 +13,7 @@
             <span>为您找到了以下匹配结果，请选择正确的条目；如果都不匹配，可以切换到手动搜索。</span>
           </div>
           <div class="min-w-[110px] rounded-xl bg-slate-100 px-4 py-3 text-center dark:bg-white/5">
-            <span class="block text-xs text-slate-400 dark:text-slate-500">候选数量</span>
+            <span class="block text-xs text-slate-500 dark:text-slate-400">候选数量</span>
             <strong class="mt-1.5 block text-2xl font-extrabold tabular-nums text-slate-800 dark:text-white">{{ candidatesList.length }}</strong>
           </div>
         </section>
@@ -60,7 +60,7 @@
               </div>
               <div
                 v-if="item.original_title && item.original_title !== item.title"
-                class="text-xs text-slate-400 dark:text-slate-500"
+                class="text-xs text-slate-500 dark:text-slate-400"
               >
                 {{ item.original_title }}
               </div>

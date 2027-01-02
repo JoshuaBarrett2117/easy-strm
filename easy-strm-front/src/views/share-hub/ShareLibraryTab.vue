@@ -2,7 +2,6 @@
   <section class="library-page">
     <n-space justify="space-between" align="center"
       ><div>
-        <h2>分享资源库</h2>
         <p>已识别作品 · {{ total }} 部</p>
       </div>
       <n-space

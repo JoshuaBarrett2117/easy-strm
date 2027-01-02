@@ -7,7 +7,7 @@
             <template #checked>已启用</template>
             <template #unchecked>默认关闭</template>
           </n-switch>
-          <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">开启后才允许配置 MetaTube 和识别成人内容，首次开启必须二次确认。</p>
+          <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">开启后才允许配置 MetaTube 和识别成人内容，首次开启必须二次确认。</p>
         </div>
       </n-form-item>
       <n-form-item label="自动策略默认使用 MetaTube">
@@ -16,7 +16,7 @@
       <n-form-item label="MetaTube 服务地址">
         <div class="w-full">
           <n-input v-model:value="model.url" :disabled="!model.adult_content_enabled" placeholder="例如 http://127.0.0.1:8080" clearable />
-          <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">填写 easy-strm 可访问的本地 MetaTube 地址，后端将调用官方 /v1/movies 接口。</p>
+          <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">填写 easy-strm 可访问的本地 MetaTube 地址，后端将调用官方 /v1/movies 接口。</p>
         </div>
       </n-form-item>
       <n-form-item label="访问令牌（可选）">

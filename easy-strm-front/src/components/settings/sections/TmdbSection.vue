@@ -11,7 +11,7 @@
             :has-saved="hasKey"
             :reset-key="saved"
           />
-          <p class="mt-1 flex flex-wrap items-center gap-1 text-xs text-slate-400 dark:text-slate-500">
+          <p class="mt-1 flex flex-wrap items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
             <template v-if="hasKey">
               <n-tag type="success" size="small">已配置</n-tag>
               输入新的 API Key 将覆盖已有值。
@@ -27,7 +27,7 @@
       <n-form-item label="语言">
         <div class="w-full">
           <n-select v-model:value="model.language" :options="languageOptions" placeholder="请选择语言" />
-          <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">用于 TMDB 检索结果的默认语言。</p>
+          <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">用于 TMDB 检索结果的默认语言。</p>
         </div>
       </n-form-item>
     </n-form>

@@ -17,15 +17,15 @@
           </div>
           <div class="grid grid-cols-3 gap-3">
             <article class="rounded-2xl bg-slate-100 p-4 dark:bg-white/5">
-              <span class="block text-xs text-slate-400 dark:text-slate-500">候选文件</span>
+              <span class="block text-xs text-slate-500 dark:text-slate-400">候选文件</span>
               <strong class="mt-2 block text-xl font-extrabold tabular-nums text-slate-800 dark:text-white">{{ candidateList.length }}</strong>
             </article>
             <article class="rounded-2xl bg-slate-100 p-4 dark:bg-white/5">
-              <span class="block text-xs text-slate-400 dark:text-slate-500">手动修正</span>
+              <span class="block text-xs text-slate-500 dark:text-slate-400">手动修正</span>
               <strong class="mt-2 block text-xl font-extrabold tabular-nums text-slate-800 dark:text-white">{{ manualCount }}</strong>
             </article>
             <article class="rounded-2xl bg-slate-100 p-4 dark:bg-white/5">
-              <span class="block text-xs text-slate-400 dark:text-slate-500">预览状态</span>
+              <span class="block text-xs text-slate-500 dark:text-slate-400">预览状态</span>
               <strong class="mt-2 block text-xl font-extrabold text-slate-800 dark:text-white">{{ hasPreview ? '已生成' : '待刷新' }}</strong>
             </article>
           </div>
@@ -61,19 +61,19 @@
                   :options="presetOptions"
                   @update:value="handlePresetChange"
                 />
-                <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">选择预设后会自动填充重命名模板；留空则使用系统默认模板。</p>
+                <p class="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">选择预设后会自动填充重命名模板；留空则使用系统默认模板。</p>
               </div>
             </n-form-item>
 
             <n-form-item label="整理方式">
               <div class="w-full">
                 <n-select v-model:value="form.operation_mode" :options="operationModeOptions" />
-                <p v-if="isCloud115" class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">115 云盘为远程存储，不支持硬链接和软链接。</p>
+                <p v-if="isCloud115" class="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">115 云盘为远程存储，不支持硬链接和软链接。</p>
               </div>
             </n-form-item>
 
             <n-form-item v-if="!isCloud115" label="刮削 NFO">
-              <p class="text-xs leading-relaxed text-slate-400 dark:text-slate-500">整理任务在后台执行，NFO 刮削按后端全局配置自动处理。</p>
+              <p class="text-xs leading-relaxed text-slate-500 dark:text-slate-400">整理任务在后台执行，NFO 刮削按后端全局配置自动处理。</p>
             </n-form-item>
           </div>
         </n-form>
@@ -107,6 +107,7 @@
             :columns="previewColumns"
             :data="previewList"
             :max-height="420"
+            :virtual-scroll="previewList.length > 200"
             :striped="true"
             :row-key="previewRowKey"
             :scroll-x="1140"
@@ -118,6 +119,7 @@
             :columns="candidateColumns"
             :data="candidateList"
             :max-height="420"
+            :virtual-scroll="candidateList.length > 200"
             :striped="true"
             :scroll-x="560"
           />

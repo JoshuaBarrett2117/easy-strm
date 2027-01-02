@@ -204,7 +204,7 @@ export const themeOverridesLight = {
     textColorBase: '#121a2c',
     textColor1: '#121a2c',
     textColor2: '#3f4a5f',
-    textColor3: '#7a8599',
+    textColor3: '#636d80',
     placeholderColor: '#a2abbb'
   },
   DataTable: {

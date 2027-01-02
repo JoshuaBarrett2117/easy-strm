@@ -35,7 +35,7 @@
 
     <div class="relative min-h-0 flex-1 p-2">
       <n-spin :show="loading" class="h-full">
-        <n-data-table v-if="entries.length" v-model:checked-row-keys="checkedKeys" :columns="columns" :data="entries" :row-key="row => row.id" :max-height="560" size="small" striped />
+        <n-data-table v-if="entries.length" v-model:checked-row-keys="checkedKeys" :columns="columns" :data="entries" :row-key="row => row.id" :max-height="560" :virtual-scroll="entries.length > 200" size="small" striped />
         <n-empty v-else-if="!loading" class="py-20" description="当前目录为空" />
       </n-spin>
     </div>
@@ -43,6 +43,7 @@
 </template>
 
 <script setup>
+import { formatBytes } from '../../utils/format'
 import { computed, h, ref, watch } from 'vue'
 import { NButton, NDataTable, NEmpty, NIcon, NSelect, NSpin, NTag } from 'naive-ui'
 import { ClipboardOutline, CopyOutline, CutOutline, FileTrayFullOutline, RefreshOutline, SparklesOutline, TrashOutline } from '@vicons/ionicons5'
@@ -77,14 +78,7 @@ const selectedItems = computed(() => {
   return entries.value.filter(entry => keys.has(entry.id))
 })
 
-const formatSize = (size) => {
-  if (!size) return '-'
-  const units = ['B', 'KB', 'MB', 'GB', 'TB']
-  let value = Number(size)
-  let unit = 0
-  while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit += 1 }
-  return `${value.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`
-}
+const formatSize = (bytes) => formatBytes(bytes, { empty: '-' })
 
 const columns = [
   { type: 'selection' },

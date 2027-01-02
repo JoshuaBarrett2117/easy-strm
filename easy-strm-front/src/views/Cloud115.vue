@@ -3,13 +3,7 @@
     <!-- 页头 -->
     <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-white/5 dark:bg-ink-900 lg:p-6">
       <div class="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <div class="text-xs font-bold uppercase tracking-[0.16em] text-cyan-600 dark:text-cyan-400">Cloud 115</div>
-          <h2 class="mt-1.5 text-2xl font-extrabold text-slate-800 dark:text-white">115云账号管理</h2>
-          <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">
-            扫码登录、转存链路、状态管理和连通性测试都继续沿用原有后端接口。
-          </p>
-        </div>
+        <p class="text-xs text-slate-500 dark:text-slate-400">扫码登录添加账号；列表支持排序、Cookie 查看、连接测试与扫码更新。</p>
         <div class="flex flex-wrap items-center gap-2">
           <n-button type="success" @click="handleQRCodeLogin">
             <template #icon>
@@ -47,7 +41,7 @@
         :key="item.label"
         class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-white/5 dark:bg-ink-900"
       >
-        <p class="text-xs text-slate-400 dark:text-slate-500">{{ item.label }}</p>
+        <p class="text-xs text-slate-500 dark:text-slate-400">{{ item.label }}</p>
         <p class="mt-1.5 text-sm font-bold text-slate-800 dark:text-white">{{ item.value }}</p>
       </div>
     </div>
@@ -107,7 +101,7 @@
         <n-form-item label="Cookie 来源" path="cookie_source">
           <div class="w-full">
             <n-input v-model:value="form.cookie_source" placeholder="例如：R2 支付宝小程序、浏览器手动获取" maxlength="100" show-count />
-            <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">用于区分 Cookie 的获取端；扫码登录时会自动记录所选渠道。</p>
+            <p class="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">用于区分 Cookie 的获取端；扫码登录时会自动记录所选渠道。</p>
           </div>
         </n-form-item>
         <n-form-item label="账号类型" path="account_type">
@@ -117,7 +111,7 @@
               <n-radio value="vip">VIP观影号</n-radio>
               <n-radio value="both">兼顾</n-radio>
             </n-radio-group>
-            <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">设置账号在同步任务中的角色类型。</p>
+            <p class="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">设置账号在同步任务中的角色类型。</p>
           </div>
         </n-form-item>
         <n-form-item label="状态" path="status">
@@ -130,7 +124,7 @@
         <n-form-item label="优先级" path="priority">
           <div>
             <n-input-number v-model:value="form.priority" :min="1" :max="10" :step="1" />
-            <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">1-10，数字越大优先级越高，用于同步调度排序。</p>
+            <p class="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">1-10，数字越大优先级越高，用于同步调度排序。</p>
           </div>
         </n-form-item>
         <n-divider title-placement="left">文件转存配置</n-divider>
@@ -142,7 +136,7 @@
               clearable
               :options="transferAccountOptions"
             />
-            <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">选择后会将文件转存到该账号下以获取直链。</p>
+            <p class="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">选择后会将文件转存到该账号下以获取直链。</p>
           </div>
         </n-form-item>
         <n-form-item label="转存目录" path="transfer_directory">
@@ -154,7 +148,7 @@
               :disabled="transferDisabled"
               @update:path="form.transfer_directory = $event"
             />
-            <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">文件转存的目标目录路径，例如：/视频/转存文件。</p>
+            <p class="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">文件转存的目标目录路径，例如：/视频/转存文件。</p>
           </div>
         </n-form-item>
         <n-form-item label="秒传方式" path="transfer_method">
@@ -165,7 +159,7 @@
               :disabled="transferDisabled"
               :options="[{ label: 'alist', value: 'alist' }]"
             />
-            <p class="mt-1 text-xs leading-relaxed text-slate-400 dark:text-slate-500">选择失败时自动回退到直链获取。</p>
+            <p class="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">选择失败时自动回退到直链获取。</p>
           </div>
         </n-form-item>
       </n-form>
@@ -423,7 +417,7 @@ const columns = computed(() => [
       h('div', { class: 'font-medium text-slate-800 dark:text-slate-100' }, row.name || `账号 ${row.id}`),
       row.cookie_uid
         ? h('div', { class: 'text-xs text-slate-500 dark:text-slate-400' }, formatCookieIdentity(row))
-        : h('div', { class: 'text-xs text-slate-400 dark:text-slate-500' }, 'Cookie UID 无法识别')
+        : h('div', { class: 'text-xs text-slate-500 dark:text-slate-400' }, 'Cookie UID 无法识别')
     ])
   },
   {
@@ -486,10 +480,10 @@ const columns = computed(() => [
       ? h('div', { class: 'flex flex-col items-center gap-1' }, [
           h(NTag, { type: 'info', size: 'small', bordered: false }, { default: () => row.cookie_source }),
           row.cookie_source_inferred
-            ? h('span', { class: 'text-[11px] text-slate-400 dark:text-slate-500' }, '由 UID 自动识别')
+            ? h('span', { class: 'text-[11px] text-slate-500 dark:text-slate-400' }, '由 UID 自动识别')
             : null
         ])
-      : h('span', { class: 'text-xs text-slate-400 dark:text-slate-500' }, '未标注')
+      : h('span', { class: 'text-xs text-slate-500 dark:text-slate-400' }, '未标注')
   },
   {
     title: '转存账号',
@@ -498,7 +492,7 @@ const columns = computed(() => [
     align: 'center',
     render: (row) => row.transfer_account_id
       ? getTransferAccountName(row.transfer_account_id)
-      : h('span', { class: 'text-xs text-slate-400 dark:text-slate-500' }, '未配置')
+      : h('span', { class: 'text-xs text-slate-500 dark:text-slate-400' }, '未配置')
   },
   {
     title: '转存目录',
@@ -506,7 +500,7 @@ const columns = computed(() => [
     minWidth: 130,
     render: (row) => row.transfer_account_id
       ? (row.transfer_directory || '根目录')
-      : h('span', { class: 'text-xs text-slate-400 dark:text-slate-500' }, '-')
+      : h('span', { class: 'text-xs text-slate-500 dark:text-slate-400' }, '-')
   },
   {
     title: '秒传方式',
@@ -519,7 +513,7 @@ const columns = computed(() => [
           { type: toTagType(getTransferMethodTag(row.transfer_method)), size: 'small' },
           { default: () => getTransferMethodName(row.transfer_method) }
         )
-      : h('span', { class: 'text-xs text-slate-400 dark:text-slate-500' }, '-')
+      : h('span', { class: 'text-xs text-slate-500 dark:text-slate-400' }, '-')
   },
   { title: '创建时间', key: 'create_time', width: 160, align: 'center', sorter: true },
   {

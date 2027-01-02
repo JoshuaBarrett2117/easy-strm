@@ -9,7 +9,7 @@
             自动归类策略
           </div>
           <h2 class="mt-1.5 text-2xl font-extrabold text-slate-800 dark:text-white">分类策略</h2>
-          <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">
+          <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
             按内容类型、语种、国家/地区和年份匹配媒体，未命中内置规则时归入未分类。
           </p>
         </div>
@@ -54,11 +54,11 @@
         <div class="my-3 grid grid-cols-2 gap-3">
           <div class="rounded-xl bg-slate-50 p-3.5 dark:bg-ink-800">
             <span class="block text-2xl font-extrabold tabular-nums text-cyan-600 dark:text-cyan-400">{{ currentCategories.length }}</span>
-            <small class="text-xs text-slate-400 dark:text-slate-500">当前策略</small>
+            <small class="text-xs text-slate-500 dark:text-slate-400">当前策略</small>
           </div>
           <div class="rounded-xl bg-slate-50 p-3.5 dark:bg-ink-800">
             <span class="block text-2xl font-extrabold tabular-nums text-emerald-600 dark:text-emerald-400">{{ enabledCount }}</span>
-            <small class="text-xs text-slate-400 dark:text-slate-500">启用中</small>
+            <small class="text-xs text-slate-500 dark:text-slate-400">启用中</small>
           </div>
         </div>
 
@@ -78,7 +78,7 @@
             </span>
             <span class="grid min-w-0 flex-1 gap-0.5">
               <strong class="truncate text-sm font-bold text-slate-800 dark:text-white">{{ category.name }}</strong>
-              <small class="truncate text-xs text-slate-400 dark:text-slate-500">{{ getRuleSummary(category) }}</small>
+              <small class="truncate text-xs text-slate-500 dark:text-slate-400">{{ getRuleSummary(category) }}</small>
             </span>
             <n-tag v-if="getRules(category).default" type="info" size="small">兜底</n-tag>
             <n-tag v-else-if="category.enabled" type="success" size="small">启用</n-tag>
@@ -94,7 +94,7 @@
           <div v-if="selectedCategory" class="space-y-5">
             <div class="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4 dark:border-white/5">
               <div>
-                <span class="text-xs font-medium text-slate-400 dark:text-slate-500">策略详情</span>
+                <span class="text-xs font-medium text-slate-500 dark:text-slate-400">策略详情</span>
                 <h3 class="mt-1 text-lg font-bold text-slate-800 dark:text-white">
                   {{ form.id ? '编辑分类策略' : '新增分类策略' }}
                 </h3>

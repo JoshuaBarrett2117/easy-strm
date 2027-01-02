@@ -1,7 +1,7 @@
 <template>
   <div class="space-y-4">
     <!-- 页头 -->
-    <PageCard title="网络连通性测试" subtitle="Network Probe">
+    <PageCard>
       <template #action>
         <n-button :loading="networkLoading" @click="loadNetworkResults">
           <template #icon>
@@ -10,7 +10,7 @@
           重新探测
         </n-button>
       </template>
-      <p class="text-sm text-slate-400 dark:text-slate-500">
+      <p class="text-sm text-slate-500 dark:text-slate-400">
         直接复用现有 `/api/network/test` 能力，对 Telegram、GitHub、TMDB 等关键站点进行逐一探测。
       </p>
     </PageCard>
@@ -18,7 +18,7 @@
     <!-- 探测结果 -->
     <PageCard>
       <div class="overflow-x-auto">
-        <n-data-table
+        <ResponsiveTable
           :columns="networkColumns"
           :data="networkResults"
           :loading="networkLoading"
@@ -31,8 +31,9 @@
 </template>
 
 <script setup>
+import ResponsiveTable from '../../components/common/ResponsiveTable.vue'
 import { h, ref } from 'vue'
-import { NButton, NDataTable, NIcon, NTag, useMessage } from 'naive-ui'
+import { NButton, NIcon, NTag, useMessage } from 'naive-ui'
 import { RefreshOutline } from '@vicons/ionicons5'
 import PageCard from '../../components/common/PageCard.vue'
 import { getNetworkProbeSites, testNetworkConnectivity } from '../../utils/api/setting'

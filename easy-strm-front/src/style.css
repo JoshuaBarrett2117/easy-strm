@@ -43,7 +43,7 @@
   --line-strong: rgba(30, 41, 59, 0.16);
   --text: #121a2c;
   --text-muted: #5b667a;
-  --text-subtle: #97a1b2;
+  --text-subtle: #636d80;
   --brand: #5650e6;
   --brand-strong: #453fd0;
   --brand-soft: rgba(86, 80, 230, 0.1);
@@ -115,7 +115,7 @@ html.dark {
   --line-strong: rgba(255, 255, 255, 0.13);
   --text: #eef1f8;
   --text-muted: #a1abbf;
-  --text-subtle: #667189;
+  --text-subtle: #8a94a8;
   --brand: #8f8cff;
   --brand-strong: #a9a7ff;
   --brand-soft: rgba(143, 140, 255, 0.12);

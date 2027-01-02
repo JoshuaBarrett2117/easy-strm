@@ -17,7 +17,7 @@
         <p class="mt-2 truncate text-[1.75rem] font-extrabold leading-none tracking-[-0.03em] tabular-nums text-slate-900 dark:text-white lg:text-[2rem]">
           {{ value }}
         </p>
-        <p v-if="hint" class="mt-2.5 truncate text-xs text-slate-400 dark:text-slate-500">{{ hint }}</p>
+        <p v-if="hint" class="mt-2.5 truncate text-xs text-slate-500 dark:text-slate-400">{{ hint }}</p>
       </div>
       <div
         v-if="icon"

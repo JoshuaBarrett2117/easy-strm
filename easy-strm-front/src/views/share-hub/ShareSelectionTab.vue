@@ -1,10 +1,10 @@
 <template>
   <section class="selection-page">
-    <n-space justify="space-between" align="center"><div><h2>STRM 来源选择</h2><p>逐条选择电影或季集的播放来源；改选后尝试立即重建，未启动时保持待应用，文件路径不变。整库导出在“资源库”标签的“导出 STRM”。</p></div><n-button :loading="refreshing" @click="refresh">刷新应用库候选</n-button></n-space>
+    <n-space justify="space-between" align="center"><div><p>逐条选择电影或季集的播放来源；改选后尝试立即重建，未启动时保持待应用，文件路径不变。整库导出在“资源库”标签的“导出 STRM”。</p></div><n-button :loading="refreshing" @click="refresh">刷新应用库候选</n-button></n-space>
     <n-alert type="info">首次默认使用最先持久发现的来源。手选不可用时保留旧文件并报错，不会自动换源。增量缺少可信基线时，请到定时任务显式执行“分享库 STRM 全量对账”。</n-alert>
     <n-card class="selection-search"><n-space><n-input v-model:value="keyword" placeholder="搜索标题或媒体键" clearable @keyup.enter="search" /><n-button @click="search">搜索</n-button></n-space></n-card>
     <n-alert v-if="listError" type="error">{{ listError }} <n-button text @click="() => load()">重试</n-button></n-alert>
-    <n-data-table :columns="columns" :data="items" :loading="loading" :row-key="row => row.media_item_key" :scroll-x="850"><template #empty>暂无可选来源，请先扫描识别分享文件，再刷新候选。</template></n-data-table>
+    <ResponsiveTable :columns="columns" :data="items" :loading="loading" :row-key="row => row.media_item_key" :scroll-x="850"><template #empty>暂无可选来源，请先扫描识别分享文件，再刷新候选。</template></ResponsiveTable>
     <n-pagination v-model:page="page" :page-size="pageSize" :item-count="total" @update:page="() => load()" />
     <n-modal :show="!!activeKey" preset="card" title="条目来源详情" style="width: min(1000px, 95vw)" @update:show="close">
       <n-spin :show="detailLoading">
@@ -18,7 +18,7 @@
             来源已改选，尚未应用（已导出版本 {{ detail.selection.exported_revision }}）
             <n-button size="tiny" style="margin-left: 8px" :loading="applying" @click="applySelection">立即应用</n-button>
           </n-alert>
-          <n-data-table :columns="candidateColumns" :data="detail.candidates" :row-key="candidateKey" :scroll-x="1000" />
+          <ResponsiveTable :columns="candidateColumns" :data="detail.candidates" :row-key="candidateKey" :scroll-x="1000" />
         </template>
       </n-spin>
     </n-modal>
@@ -26,10 +26,11 @@
 </template>
 
 <script setup>
+import ResponsiveTable from '../../components/common/ResponsiveTable.vue'
 import { notifyTaskSubmitted } from '../../utils/ui/taskToast'
 import { cancelVisibleTimeout, visibleTimeout } from '../../composables/usePolling'
 import { computed, h, onMounted, onBeforeUnmount, ref } from 'vue'
-import { NAlert, NButton, NCard, NDataTable, NInput, NModal, NPagination, NSpace, NSpin, NTag, useDialog, useMessage } from 'naive-ui'
+import { NAlert, NButton, NCard, NInput, NModal, NPagination, NSpace, NSpin, NTag, useDialog, useMessage } from 'naive-ui'
 import { listShareSelections, getShareSelectionDetail, changeShareSelection, refreshShareSelections, applyShareSelection } from '../../utils/api/share-selection'
 import { createActionTrace } from '../../utils/ui/action-trace'
 

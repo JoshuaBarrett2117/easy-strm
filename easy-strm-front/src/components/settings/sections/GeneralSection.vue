@@ -4,13 +4,13 @@
       <n-form-item label="日志保留天数">
         <div class="w-full">
           <n-input-number v-model:value="model.log_save_day_limit" :min="1" :max="365" :step="1" />
-          <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">日志文件保留天数，范围 1-365 天。</p>
+          <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">日志文件保留天数，范围 1-365 天。</p>
         </div>
       </n-form-item>
       <n-form-item label="任务历史保留天数">
         <div class="w-full">
           <n-input-number v-model:value="model.task_history_retention_days" :min="1" :max="3650" :step="1" data-testid="task-history-retention" />
-          <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">已结束任务在任务中心保留的天数（默认 30 天），每天自动清理一次。</p>
+          <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">已结束任务在任务中心保留的天数（默认 30 天），每天自动清理一次。</p>
         </div>
       </n-form-item>
     </n-form>

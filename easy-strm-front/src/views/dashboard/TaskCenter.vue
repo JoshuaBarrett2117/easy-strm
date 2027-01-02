@@ -1,7 +1,7 @@
 <template>
   <div class="space-y-4">
     <!-- 页头 -->
-    <PageCard title="统一任务队列" subtitle="Task Center">
+    <PageCard>
       <template #action>
         <n-button :loading="taskLoading" @click="loadTasks()">
           <template #icon>
@@ -14,7 +14,7 @@
           <span class="text-xs text-slate-500 dark:text-slate-400">自动刷新</span>
         </div>
       </template>
-      <p class="text-sm text-slate-400 dark:text-slate-500">
+      <p class="text-sm text-slate-500 dark:text-slate-400">
         {{ autoRefreshHint }}
       </p>
     </PageCard>
@@ -237,7 +237,7 @@
                     :key="item.key"
                     class="rounded-xl border border-slate-100 bg-slate-50 px-3 py-2.5 dark:border-white/5 dark:bg-white/5"
                   >
-                    <div class="mb-1 text-xs text-slate-400 dark:text-slate-500">{{ item.label }}</div>
+                    <div class="mb-1 text-xs text-slate-500 dark:text-slate-400">{{ item.label }}</div>
                     <div class="whitespace-pre-line break-words text-sm leading-relaxed text-slate-700 dark:text-slate-200">{{ item.value }}</div>
                   </div>
                 </div>

@@ -40,7 +40,7 @@
           </div>
           <dl v-if="fieldColumns.length" class="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-xs">
             <template v-for="(column, columnIndex) in fieldColumns" :key="column.key || columnIndex">
-              <dt class="whitespace-nowrap text-slate-400 dark:text-slate-500">{{ columnTitle(column) }}</dt>
+              <dt class="whitespace-nowrap text-slate-500 dark:text-slate-400">{{ columnTitle(column) }}</dt>
               <dd class="min-w-0 break-words text-slate-600 dark:text-slate-300"><cell-render :column="column" :row="row" :index="index" /></dd>
             </template>
           </dl>

@@ -95,7 +95,7 @@
         </div>
       </div>
 
-      <n-data-table
+      <ResponsiveTable
         :columns="columns"
         :data="records"
         :loading="loadingRecords"
@@ -122,13 +122,14 @@
 </template>
 
 <script setup>
+import ResponsiveTable from '../../components/common/ResponsiveTable.vue'
+import { formatBytes } from '../../utils/format'
 import { notifyTaskSubmitted } from '../../utils/ui/taskToast'
 import { ref, computed, h, onMounted } from 'vue'
 import {
   NSelect,
   NButton,
   NInput,
-  NDataTable,
   NAlert,
   NTag,
   NProgress,
@@ -295,17 +296,7 @@ const columns = [
 ]
 
 // ===== 行为 =====
-const formatSize = (bytes) => {
-  if (!bytes || bytes <= 0) return '—'
-  const units = ['B', 'KB', 'MB', 'GB', 'TB']
-  let idx = 0
-  let size = Number(bytes)
-  while (size >= 1024 && idx < units.length - 1) {
-    size /= 1024
-    idx++
-  }
-  return `${size.toFixed(idx > 0 ? 1 : 0)} ${units[idx]}`
-}
+const formatSize = (bytes) => formatBytes(bytes, { empty: '—' })
 
 const formatTime = (raw) => {
   if (!raw) return '—'
