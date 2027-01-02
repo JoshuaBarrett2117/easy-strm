@@ -120,7 +120,8 @@ type SubtitleSyncer struct {
 	mu      sync.Mutex
 	pending map[string]bool
 	lists   map[string]subtitleListing
-	dirIDs  map[string]subtitleDirID // 分享目录路径 → 目录 ID
+	dirIDs  map[string]subtitleDirID    // 分享目录路径 → 目录 ID
+	listing map[string]*subtitleKeyLock // 同一目录同时只列一次，后到者等待并读缓存
 
 	gate    sync.Mutex
 	last    time.Time
@@ -133,7 +134,7 @@ type SubtitleSyncer struct {
 // NewSubtitleSyncer 创建执行器（不启动）。
 func NewSubtitleSyncer(deps SubtitleSyncDeps) *SubtitleSyncer {
 	return &SubtitleSyncer{
-		deps: deps, jobs: make(chan SubtitleJob, subtitleQueueSize), pending: map[string]bool{}, lists: map[string]subtitleListing{}, dirIDs: map[string]subtitleDirID{},
+		deps: deps, jobs: make(chan SubtitleJob, subtitleQueueSize), pending: map[string]bool{}, lists: map[string]subtitleListing{}, dirIDs: map[string]subtitleDirID{}, listing: map[string]*subtitleKeyLock{},
 		callInterval: subtitleCallInterval, playbackQuiet: subtitlePlaybackQuiet, playbackWait: subtitlePlaybackWait, rateBackoff: subtitleRateBackoff,
 	}
 }
@@ -331,8 +332,35 @@ func (s *SubtitleSyncer) settings(ctx context.Context, configID int) (bool, map[
 	return enabled, ParseSubtitleExtensions(values[SubtitleExtensionsKey])
 }
 
+type subtitleKeyLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+// lockKey 按目录键串行化列目录（引用计数，用完即删），避免两个 worker 同时列同一目录。
+func (s *SubtitleSyncer) lockKey(key string) func() {
+	s.mu.Lock()
+	l := s.listing[key]
+	if l == nil {
+		l = &subtitleKeyLock{}
+		s.listing[key] = l
+	}
+	l.refs++
+	s.mu.Unlock()
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		s.mu.Lock()
+		if l.refs--; l.refs == 0 {
+			delete(s.listing, key)
+		}
+		s.mu.Unlock()
+	}
+}
+
 func (s *SubtitleSyncer) list(ctx context.Context, dir string, account int, cookie string) ([]SubtitleRemoteFile, error) {
 	key := strconv.Itoa(account) + "\x00" + dir
+	defer s.lockKey(key)()
 	s.mu.Lock()
 	if cached, ok := s.lists[key]; ok && time.Now().Before(cached.until) {
 		s.mu.Unlock()
@@ -409,6 +437,7 @@ func (s *SubtitleSyncer) shareDirID(code, dir string) string {
 
 func (s *SubtitleSyncer) shareListing(ctx context.Context, code, password, dirID string) (subtitleListing, error) {
 	key := "share\x00" + code + "\x00" + dirID
+	defer s.lockKey(key)()
 	s.mu.Lock()
 	if cached, ok := s.lists[key]; ok && time.Now().Before(cached.until) {
 		s.mu.Unlock()
